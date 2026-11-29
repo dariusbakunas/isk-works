@@ -10,6 +10,10 @@
 
 ---
 
+<p align="center">
+  <img src="docs/images/screenshots/build-worksheet.png" alt="The Build worksheet for five Ishtars: material cost, installation cost and profit across the top, then each input with its required, covered and shortage quantities and its price" width="860">
+</p>
+
 Most industry tools price every input at today's market. ISK Works keeps an accounting inventory
 of what you own and what you paid for it, covers a build from that stock first, and prices only the
 shortage. Your profit numbers reflect your real costs, not a hypothetical restock.
@@ -35,6 +39,19 @@ shortage. Your profit numbers reflect your real costs, not a hypothetical restoc
 - **Assets, Finance, Calendar, Planetary Interaction**: an asset browser, wallet transactions and
   analytics, a job and extractor calendar, and PI planning.
 - **Self-hostable**: one Docker Compose stack, sign-in via EVE SSO (optionally invite-only), encrypted refresh tokens.
+
+## Screenshots
+
+Everything below is a demo workspace: a made-up character and made-up stock, with EVE's real
+static data and public Jita prices. [`web/iskworks-web/demo`](web/iskworks-web/demo/README.md)
+has the scripts that build it and take these pictures.
+
+| | |
+| --- | --- |
+| ![The Overview: timers for the next 48 hours, industry slots, market orders, Epics and planetary income](docs/images/screenshots/overview.png) **Overview** | ![The Board: Epics and their production tickets in To Do, In Progress and Complete lanes](docs/images/screenshots/board.png) **Board** |
+| ![A Build's production plan seen through its Epic: each bought input with the stock the Epic reserved and what is still short](docs/images/screenshots/build-plan.png) **Build plan** | ![The Build graph: an Ishtar, its components and the reactions below one of them](docs/images/screenshots/build-graph.png) **Build graph** |
+| ![A fit with its modules, prices, fitting resources, capacitor and damage](docs/images/screenshots/fitting.png) **Fittings** | ![A saved planetary plan: six colonies, their inputs and outputs, and the product flow](docs/images/screenshots/planetary-plan.png) **Planetary planner** |
+| ![The Market browser showing sell and buy orders for a ship in Jita](docs/images/screenshots/market.png) **Market** | |
 
 ## Built with AI
 
