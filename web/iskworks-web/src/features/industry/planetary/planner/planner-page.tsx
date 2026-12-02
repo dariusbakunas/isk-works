@@ -93,9 +93,18 @@ export function PlannerPage() {
   // A scenario that arrived by URL is the one to come back to.
   useEffect(() => storeSettings(settings), [settings]);
   // "Plan this": the product the Plan tab solves for, or the best mix.
-  const target = Number(params.get("plan")) || null;
+  // Held in state as well as the URL: the URL catches up a render after a
+  // click, and a solve started in between would be for the old product.
+  const urlTarget = Number(params.get("plan")) || null;
+  const [target, setTargetState] = useState(urlTarget);
+  const [seenUrlTarget, setSeenUrlTarget] = useState(urlTarget);
+  if (urlTarget !== seenUrlTarget) {
+    setSeenUrlTarget(urlTarget);
+    setTargetState(urlTarget);
+  }
   const setTarget = useCallback(
-    (typeId: number | null) =>
+    (typeId: number | null) => {
+      setTargetState(typeId);
       setParams(
         (current) => {
           const next = new URLSearchParams(current);
@@ -104,7 +113,8 @@ export function PlannerPage() {
           return next;
         },
         { replace: true },
-      ),
+      );
+    },
     [setParams],
   );
   const setSettings = useCallback(
@@ -160,9 +170,14 @@ export function PlannerPage() {
     solveKey === ""
       ? null
       : () =>
-          solvePlan({ ...(JSON.parse(solveKey.split("#")[0]) as PlannerScenario), targetTypeId: target }),
+          solvePlan({ ...(JSON.parse(solveKey.split("#")[0]) as PlannerScenario), targetTypeId: target }).then(
+            (solved) => ({ target, solved }),
+          ),
     solveKey,
   );
+  // A plan for another product (or the best mix) answers a different
+  // question: it is never shown while this one is being solved.
+  const plan = solution.data?.target === target ? solution.data.solved : null;
   const targetName =
     target === null
       ? null
@@ -316,7 +331,7 @@ export function PlannerPage() {
                 <InlineAlert title={isSolveTimeout(solution.error) ? "Solve timed out" : "Solve failed"}>
                   {solution.errorMessage}
                 </InlineAlert>
-              ) : solution.data === null ? (
+              ) : plan === null ? (
                 <p className="flex items-center gap-2 text-sm text-muted" role="status">
                   <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-primary" />
                   Optimising colonies…
@@ -332,7 +347,7 @@ export function PlannerPage() {
                         disabled={solution.loading}
                         homeName={homeSystem?.name ?? null}
                         scenario={{ ...scenario, targetTypeId: target }}
-                        solution={solution.data}
+                        solution={plan}
                       />
                     </div>
                   ) : null}
@@ -346,7 +361,7 @@ export function PlannerPage() {
                       setView("planets");
                     }}
                     resetDays={settings.resetDays}
-                    solution={solution.data}
+                    solution={plan}
                     solving={solution.loading}
                   />
                 </section>

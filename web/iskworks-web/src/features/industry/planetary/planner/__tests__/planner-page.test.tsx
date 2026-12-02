@@ -489,6 +489,29 @@ describe("PlannerPage plan tab", () => {
     expect(screen.queryByRole("button", { name: "Show the best mix" })).toBeNull();
   });
 
+  test("plan this after the best mix never shows the best mix as the product's plan", async () => {
+    const user = userEvent.setup();
+    // The best mix answers; the product's solve is still running.
+    api.solvePlan.mockImplementation((scenario: { targetTypeId: number | null }) =>
+      scenario.targetTypeId === null ? Promise.resolve(solution) : new Promise(() => {}),
+    );
+    renderPage();
+    await screen.findByText("Robotics");
+    const sections = screen.getByRole("tablist", { name: "Planner sections" });
+    await user.click(within(sections).getByRole("tab", { name: "Plan" }));
+    expect(await screen.findByRole("table", { name: "Colonies" })).toBeInTheDocument();
+    expect(api.solvePlan).toHaveBeenCalledTimes(1);
+
+    await user.click(within(sections).getByRole("tab", { name: "Scan & rank" }));
+    await user.click(screen.getByRole("button", { name: "Plan Robotics" }));
+
+    await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targetTypeId: 9848 })));
+    // One solve for the product, and none repeating the best mix on the way.
+    expect(api.solvePlan).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Optimising colonies…")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Colonies" })).toBeNull();
+  });
+
   test("a resource extracted on two planets is listed once", async () => {
     const base = { resourceTypeId: 2300, resourceName: "Base Metals", planetName: "Q-3HS5 I", contested: false };
     api.rankProducts.mockResolvedValue({
