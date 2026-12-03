@@ -4,6 +4,7 @@
 //! The snapshot is stored as received; saving only checks that it parses as
 //! a solve request and response, so it can always be reopened.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -13,11 +14,13 @@ use iskworks_core::pi_planner::{
     SavedPlanSummary, SavedPlanUpdate,
 };
 use iskworks_core::{StoreError, WorkspaceId};
+use iskworks_sde::{PlanetPinKind, SdeReadRepository};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::solve::StructureDto;
 use super::{PlannerScenarioDto, PlannerSolutionDto};
 
 /// The shape of `scenario` and `solution` written today.
@@ -111,14 +114,107 @@ fn invalid(message: &str) -> StoreError {
     StoreError::Validation(message.to_string())
 }
 
+/// Names the command center of every colony in a stored solve that lacks
+/// one: plans saved before colonies carried it. Whatever can't be looked up
+/// is left as it was; the plan still opens.
+async fn fill_command_centers(sde: &dyn SdeReadRepository, solution: &mut Value) {
+    let Some(colonies) = solution
+        .pointer_mut("/plan/colonies")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let missing = |colony: &Value| colony.get("commandCenter").is_none_or(Value::is_null);
+    let systems: Vec<i64> = colonies
+        .iter()
+        .filter(|colony| missing(colony))
+        .filter_map(|colony| colony.get("systemId").and_then(Value::as_i64))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if systems.is_empty() {
+        return;
+    }
+    let (Ok(planets), Ok(pins)) = (
+        sde.planets_in_systems(&systems).await,
+        sde.planet_pin_types().await,
+    ) else {
+        return;
+    };
+    let by_planet_type: BTreeMap<i64, i64> = pins
+        .iter()
+        .filter(|pin| pin.kind == PlanetPinKind::CommandCenter)
+        .filter_map(|pin| {
+            pin.planet_type_id
+                .map(|planet_type| (planet_type, pin.type_id))
+        })
+        .collect();
+    let by_planet: BTreeMap<i64, i64> = planets
+        .iter()
+        .filter_map(|planet| {
+            by_planet_type
+                .get(&planet.type_id)
+                .map(|pin| (planet.planet_id, *pin))
+        })
+        .collect();
+    let type_ids: Vec<i64> = by_planet
+        .values()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let Ok(names) = sde.type_names(&type_ids).await else {
+        return;
+    };
+    for colony in colonies.iter_mut().filter(|colony| missing(colony)) {
+        let command_center = colony
+            .get("planetId")
+            .and_then(Value::as_i64)
+            .and_then(|planet_id| by_planet.get(&planet_id))
+            .and_then(|type_id| {
+                names.get(type_id).map(|name| StructureDto {
+                    type_id: *type_id,
+                    name: name.clone(),
+                })
+            });
+        if let (Some(command_center), Some(colony)) = (command_center, colony.as_object_mut()) {
+            colony.insert(
+                "commandCenter".to_string(),
+                serde_json::to_value(command_center).unwrap_or(Value::Null),
+            );
+        }
+    }
+}
+
 pub struct PiSavedPlansService {
     repository: Arc<dyn PiSavedPlansRepository>,
+    sde: Option<Arc<dyn SdeReadRepository>>,
 }
 
 impl PiSavedPlansService {
     #[must_use]
     pub fn new(repository: Arc<dyn PiSavedPlansRepository>) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            sde: None,
+        }
+    }
+
+    /// Static data to name command centers from, for plans saved before
+    /// their colonies carried one.
+    #[must_use]
+    pub fn with_command_centers(mut self, sde: Arc<dyn SdeReadRepository>) -> Self {
+        self.sde = Some(sde);
+        self
+    }
+
+    /// The plan as the API returns it.
+    async fn dto(&self, plan: SavedPlan) -> SavedPlanDto {
+        let mut dto = SavedPlanDto::from(plan);
+        if let Some(sde) = &self.sde {
+            fill_command_centers(sde.as_ref(), &mut dto.solution).await;
+        }
+        dto
     }
 
     /// Most recently updated first.
@@ -140,7 +236,9 @@ impl PiSavedPlansService {
         workspace_id: WorkspaceId,
         id: Uuid,
     ) -> Result<SavedPlanDto, StoreError> {
-        Ok(self.repository.saved_plan(workspace_id, id).await?.into())
+        Ok(self
+            .dto(self.repository.saved_plan(workspace_id, id).await?)
+            .await)
     }
 
     pub async fn save(
@@ -192,7 +290,7 @@ impl PiSavedPlansService {
                 },
             )
             .await?;
-        Ok(saved.into())
+        Ok(self.dto(saved).await)
     }
 
     /// Renames the plan and/or replaces its set-up colonies.
@@ -210,7 +308,7 @@ impl PiSavedPlansService {
             }
             None => None,
         };
-        Ok(self
+        let updated = self
             .repository
             .update_saved_plan(
                 workspace_id,
@@ -220,8 +318,8 @@ impl PiSavedPlansService {
                     set_up_colonies: set_up,
                 },
             )
-            .await?
-            .into())
+            .await?;
+        Ok(self.dto(updated).await)
     }
 
     pub async fn delete(&self, workspace_id: WorkspaceId, id: Uuid) -> Result<(), StoreError> {

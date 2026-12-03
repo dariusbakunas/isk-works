@@ -188,6 +188,9 @@ fn type_name(type_id: i64) -> String {
         MECHANICAL_PARTS => "Mechanical Parts",
         CONSUMER_ELECTRONICS => "Consumer Electronics",
         ROBOTICS => "Robotics",
+        2524 => "Barren Command Center",
+        2549 => "Lava Command Center",
+        2551 => "Plasma Command Center",
         _ => return format!("Type {type_id}"),
     }
     .to_string()
@@ -887,4 +890,51 @@ async fn ticks_and_renames_are_checked_against_the_plan() {
         service.saved_plan(workspace(), id).await.unwrap_err(),
         StoreError::NotFound
     );
+}
+
+#[tokio::test]
+async fn every_planned_colony_names_its_command_center() {
+    let solution = solved().await;
+    for colony in &solution.plan.colonies {
+        let command_center = colony.command_center.as_ref().expect("a command center");
+        let expected = match colony.planet_id {
+            LAVA_I => (2549, "Lava Command Center"),
+            BARREN_II => (2524, "Barren Command Center"),
+            PLASMA_III => (2551, "Plasma Command Center"),
+            other => panic!("unexpected planet {other}"),
+        };
+        assert_eq!(
+            (command_center.type_id, command_center.name.as_str()),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_plan_saved_before_command_centers_were_listed_gets_them_on_reading() {
+    let service = saved_plans().with_command_centers(Arc::new(FakeSde::planner()));
+    let mut request = save_request("Old").await;
+    let fresh = request.solution.clone();
+    for colony in request.solution["plan"]["colonies"].as_array_mut().unwrap() {
+        colony.as_object_mut().unwrap().remove("commandCenter");
+    }
+    let saved = service.save(workspace(), request).await.unwrap();
+
+    let reopened = service
+        .saved_plan(workspace(), saved.summary.id)
+        .await
+        .unwrap();
+    assert_eq!(reopened.solution, fresh);
+    let ticked = service
+        .update(
+            workspace(),
+            saved.summary.id,
+            SavedPlanUpdateDto {
+                name: None,
+                set_up_colonies: Some(vec![0]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ticked.solution, fresh);
 }
