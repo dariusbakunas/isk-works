@@ -2,6 +2,7 @@
 // age, and the scenario's URL / localStorage round trip.
 
 import { INTERVAL_DAYS, MAX_RADIUS, type PlannerCharacter, type PlannerResource, type PlannerScenario } from "../../../../api/pi-planner";
+import type { MarketScope } from "../../../../api/industry";
 import type { SavedPlanScenario } from "../../../../api/pi-plans";
 
 const DAY_MS = 86_400_000;
@@ -84,8 +85,10 @@ export function clampLevel(level: number): number {
 // ---- Scenario persistence ---------------------------------------------------
 
 /** The scenario minus its characters, which live in localStorage. */
-export type ScenarioSettings = Omit<PlannerScenario, "homeSystemId" | "characters"> & {
+export type ScenarioSettings = Omit<PlannerScenario, "homeSystemId" | "characters" | "market"> & {
   homeSystemId: number | null;
+  /** `null`: the workspace's default market. */
+  market: MarketScope | null;
 };
 
 export const DEFAULT_SETTINGS: ScenarioSettings = {
@@ -100,6 +103,7 @@ export const DEFAULT_SETTINGS: ScenarioSettings = {
   maxSystemsPerCharacter: null,
   exclusiveHotspots: false,
   estimateUnscanned: false,
+  market: null,
 };
 
 export const DEFAULT_CHARACTERS: ScenarioCharacter[] = [
@@ -109,6 +113,22 @@ export const DEFAULT_CHARACTERS: ScenarioCharacter[] = [
 function interval(value: string | null, fallback: number): number {
   const days = Number(value);
   return (INTERVAL_DAYS as readonly number[]).includes(days) ? days : fallback;
+}
+
+/** `region` or `region:location`. */
+function marketFromQuery(value: string | null): MarketScope | null {
+  if (value === null) return null;
+  const [region, location, ...rest] = value.split(":");
+  const regionId = Number(region);
+  if (rest.length > 0 || !Number.isInteger(regionId) || regionId <= 0) return null;
+  if (location === undefined) return { regionId };
+  const locationId = Number(location);
+  return Number.isInteger(locationId) && locationId > 0 ? { regionId, locationId } : null;
+}
+
+function marketToQuery(market: MarketScope | null): string | null {
+  if (market === null) return null;
+  return market.locationId === undefined ? String(market.regionId) : `${market.regionId}:${market.locationId}`;
 }
 
 export function settingsFromQuery(params: URLSearchParams): ScenarioSettings {
@@ -129,6 +149,7 @@ export function settingsFromQuery(params: URLSearchParams): ScenarioSettings {
     maxSystemsPerCharacter: Number.isInteger(systems) && systems > 0 ? systems : null,
     exclusiveHotspots: params.get("solo") === "1",
     estimateUnscanned: params.get("estimate") === "1",
+    market: marketFromQuery(params.get("market")),
   };
 }
 
@@ -150,12 +171,13 @@ export function settingsToQuery(settings: ScenarioSettings, params: URLSearchPar
   put("sys", settings.maxSystemsPerCharacter === null ? null : String(settings.maxSystemsPerCharacter));
   put("solo", settings.exclusiveHotspots ? "1" : null);
   put("estimate", settings.estimateUnscanned ? "1" : null);
+  put("market", marketToQuery(settings.market));
   return next;
 }
 
 const SETTINGS_KEY = "iskworks.piPlanner.settings";
 /** The query keys `settingsToQuery` writes. */
-const SETTING_PARAMS = ["system", "radius", "tax", "reset", "haul", "uplift", "buy", "max", "sys", "solo", "estimate"];
+const SETTING_PARAMS = ["system", "radius", "tax", "reset", "haul", "uplift", "buy", "max", "sys", "solo", "estimate", "market"];
 
 /**
  * The scenario to show: the URL's when it carries any setting (a shared link
@@ -217,7 +239,7 @@ export function scenarioFromSnapshot(snapshot: SavedPlanScenario): {
 } {
   const { characters, characterNames, eveCharacterIds, targetTypeId: _target, ...settings } = snapshot;
   return {
-    settings: { ...DEFAULT_SETTINGS, ...settings },
+    settings: { ...DEFAULT_SETTINGS, ...settings, market: settings.market ?? null },
     characters: characters.map((character, index) => {
       const restored: ScenarioCharacter = {
         name: characterNames[index] ?? `Character ${index + 1}`,

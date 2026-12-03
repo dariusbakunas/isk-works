@@ -151,6 +151,7 @@ fn name(type_id: i64) -> String {
 #[derive(Default)]
 struct FakeMarket {
     requested: Mutex<Vec<i64>>,
+    scopes: Mutex<Vec<MarketScope>>,
 }
 
 #[async_trait]
@@ -158,10 +159,11 @@ impl iskworks_core::FakeMarketRepository for FakeMarket {
     async fn scoped_order_books(
         &self,
         _: WorkspaceId,
-        _: MarketScope,
+        scope: MarketScope,
         type_ids: &[i64],
     ) -> Result<BTreeMap<i64, Vec<MarketOrderView>>, MarketError> {
         self.requested.lock().unwrap().extend_from_slice(type_ids);
+        self.scopes.lock().unwrap().push(scope);
         let order = |type_id: i64, price: i64, side| MarketOrderView {
             observation_id: None,
             import_batch_id: None,
@@ -570,6 +572,60 @@ async fn rank_returns_priced_products_as_decimal_strings() {
     assert_eq!(noble["source"], "headValue");
     // Every product was priced.
     assert!(harness.market.requested.lock().unwrap().contains(&ROBOTICS));
+}
+
+#[tokio::test]
+async fn a_scenario_without_a_market_prices_at_the_workspace_default() {
+    let harness = harness(true);
+    for path in ["rank", "solve"] {
+        let (status, body) = send(
+            &harness.app,
+            with_json(
+                "POST",
+                &format!("/api/planetary/planner/{path}"),
+                &scenario(),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["market"],
+            json!({ "regionId": 10_000_002, "locationId": 60_003_760 }),
+            "{path}"
+        );
+    }
+    let scopes = harness.market.scopes.lock().unwrap();
+    assert!(scopes
+        .iter()
+        .all(|scope| *scope == iskworks_core::DEFAULT_MARKET_SCOPE));
+}
+
+#[tokio::test]
+async fn a_scenario_prices_at_the_market_it_names() {
+    let harness = harness(true);
+    let staging = json!({ "regionId": 10_000_060, "locationId": 1_035_466_617_946_i64 });
+    let mut priced_at_staging = scenario();
+    priced_at_staging["market"] = staging.clone();
+    for path in ["rank", "solve"] {
+        let (status, body) = send(
+            &harness.app,
+            with_json(
+                "POST",
+                &format!("/api/planetary/planner/{path}"),
+                &priced_at_staging,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["market"], staging, "{path}");
+    }
+    let scopes = harness.market.scopes.lock().unwrap();
+    assert!(!scopes.is_empty());
+    assert!(scopes.iter().all(|scope| *scope
+        == MarketScope {
+            region_id: 10_000_060,
+            location_id: Some(1_035_466_617_946),
+        }));
 }
 
 #[tokio::test]

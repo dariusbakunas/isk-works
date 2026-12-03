@@ -26,6 +26,17 @@ vi.mock("../../../../../api/pi-plans", async () => ({
   ...plansApi,
 }));
 
+// The real selector loads regions and hubs; here it shows its scope and
+// picks one staging market.
+const STAGING = { regionId: 10_000_009, locationId: 1_035_466_617_946 };
+vi.mock("../../../../../components/market-scope-selector", () => ({
+  MarketScopeSelector: ({ onChange, scope }: { onChange: (scope: unknown) => void; scope: unknown }) => (
+    <button data-scope={JSON.stringify(scope)} onClick={() => onChange(STAGING)} type="button">
+      Market scope
+    </button>
+  ),
+}));
+
 const HOME = 30_000_797;
 
 function planets(densityPct: string | null): PlannerPlanets {
@@ -79,6 +90,7 @@ function product(overrides: Partial<RankedProduct> = {}): RankedProduct {
 }
 
 const RANKING: PlannerRanking = {
+  market: { regionId: 10_000_002, locationId: 60_003_760 },
   priceObservedAt: "2026-10-31T00:00:00Z",
   availableColonies: 5,
   ranked: [product()],
@@ -158,6 +170,36 @@ describe("PlannerPage", () => {
       expect.objectContaining({ homeSystemId: HOME, radius: 1, resetDays: 3, haulDays: 3, upliftAtLogin: true }),
     );
     expect(screen.getByText("1 system · 1 planet")).toBeInTheDocument();
+  });
+
+  test("prices at the workspace's market until another is picked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Robotics");
+    expect(api.rankProducts).toHaveBeenLastCalledWith(expect.objectContaining({ market: null }));
+    const picker = screen.getByRole("button", { name: "Market scope" });
+    // What the ranking was priced at.
+    await waitFor(() =>
+      expect(picker).toHaveAttribute("data-scope", JSON.stringify({ regionId: 10_000_002, locationId: 60_003_760 })),
+    );
+
+    await user.click(picker);
+    await waitFor(() => expect(api.rankProducts).toHaveBeenLastCalledWith(expect.objectContaining({ market: STAGING })));
+    expect(location).toContain("market=10000009%3A1035466617946");
+    expect(picker).toHaveAttribute("data-scope", JSON.stringify(STAGING));
+
+    await user.click(screen.getByRole("button", { name: "Use workspace default" }));
+    await waitFor(() => expect(api.rankProducts).toHaveBeenLastCalledWith(expect.objectContaining({ market: null })));
+    expect(location).not.toContain("market=");
+  });
+
+  test("a market in the URL is the one ranked and solved at", async () => {
+    api.solvePlan.mockResolvedValue(SOLUTION);
+    renderPage(`/planetary/planner?system=${HOME}&market=10000009`, { view: "plan" });
+    await waitFor(() =>
+      expect(api.solvePlan).toHaveBeenCalledWith(expect.objectContaining({ market: { regionId: 10_000_009 } })),
+    );
+    expect(api.rankProducts).toHaveBeenCalledWith(expect.objectContaining({ market: { regionId: 10_000_009 } }));
   });
 
   test("out of reach is collapsed and offers each reason's action", async () => {

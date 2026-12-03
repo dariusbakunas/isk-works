@@ -472,6 +472,7 @@ fn scenario_request(radius: u8) -> PlannerScenarioDto {
         exclusive_hotspots: false,
         estimate_unscanned: true,
         target_type_id: None,
+        market: None,
     }
 }
 

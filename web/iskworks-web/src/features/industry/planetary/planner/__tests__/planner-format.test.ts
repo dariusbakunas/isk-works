@@ -50,10 +50,20 @@ describe("planner-format", () => {
       maxSystemsPerCharacter: 2,
       exclusiveHotspots: true,
       estimateUnscanned: true,
+      market: { regionId: 10_000_009, locationId: 1_035_466_617_946 },
     };
     const query = settingsToQuery(settings, new URLSearchParams("tab=x"));
     expect(query.get("tab")).toBe("x");
     expect(settingsFromQuery(query)).toEqual(settings);
+  });
+
+  test("a region-wide market round-trips, and a bad one is the workspace default", () => {
+    const regionWide: ScenarioSettings = { ...DEFAULT_SETTINGS, market: { regionId: 10_000_009 } };
+    const query = settingsToQuery(regionWide, new URLSearchParams());
+    expect(query.get("market")).toBe("10000009");
+    expect(settingsFromQuery(query)).toEqual(regionWide);
+    expect(settingsFromQuery(new URLSearchParams("market=x:1")).market).toBeNull();
+    expect(settingsFromQuery(new URLSearchParams("market=10000009:x")).market).toBeNull();
   });
 
   test("bad query values fall back to defaults", () => {

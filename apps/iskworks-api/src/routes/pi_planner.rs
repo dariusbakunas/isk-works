@@ -11,6 +11,7 @@ use iskworks_app::{
     DensityWriteDto, PlanetSettingsWriteDto, PlannerCharacterSkillsDto, PlannerPlanetsDto,
     PlannerRankingDto, PlannerScenarioDto, PlannerSolutionDto,
 };
+use iskworks_core::{MarketScope, WorkspaceId};
 use serde::Deserialize;
 
 use super::planetary::register_coverage;
@@ -83,12 +84,24 @@ async fn put_planet_settings(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The market the scenario names, or the workspace's default one.
+async fn scenario_market(
+    state: &AppState,
+    workspace_id: WorkspaceId,
+    scenario: &PlannerScenarioDto,
+) -> Result<MarketScope, ApiError> {
+    match scenario.market {
+        Some(market) => Ok(market),
+        None => state.workspace_default_market_scope(workspace_id).await,
+    }
+}
+
 async fn rank(
     State(state): State<AppState>,
     Json(scenario): Json<PlannerScenarioDto>,
 ) -> Result<Json<PlannerRankingDto>, ApiError> {
     let (workspace_id, _) = workspace_context(&state).await?;
-    let scope = state.workspace_default_market_scope(workspace_id).await?;
+    let scope = scenario_market(&state, workspace_id, &scenario).await?;
     let ranking = state
         .pi_planner_service()?
         .rank(workspace_id, scope, scenario)
@@ -115,7 +128,7 @@ async fn solve(
     Json(scenario): Json<PlannerScenarioDto>,
 ) -> Result<Json<PlannerSolutionDto>, ApiError> {
     let (workspace_id, _) = workspace_context(&state).await?;
-    let scope = state.workspace_default_market_scope(workspace_id).await?;
+    let scope = scenario_market(&state, workspace_id, &scenario).await?;
     let solution = state
         .pi_planner_service()?
         .solve(workspace_id, scope, scenario)

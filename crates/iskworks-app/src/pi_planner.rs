@@ -219,11 +219,17 @@ pub struct PlannerScenarioDto {
     /// Solve for this product only. Ranking ignores it.
     #[serde(default)]
     pub target_type_id: Option<i64>,
+    /// Where the plan sells and buys; the workspace's default market when
+    /// absent.
+    #[serde(default)]
+    pub market: Option<MarketScope>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannerRankingDto {
+    /// The market the products were priced at.
+    pub market: MarketScope,
     pub price_observed_at: Option<DateTime<Utc>>,
     pub available_colonies: u32,
     pub ranked: Vec<RankedProductDto>,
@@ -769,6 +775,7 @@ impl PiPlannerService {
             })
             .collect();
         Ok(PlannerRankingDto {
+            market: scope,
             price_observed_at,
             available_colonies: scenario.available_colonies(),
             ranked,

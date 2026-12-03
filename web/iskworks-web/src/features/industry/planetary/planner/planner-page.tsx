@@ -4,6 +4,7 @@ import { AlertTriangle, Construction, Globe2, RefreshCw, X } from "lucide-react"
 
 import {
   getPlannerPlanets,
+  pricedMarketScope,
   rankProducts,
   SDE_MISSING_PLANNER_DATA,
   SOLVE_TIMEOUT,
@@ -213,6 +214,7 @@ export function PlannerPage() {
         characters={characters}
         counts={planets.data ? { systems: planets.data.systems.length, planets: planets.data.planets.length } : null}
         home={homeSystem}
+        market={settings.market ?? (ranking.data ? pricedMarketScope(ranking.data.market) : null)}
         onCharactersChange={setCharacters}
         onSettingsChange={setSettings}
         settings={settings}

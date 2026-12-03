@@ -22,6 +22,10 @@ pub const SOLVE_DEADLINE: Duration = Duration::from_secs(20);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannerSolutionDto {
+    /// The market the plan was priced at. Absent on plans saved before the
+    /// planner could choose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market: Option<MarketScope>,
     pub price_observed_at: Option<DateTime<Utc>>,
     pub available_colonies: u32,
     pub plan: PlanDto,
@@ -557,6 +561,7 @@ impl PiPlannerService {
             .map_err(|_| PiPlannerError::SolveTimeout)?
             .map_err(|error| PiPlannerError::Solver(error.to_string()))??;
         Ok(PlannerSolutionDto {
+            market: Some(scope),
             price_observed_at,
             available_colonies,
             plan: plan_dto(&catalogue, &area, plan, &templates),

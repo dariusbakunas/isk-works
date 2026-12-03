@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Minus, Plus, Search, X } from "lucide-react";
 
-import { searchSolarSystems, type SolarSystemSearchResult } from "../../../../api/industry";
+import { searchSolarSystems, type MarketScope, type SolarSystemSearchResult } from "../../../../api/industry";
 import {
   getPlannerCharacters,
   INTERVAL_DAYS,
@@ -9,6 +9,7 @@ import {
   type PlannerCharacterSkills,
   type PlannerSystem,
 } from "../../../../api/pi-planner";
+import { MarketScopeSelector } from "../../../../components/market-scope-selector";
 import { DropdownMenu, type DropdownMenuItem } from "../../../../components/dropdown-menu";
 import { useDebouncedLookup } from "../../../../hooks/use-debounced-lookup";
 import { apiMessage } from "../../../../api/api-error";
@@ -177,10 +178,14 @@ export function ScenarioBar({
   characters,
   counts,
   home,
+  market,
   onCharactersChange,
   onSettingsChange,
   settings,
 }: {
+  /** The market prices come from: the scenario's, else the one the last
+   * ranking was priced at; `null` until either is known. */
+  market: MarketScope | null;
   characters: ScenarioCharacter[];
   /** In range of the home system, once loaded. */
   counts: { systems: number; planets: number } | null;
@@ -288,6 +293,25 @@ export function ScenarioBar({
           title="How often you move goods between planets and to market. Longer gaps need more storage."
           value={settings.haulDays as (typeof INTERVAL_DAYS)[number]}
         />
+        <div title="Where the plan sells its output and buys what it can't make. Prices come from this market.">
+          <span className="iw-eyebrow mb-1 block text-muted">Market</span>
+          {market ? (
+            <span className="flex items-center gap-2">
+              <MarketScopeSelector onChange={(next) => set({ market: next })} scope={market} />
+              {settings.market ? (
+                <button
+                  className="text-xs text-muted underline-offset-2 hover:text-foreground hover:underline"
+                  onClick={() => set({ market: null })}
+                  type="button"
+                >
+                  Use workspace default
+                </button>
+              ) : null}
+            </span>
+          ) : (
+            <span className="flex h-8 items-center text-xs text-muted">Workspace default</span>
+          )}
+        </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
         <label
