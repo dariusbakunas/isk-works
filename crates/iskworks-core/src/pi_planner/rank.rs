@@ -52,7 +52,7 @@ pub struct RankScenario {
     /// Unscanned resources yield the security band's default density.
     /// Off, only what the player entered is extracted.
     pub estimate_unscanned: bool,
-    /// Plan for this product: sell only it and its own intermediates.
+    /// Plan for this product: it is the only thing sold.
     /// The ranking ignores it.
     pub target: Option<i64>,
 }
@@ -116,18 +116,17 @@ pub struct Prices {
 }
 
 impl Prices {
-    /// Sale prices kept only for `product` and what goes into it.
+    /// The sale price kept only for `product`. What goes into it is not
+    /// sold: where an intermediate out-earns the product, a plan allowed to
+    /// sell it would never build the product at all.
     #[must_use]
-    pub fn for_target(&self, catalogue: &PiCatalogue, product: i64) -> Self {
-        let chain = expand(catalogue, product, 1.0)
-            .map(|chain| chain.per_hour.into_keys().collect::<BTreeSet<_>>())
-            .unwrap_or_default();
+    pub fn for_target(&self, product: i64) -> Self {
         Self {
             best_buy: self
                 .best_buy
-                .iter()
-                .filter(|(type_id, _)| **type_id == product || chain.contains(type_id))
+                .get_key_value(&product)
                 .map(|(type_id, price)| (*type_id, *price))
+                .into_iter()
                 .collect(),
             best_sell: self.best_sell.clone(),
         }

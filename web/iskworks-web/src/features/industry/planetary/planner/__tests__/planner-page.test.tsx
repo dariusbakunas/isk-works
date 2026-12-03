@@ -512,6 +512,18 @@ describe("PlannerPage plan tab", () => {
     expect(screen.queryByRole("table", { name: "Colonies" })).toBeNull();
   });
 
+  test("a product that can't be made says so by name", async () => {
+    const user = userEvent.setup();
+    api.solvePlan.mockResolvedValue({
+      ...solution,
+      plan: { ...solution.plan, colonies: [] },
+      whatIfs: { ...solution.whatIfs, scanFirst: [] },
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Plan Robotics" }));
+    expect(await screen.findByText(/Robotics can't be made at a profit with these prices and planets\./)).toBeInTheDocument();
+  });
+
   test("a resource extracted on two planets is listed once", async () => {
     const base = { resourceTypeId: 2300, resourceName: "Base Metals", planetName: "Q-3HS5 I", contested: false };
     api.rankProducts.mockResolvedValue({

@@ -1122,7 +1122,7 @@ fn solve_once(
     let targeted;
     let prices = match scenario.target {
         Some(product) => {
-            targeted = prices.for_target(catalogue, product);
+            targeted = prices.for_target(product);
             &targeted
         }
         None => prices,
