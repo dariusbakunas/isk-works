@@ -1,3 +1,4 @@
+import type { MarketScope } from "./industry/market";
 import { requestJson } from "./workspace";
 
 /**
@@ -101,6 +102,20 @@ export interface PlannerScenario {
   estimateUnscanned: boolean;
   /** Solve for this product only: sell it and its own intermediates. */
   targetTypeId?: number | null;
+  /** Where the plan sells and buys; `null` is the workspace's default market. */
+  market?: MarketScope | null;
+}
+
+/** The market a ranking or plan was priced at; no location is region-wide. */
+export interface PricedMarket {
+  regionId: number;
+  locationId: number | null;
+}
+
+export function pricedMarketScope(market: PricedMarket): MarketScope {
+  return market.locationId === null
+    ? { regionId: market.regionId }
+    : { regionId: market.regionId, locationId: market.locationId };
 }
 
 export interface RankedInput {
@@ -154,6 +169,7 @@ export interface OutOfReachProduct {
 }
 
 export interface PlannerRanking {
+  market: PricedMarket;
   priceObservedAt: string | null;
   availableColonies: number;
   ranked: RankedProduct[];
@@ -316,6 +332,8 @@ export interface ScanFirst {
 }
 
 export interface PlannerSolution {
+  /** Absent on plans saved before the planner could choose a market. */
+  market?: PricedMarket;
   priceObservedAt: string | null;
   availableColonies: number;
   plan: PiPlan;
