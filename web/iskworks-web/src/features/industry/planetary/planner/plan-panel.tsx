@@ -35,6 +35,66 @@ const COLUMNS: OperationalColumn[] = [
 ];
 
 
+/** The command centers to bring, most needed first. With a checklist only
+ * the colonies not yet set up count, so the list shrinks as they are ticked. */
+function CommandCenters({
+  characterNames,
+  colonies,
+  setUp,
+}: {
+  characterNames: string[];
+  colonies: PlanColony[];
+  setUp?: SetUpChecklist;
+}) {
+  // A plan saved before command centers were listed may not name them.
+  if (!colonies.some((colony) => colony.commandCenter)) return null;
+  const byType = new Map<number, { name: string; count: number; byCharacter: Map<number, number> }>();
+  for (const colony of colonies) {
+    if (!colony.commandCenter || setUp?.indexes.has(colony.index)) continue;
+    const entry = byType.get(colony.commandCenter.typeId) ?? {
+      name: colony.commandCenter.name,
+      count: 0,
+      byCharacter: new Map<number, number>(),
+    };
+    entry.count += 1;
+    entry.byCharacter.set(colony.character, (entry.byCharacter.get(colony.character) ?? 0) + 1);
+    byType.set(colony.commandCenter.typeId, entry);
+  }
+  const types = [...byType.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const total = types.reduce((sum, type) => sum + type.count, 0);
+  return (
+    <section aria-label="Command centers" className="rounded-md border border-border px-3 py-2 text-xs">
+      <h3 className="flex items-center gap-2 text-[0.65rem] uppercase text-muted">
+        {setUp ? "Command centers to place" : "Command centers needed"}
+        <span
+          aria-label={`${total} ${total === 1 ? "command center" : "command centers"}`}
+          className="rounded-sm border border-border px-1 font-mono text-foreground"
+        >
+          {total}
+        </span>
+      </h3>
+      {total === 0 ? (
+        <p className="mt-1 text-success">Every command center is placed.</p>
+      ) : (
+        <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+          {types.map((type) => (
+            <li
+              key={type.name}
+              // Each character founds their own colonies, so brings their own.
+              title={[...type.byCharacter]
+                .sort(([a], [b]) => a - b)
+                .map(([character, count]) => `${characterNames[character] ?? `Character ${character + 1}`} ${count}`)
+                .join(" · ")}
+            >
+              <b className="font-mono">{type.count}</b> × {type.name}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function percent(share: string): string {
   return `${Math.round(Number(share) * 100)} %`;
 }
@@ -241,6 +301,7 @@ export function PlanPanel({
                 </span>
               </p>
             ) : null}
+            <CommandCenters characterNames={characterNames} colonies={plan.colonies} setUp={setUp} />
             <OperationalTable ariaLabel="Colonies" columns={columns} onSelectRow={() => {}} selectedRowKey={null}>
               {characters.map((character) => {
                 const mine = plan.colonies.filter((colony) => colony.character === character);

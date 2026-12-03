@@ -190,7 +190,8 @@ impl AppState {
             .ok_or(ApiError::ServiceUnavailable(
                 "Saved PI plans are unavailable.",
             ))?;
-        Ok(iskworks_app::PiSavedPlansService::new(repository))
+        Ok(iskworks_app::PiSavedPlansService::new(repository)
+            .with_command_centers(self.sde_repository.clone()))
     }
 
     pub(crate) fn skill_catalogue_service(

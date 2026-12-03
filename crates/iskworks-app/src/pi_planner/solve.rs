@@ -70,6 +70,14 @@ pub struct StructureCountDto {
     pub count: u32,
 }
 
+/// A structure type by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructureDto {
+    pub type_id: i64,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupDto {
@@ -103,6 +111,11 @@ pub struct ColonyDto {
     pub system_name: String,
     pub jumps: u8,
     pub role: ColonyRoleDto,
+    /// The command center this planet type takes: what the character has
+    /// to bring to found the colony. Absent in plans saved before it was
+    /// listed, which get it when they are read.
+    #[serde(default)]
+    pub command_center: Option<StructureDto>,
     pub setup: SetupDto,
     pub extracts: Vec<RateDto>,
     pub imports: Vec<RateDto>,
@@ -305,6 +318,19 @@ fn plan_dto(
             .find(|planet| planet.planet_id == planet_id)
             .and_then(|planet| area.system(planet.solar_system_id))
     };
+    let command_center = |planet_id: i64| {
+        let planet = area
+            .planets
+            .iter()
+            .find(|planet| planet.planet_id == planet_id)?;
+        let pin = catalogue
+            .catalogue
+            .pin_on(PlanetPinKind::CommandCenter, planet.type_id)?;
+        Some(StructureDto {
+            type_id: pin.type_id,
+            name: catalogue.name(pin.type_id),
+        })
+    };
     let colonies = plan
         .colonies
         .iter()
@@ -323,6 +349,7 @@ fn plan_dto(
                 ColonyRole::Extraction => ColonyRoleDto::Extraction,
                 ColonyRole::Factory => ColonyRoleDto::Factory,
             },
+            command_center: command_center(colony.planet_id),
             setup: SetupDto {
                 ecus: colony.layout.ecus,
                 heads: colony.layout.heads,

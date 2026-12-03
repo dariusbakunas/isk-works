@@ -77,6 +77,57 @@ describe("PlanPanel", () => {
     expect(screen.getByRole("note")).toHaveTextContent("On 1 planet more than one of your characters extracts the same resource");
   });
 
+  test("lists the command centers the plan needs, by type", () => {
+    renderPanel();
+    const list = screen.getByRole("region", { name: "Command centers" });
+    expect(within(list).getByText("Command centers needed")).toBeInTheDocument();
+    expect(within(list).getByLabelText("3 command centers")).toBeInTheDocument();
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(["2 × Barren Command Center", "1 × Lava Command Center"]);
+    // Each character brings their own.
+    expect(items[0]).toHaveAttribute("title", "Valka 1 · Alt 1");
+    expect(items[1]).toHaveAttribute("title", "Valka 1");
+  });
+
+  test("a checklist lists only the command centers still to place", () => {
+    const panel = (indexes: number[]) => (
+      <PlanPanel
+        characterNames={["Valka", "Alt"]}
+        haulDays={3}
+        resetDays={3}
+        setUp={{ indexes: new Set(indexes), onToggle: vi.fn() }}
+        solution={SOLUTION}
+        solving={false}
+      />
+    );
+    const { rerender } = render(panel([]));
+    const list = screen.getByRole("region", { name: "Command centers" });
+    expect(within(list).getByText("Command centers to place")).toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+
+    // Valka's Barren colony is set up: one Barren left, for Alt.
+    rerender(panel([0]));
+    expect(within(list).getByLabelText("2 command centers")).toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "1 × Barren Command Center",
+      "1 × Lava Command Center",
+    ]);
+    expect(within(list).getAllByRole("listitem")[0]).toHaveAttribute("title", "Alt 1");
+
+    rerender(panel([0, 1, 2]));
+    expect(within(list).queryAllByRole("listitem")).toHaveLength(0);
+    expect(within(list).getByText("Every command center is placed.")).toBeInTheDocument();
+  });
+
+  test("a plan that doesn't name its command centers shows no list", () => {
+    const unnamed = {
+      ...SOLUTION,
+      plan: { ...SOLUTION.plan, colonies: SOLUTION.plan.colonies.map((colony) => ({ ...colony, commandCenter: null })) },
+    };
+    renderPanel(false, unnamed);
+    expect(screen.queryByRole("region", { name: "Command centers" })).toBeNull();
+  });
+
   test("the magnifier opens a colony's template", async () => {
     const user = userEvent.setup();
     renderPanel();

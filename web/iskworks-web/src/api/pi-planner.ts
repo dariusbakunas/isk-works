@@ -216,6 +216,9 @@ export interface PlanColony {
   systemName: string;
   jumps: number;
   role: "extraction" | "factory";
+  /** What the character brings to found the colony. Missing when it could
+   * not be looked up for a plan saved before it was listed. */
+  commandCenter?: { typeId: number; name: string } | null;
   setup: {
     ecus: number;
     heads: number;
