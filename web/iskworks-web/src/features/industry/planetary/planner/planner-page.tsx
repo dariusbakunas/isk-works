@@ -319,8 +319,8 @@ export function PlannerPage() {
               {targetName !== null ? (
                 <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs">
                   <span>
-                    Planning <b className="text-foreground">{targetName}</b> only: it and its intermediates are the only
-                    things sold.
+                    Planning <b className="text-foreground">{targetName}</b> only: it is the only thing sold, so colonies
+                    it can't use stay free.
                   </span>
                   <button className="ml-auto text-primary hover:underline" onClick={() => setTarget(null)} type="button">
                     Show the best mix
@@ -363,6 +363,7 @@ export function PlannerPage() {
                     resetDays={settings.resetDays}
                     solution={plan}
                     solving={solution.loading}
+                    targetName={targetName}
                   />
                 </section>
               )}

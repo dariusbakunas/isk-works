@@ -112,6 +112,7 @@ export function PlanPanel({
   setUp,
   solution,
   solving,
+  targetName,
 }: {
   characterNames: string[];
   haulDays: number;
@@ -124,6 +125,8 @@ export function PlanPanel({
   setUp?: SetUpChecklist;
   solution: PlannerSolution;
   solving: boolean;
+  /** The one product planned for, when the plan is not the best mix. */
+  targetName?: string | null;
 }) {
   const columns = setUp ? [SET_UP_COLUMN, ...COLUMNS] : COLUMNS;
   // A saved plan shows the grid without changing its cadence.
@@ -174,7 +177,10 @@ export function PlanPanel({
     }
     return (
       <div className="p-6 text-center text-sm text-muted">
-        No colony pays with these prices and planets. Try a wider radius or allow buying intermediates.
+        {targetName
+          ? `${targetName} can't be made at a profit with these prices and planets.`
+          : "No colony pays with these prices and planets."}{" "}
+        Try a wider radius or allow buying intermediates.
       </div>
     );
   }

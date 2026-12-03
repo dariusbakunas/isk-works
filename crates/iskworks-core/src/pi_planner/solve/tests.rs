@@ -92,7 +92,34 @@ fn without_estimates_only_entered_readings_are_planned() {
 }
 
 #[test]
-fn a_target_sells_only_that_product_and_its_intermediates() {
+fn a_target_is_made_even_when_its_intermediates_would_sell_for_more() {
+    // Precious Metals alone out-earn Robotics; a plan for Robotics still
+    // builds Robotics instead of selling the P1 it would have used.
+    let dear_p1 = prices(&[
+        (REACTIVE_METALS, 500.0),
+        (PRECIOUS_METALS, 50_000.0),
+        (TOXIC_METALS, 450.0),
+        (CHIRAL_STRUCTURES, 520.0),
+        (MECHANICAL_PARTS, 9_000.0),
+        (CONSUMER_ELECTRONICS, 9_500.0),
+        (ROBOTICS, 90_000.0),
+    ]);
+    let targeted = RankScenario {
+        target: Some(ROBOTICS),
+        ..scenario(vec![character(5), character(5)])
+    };
+    let result = plan(&targeted, &q3hs5(), &dear_p1);
+
+    assert!(sold(&result, ROBOTICS) > 0.0, "{:#?}", result.flows);
+    assert!(result
+        .flows
+        .iter()
+        .filter(|flow| flow.to == FlowEnd::Market)
+        .all(|flow| flow.type_id == ROBOTICS));
+}
+
+#[test]
+fn a_target_sells_only_that_product() {
     let targeted = |product: i64| RankScenario {
         target: Some(product),
         ..scenario(vec![character(5), character(5)])
@@ -111,10 +138,7 @@ fn a_target_sells_only_that_product_and_its_intermediates() {
 
     let robotics = plan(&targeted(ROBOTICS), &q3hs5(), &market());
     assert!(sold(&robotics, ROBOTICS) > 0.0);
-    let chain = super::super::chain::expand(&catalogue(), ROBOTICS, 1.0).unwrap();
-    assert!(market_types(&robotics)
-        .iter()
-        .all(|type_id| chain.per_hour.contains_key(type_id)));
+    assert_eq!(market_types(&robotics), [ROBOTICS].into());
     // The best mix earns at least as much as any one product.
     let best = plan(
         &scenario(vec![character(5), character(5)]),
