@@ -1,4 +1,4 @@
-import { ClipboardCopy, ClipboardPaste, Trash2, X } from "lucide-react";
+import { ClipboardCopy, ClipboardPaste, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { resolveTypes, searchTypes, type TypeSearchResult } from "../../api/sde";
@@ -60,9 +60,25 @@ function AddItem({ onAdd }: { onAdd: (line: PendingLine) => void }) {
   const [searchFailed, setSearchFailed] = useState(false);
   const lookup = useDebouncedLookup<TypeSearchResult>(query, searchTypes, () => setSearchFailed(true));
 
+  // Picking an item only chooses it: the quantity comes next, then Add.
+  const [picked, setPicked] = useState<TypeSearchResult | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const quantityInput = useRef<HTMLInputElement>(null);
+
   function pick(type: TypeSearchResult) {
-    onAdd({ name: type.typeName, quantity: Math.max(1, clampQuantity(Number(quantity))) });
+    setPicked(type);
+    setQuery(type.typeName);
+    quantityInput.current?.focus();
+    quantityInput.current?.select();
+  }
+
+  function add() {
+    if (!picked) return;
+    onAdd({ name: picked.typeName, quantity: Math.max(1, clampQuantity(Number(quantity))) });
+    setPicked(null);
     setQuery("");
+    setQuantity("1");
+    nameInput.current?.focus();
   }
 
   return (
@@ -72,12 +88,16 @@ function AddItem({ onAdd }: { onAdd: (line: PendingLine) => void }) {
         className={`${input} flex-1`}
         onChange={(event) => {
           setSearchFailed(false);
+          setPicked(null);
           setQuery(event.target.value);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && lookup.results[0]) pick(lookup.results[0]);
+          if (event.key !== "Enter") return;
+          if (picked) add();
+          else if (lookup.results[0]) pick(lookup.results[0]);
         }}
         placeholder="Add an item…"
+        ref={nameInput}
         value={query}
       />
       <input
@@ -85,9 +105,23 @@ function AddItem({ onAdd }: { onAdd: (line: PendingLine) => void }) {
         className={`${input} w-20 text-right font-mono tabular-nums`}
         inputMode="numeric"
         onChange={(event) => setQuantity(event.target.value.replace(/\D/g, ""))}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") add();
+        }}
+        ref={quantityInput}
         value={quantity}
       />
-      {query.trim().length >= 2 ? (
+      <button
+        className="iw-button-primary min-h-7 gap-1 px-2 text-[10px]"
+        disabled={!picked}
+        onClick={add}
+        title={picked ? `Add ${picked.typeName}` : "Pick an item first"}
+        type="button"
+      >
+        <Plus aria-hidden="true" className="h-3 w-3" />
+        Add
+      </button>
+      {!picked && query.trim().length >= 2 ? (
         <ul
           aria-label="Matching items"
           className="absolute left-0 right-0 top-full z-10 mt-px max-h-56 overflow-y-auto border border-border bg-[#151b23] shadow-2xl"
@@ -300,7 +334,7 @@ export function ShippingWindow({ state: stored, setState }: ToolWindowRenderProp
                 );
               })}
             </ul>
-            <div className="flex items-center gap-2 pt-1.5 text-[10px]">
+            <div className="flex items-center gap-3 pt-1.5 text-[10px]">
               <button
                 className="flex items-center gap-1 text-subtle hover:text-danger"
                 onClick={() => setState({ ...state, items: [], unmatched: [] })}
@@ -309,6 +343,15 @@ export function ShippingWindow({ state: stored, setState }: ToolWindowRenderProp
                 <Trash2 aria-hidden="true" className="h-3 w-3" />
                 Clear all
               </button>
+              <CopyValueButton
+                label="Copy the list as a shopping list"
+                value={state.items
+                  .filter((item) => item.quantity > 0)
+                  .map((item) => `${item.name} ${item.quantity}`)
+                  .join("\n")}
+              >
+                Copy list
+              </CopyValueButton>
               <span className="ml-auto text-muted">Total</span>
               <span className="font-mono font-semibold tabular-nums text-bright">{formatM3(plan.totalMicro)} m³</span>
             </div>
