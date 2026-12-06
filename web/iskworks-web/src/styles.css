@@ -339,7 +339,7 @@ body {
 
 .iw-calendar-segment button,
 .iw-calendar-view-switch button,
-.iw-calendar-character-trigger {
+.iw-character-filter-trigger {
   min-height: 28px;
   padding: 0 8px;
   color: var(--color-muted);
@@ -353,10 +353,10 @@ body {
 .iw-calendar-view-switch button[aria-pressed="true"] { background: color-mix(in srgb, var(--color-primary) 16%, transparent); color: var(--color-primary); }
 .iw-calendar-segment button:focus-visible,
 .iw-calendar-view-switch button:focus-visible,
-.iw-calendar-character-trigger:focus-visible,
-.iw-calendar-character-option:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.iw-character-filter-trigger:focus-visible,
+.iw-character-filter-option:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 
-.iw-calendar-character-trigger {
+.iw-character-filter-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -365,7 +365,7 @@ body {
   background: var(--color-panel-strong);
 }
 
-.iw-calendar-character-menu {
+.iw-character-filter-menu {
   position: absolute;
   z-index: 50;
   top: calc(100% + 4px);
@@ -378,7 +378,7 @@ body {
   box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
 }
 
-.iw-calendar-character-option {
+.iw-character-filter-option {
   display: flex;
   width: 100%;
   align-items: center;
@@ -389,8 +389,8 @@ body {
   text-align: left;
 }
 
-.iw-calendar-character-option:hover,
-.iw-calendar-character-option:focus-visible { background: var(--color-panel); }
+.iw-character-filter-option:hover,
+.iw-character-filter-option:focus-visible { background: var(--color-panel); }
 
 .iw-calendar-weekdays,
 .iw-calendar-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -490,7 +490,7 @@ body {
 @media (max-width: 47.999rem) {
   .iw-calendar-view-switch button { min-height: 28px; padding-inline: 7px; }
   .iw-calendar-filters { flex-wrap: wrap; max-width: 100%; overflow: visible; padding-bottom: 2px; }
-  .iw-calendar-character-menu { right: 0; left: auto; }
+  .iw-character-filter-menu { right: 0; left: auto; }
   .iw-calendar-month { width: 280px; max-width: 100%; margin-inline: auto; }
   .iw-calendar-weekdays > div { padding: 4px 0; text-align: center; }
   .iw-calendar-day { min-height: 40px; padding: 2px; }

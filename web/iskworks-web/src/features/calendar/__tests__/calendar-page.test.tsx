@@ -75,9 +75,10 @@ test("pushes month navigation and replaces type, character, and timezone state",
   await user.click(screen.getByRole("button", { name: /Filter by character/ }));
   await user.click(screen.getByRole("menuitemcheckbox", { name: "Alix Morgan" }));
   expect(screen.getByTestId("location")).toHaveTextContent("character=0aa719e8-f94f-4ef1-8f47-cf649d3b2d95");
-  await user.click(screen.getByRole("button", { name: /Filter by character/ }));
   await user.click(screen.getByRole("menuitemcheckbox", { name: "Bryn Vale" }));
-  expect(screen.getByRole("button", { name: "Filter by character: 2 characters" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Filter by character: All 2 chars" })).toBeInTheDocument();
+  expect(screen.getByTestId("location")).not.toHaveTextContent("character=");
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Local time" }));
   expect(screen.getByTestId("location")).toHaveTextContent("tz=local");
   await user.click(screen.getByRole("button", { name: "Today" }));

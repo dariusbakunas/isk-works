@@ -113,7 +113,8 @@ describe("Market Orders", () => {
     expect(within(table).getByText("Megacyte")).toBeInTheDocument();
 
     fireEvent.click(within(screen.getByRole("group", { name: "Side" })).getByRole("button", { name: "All" }));
-    fireEvent.click(within(screen.getByRole("group", { name: "Characters" })).getByRole("button", { name: "Ilsa Morrow" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter by character: All 2 chars" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Kael Varon" }));
     expect(screen.getByTestId("location")).toHaveTextContent(`hide=${ILSA}`);
     expect(within(table).queryByText("Large Skill Injector")).not.toBeInTheDocument();
   });
