@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
-    "@tailwindcss/vite": "4.1.12",
+    "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-react": "4.7.0",
     "@xyflow/react": "^12.11.5",
     "logrocket": "^12.3.0",
@@ -25,7 +25,7 @@
     "react-markdown": "9.1.0",
     "react-router": "7.18.4",
     "recharts": "^3.10.1",
-    "tailwindcss": "4.1.12",
+    "tailwindcss": "4.3.5",
     "vite": "6.4.5"
   },
   "devDependencies": {
