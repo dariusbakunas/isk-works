@@ -1,7 +1,7 @@
 import type { CharacterTotal } from "../../../api/finance-analytics";
 import { formatIskAbbreviated, formatIskSummary } from "../../../components/money";
 import { CharacterName, Private } from "../../../observability/private";
-import { characterColor } from "./analytics-header";
+import { characterColor } from "../../../components/character-filter";
 import { numeric } from "./analytics-format";
 import { NoData } from "./category-donuts";
 

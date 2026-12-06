@@ -7,6 +7,7 @@ import { beginAuthorization } from "../../api/esi";
 import type { JobCharacter, JobSlots, JobView, SlotUsage } from "../../api/jobs";
 import { OperationalTable, OperationalTableGroup, OperationalTableRow, type OperationalColumn } from "../../components/operational-table";
 import { EmptyState, InlineAlert, Panel, ProgressBar } from "../../components/primitives";
+import { CharacterFilter, hiddenCharacterIds, shownCharacterIds } from "../../components/character-filter";
 import { CharacterName } from "../../observability/private";
 import { industryJobLocation, industryJobProgress } from "../characters/industry-jobs";
 import { KpiCard } from "../../components/kpi-card";
@@ -227,30 +228,16 @@ export function ActiveJobsTab() {
             <span className="sr-only">Search jobs</span>
             <input className="iw-input w-52 pl-8" onChange={(event) => setSearch(event.target.value)} placeholder="Blueprint or product" type="search" value={search} />
           </label>
-          <div aria-label="Characters" className="flex flex-wrap gap-1" role="group">
-            {characters.map((character) => {
-              const shown = !hiddenCharacters.has(character.connectionId);
-              return (
-                <button
-                  aria-pressed={shown}
-                  className={`rounded-[2px] border px-2 py-1 text-xs ${shown ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted"}`}
-                  key={character.connectionId}
-                  onClick={() =>
-                    update((next) => {
-                      const hidden = new Set(next.getAll("hide"));
-                      if (hidden.has(character.connectionId)) hidden.delete(character.connectionId);
-                      else hidden.add(character.connectionId);
-                      next.delete("hide");
-                      for (const id of hidden) next.append("hide", id);
-                    })
-                  }
-                  type="button"
-                >
-                  <CharacterName name={character.characterName} />
-                </button>
-              );
-            })}
-          </div>
+          <CharacterFilter
+            characters={characters}
+            onChange={(selected) =>
+              update((next) => {
+                next.delete("hide");
+                for (const id of hiddenCharacterIds(characters, selected)) next.append("hide", id);
+              })
+            }
+            selected={shownCharacterIds(characters, hiddenCharacters)}
+          />
           <label>
             <span className="sr-only">Activity</span>
             <select className="iw-input" onChange={(event) => update((next) => (event.target.value ? next.set("activity", event.target.value) : next.delete("activity")))} value={activity}>

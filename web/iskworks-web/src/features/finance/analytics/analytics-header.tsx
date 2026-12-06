@@ -1,9 +1,6 @@
-import { Check, ChevronDown, Users } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-
 import type { AnalyticsGranularity } from "../../../api/finance-analytics";
 import type { FinanceCharacter } from "../../../api/finance";
-import { CharacterName, PRIVATE_ATTR } from "../../../observability/private";
+import { CharacterFilter } from "../../../components/character-filter";
 import { Segment } from "../../calendar/calendar-filters";
 import { FinanceDateField } from "../../../components/finance-filter-controls";
 import type { AnalyticsUrlState, RangePreset } from "./analytics-url-state";
@@ -21,11 +18,6 @@ const GRANULARITY_OPTIONS = [
   ["week", "Week", "Group by week"],
   ["month", "Month", "Group by month"],
 ] as const;
-
-/** Character swatches reuse the category palette, by position in the roster. */
-export function characterColor(index: number): string {
-  return `var(--color-cat-${(index % 8) + 1})`;
-}
 
 export function AnalyticsHeader({
   state,
@@ -93,112 +85,9 @@ export function AnalyticsHeader({
           <span aria-hidden="true" className="iw-compare-toggle-track" data-on={state.excludeInventory} />
           Exclude inventory buys
         </button>
-        <CharacterSelect characters={characters} onChange={(selected) => onChange({ characters: selected })} selected={state.characters} />
+        <CharacterFilter characters={characters} onChange={(selected) => onChange({ characters: selected })} selected={state.characters} />
         <Segment label="Granularity" onChange={(value) => onChange({ granularity: value })} options={GRANULARITY_OPTIONS} value={granularity} />
       </div>
     </header>
-  );
-}
-
-function CharacterSelect({
-  characters,
-  selected,
-  onChange,
-}: {
-  characters: FinanceCharacter[];
-  selected: string[];
-  onChange: (connectionIds: string[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  const single = selected.length === 1 ? characters.find(({ connectionId }) => connectionId === selected[0]) : undefined;
-  const summary = selected.length === 0
-    ? `All ${characters.length} chars`
-    : single?.characterName ?? `${selected.length} characters`;
-
-  function toggle(connectionId: string) {
-    // From "all", picking one narrows to just that one; emptying goes back to all.
-    const next = selected.length === 0
-      ? [connectionId]
-      : selected.includes(connectionId)
-        ? selected.filter((id) => id !== connectionId)
-        : [...selected, connectionId];
-    onChange(next.length === characters.length ? [] : next);
-  }
-
-  return (
-    <div className="relative" ref={rootRef}>
-      <button
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label={`Filter by character: ${summary}`}
-        className="iw-calendar-character-trigger"
-        disabled={characters.length === 0}
-        onClick={() => setOpen((value) => !value)}
-        type="button"
-      >
-        <span aria-hidden="true" className="flex -space-x-1.5">
-          {characters
-            .map((character, index) => ({ character, index }))
-            .filter(({ character }) => selected.length === 0 || selected.includes(character.connectionId))
-            .slice(0, 4)
-            .map(({ character, index }) => (
-              <span
-                className="grid h-4 w-4 place-items-center rounded-full border border-panel-strong text-[0.5rem] font-bold text-background"
-                key={character.connectionId}
-                style={{ background: characterColor(index) }}
-              >
-                {character.characterName.charAt(0)}
-              </span>
-            ))}
-          {characters.length === 0 ? <Users className="h-3 w-3" /> : null}
-        </span>
-        <span className="max-w-32 truncate" {...PRIVATE_ATTR}>{summary}</span>
-        <ChevronDown aria-hidden="true" className="h-3 w-3" />
-      </button>
-      {open ? (
-        <div className="iw-calendar-character-menu" role="menu">
-          <button className="iw-calendar-character-option" onClick={() => onChange([])} role="menuitem" type="button">
-            <span className="w-4">{selected.length === 0 ? <Check aria-hidden="true" className="h-3 w-3 text-primary" /> : null}</span>
-            All characters
-          </button>
-          {characters.map((character, index) => {
-            const checked = selected.length === 0 || selected.includes(character.connectionId);
-            return (
-              <button
-                aria-checked={checked}
-                aria-label={character.characterName}
-                className="iw-calendar-character-option"
-                key={character.connectionId}
-                onClick={() => toggle(character.connectionId)}
-                role="menuitemcheckbox"
-                type="button"
-              >
-                <span className="w-4">{checked ? <Check aria-hidden="true" className="h-3 w-3 text-primary" /> : null}</span>
-                <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: characterColor(index) }} />
-                <CharacterName className="truncate" name={character.characterName} />
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
   );
 }

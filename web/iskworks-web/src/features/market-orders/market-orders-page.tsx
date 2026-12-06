@@ -8,6 +8,7 @@ import { KpiCard } from "../../components/kpi-card";
 import { formatIskCompact, formatIskSummary } from "../../components/money";
 import { OperationalTable, OperationalTableGroup, OperationalTableRow, type OperationalColumn } from "../../components/operational-table";
 import { EmptyState, InlineAlert, PageHeader, Panel } from "../../components/primitives";
+import { CharacterFilter, hiddenCharacterIds, shownCharacterIds } from "../../components/character-filter";
 import { CharacterName } from "../../observability/private";
 import {
   BestCompetitorCell,
@@ -273,30 +274,16 @@ export function MarketOrdersPage() {
           >
             <TrendingDown aria-hidden="true" className="h-3.5 w-3.5" /> Outbid only
           </button>
-          <div aria-label="Characters" className="flex flex-wrap gap-1" role="group">
-            {characters.map((character) => {
-              const shown = !hiddenCharacters.has(character.connectionId);
-              return (
-                <button
-                  aria-pressed={shown}
-                  className={`rounded-[2px] border px-2 py-1 text-xs ${shown ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted"}`}
-                  key={character.connectionId}
-                  onClick={() =>
-                    update((next) => {
-                      const hidden = new Set(next.getAll("hide"));
-                      if (hidden.has(character.connectionId)) hidden.delete(character.connectionId);
-                      else hidden.add(character.connectionId);
-                      next.delete("hide");
-                      for (const id of hidden) next.append("hide", id);
-                    })
-                  }
-                  type="button"
-                >
-                  <CharacterName name={character.characterName} />
-                </button>
-              );
-            })}
-          </div>
+          <CharacterFilter
+            characters={characters}
+            onChange={(selected) =>
+              update((next) => {
+                next.delete("hide");
+                for (const id of hiddenCharacterIds(characters, selected)) next.append("hide", id);
+              })
+            }
+            selected={shownCharacterIds(characters, hiddenCharacters)}
+          />
           <label>
             <span className="sr-only">Location</span>
             <select

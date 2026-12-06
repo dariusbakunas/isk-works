@@ -111,7 +111,9 @@ describe("Jobs › Active", () => {
     ]);
     expect(screen.getByTestId("location")).toHaveTextContent("group=activity");
 
-    fireEvent.click(within(screen.getByRole("group", { name: "Characters" })).getByRole("button", { name: "Mox Halden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter by character: All 2 chars" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Kira Vantor" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("hide=");
     expect(within(table).queryByText("Revelation Blueprint")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Activity"), { target: { value: "reaction" } });
