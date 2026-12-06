@@ -184,6 +184,20 @@ async function boardToolbar() {
   return within(await screen.findByTestId("board-toolbar"));
 }
 
+// Sets the toolbar's Assignee filter to exactly these rows of its menu.
+async function chooseAssignees(...names: string[]) {
+  const toolbar = await boardToolbar();
+  await userEvent.click(toolbar.getByRole("button", { name: /^Assignee: / }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "All characters" }));
+  for (const name of names) await userEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+  await userEvent.click(toolbar.getByRole("button", { name: /^Assignee: / }));
+}
+
+async function expectAssigneeFilter(summary: string) {
+  const toolbar = await boardToolbar();
+  expect(toolbar.getByRole("button", { name: `Assignee: ${summary}` })).toBeInTheDocument();
+}
+
 describe("BoardPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1628,7 +1642,7 @@ describe("BoardPage filters + URL state", () => {
     await boardLanes();
 
     expect(screen.getByLabelText("Epic")).toHaveValue("order-a");
-    expect(screen.getByLabelText("Assignee")).toHaveValue("char-valka");
+    await expectAssigneeFilter("Valka");
     expect(screen.getByLabelText("Ticket type")).toHaveValue("manufacturing");
     expect(screen.getByLabelText("Search tickets")).toHaveValue("hull");
   });
@@ -1643,7 +1657,7 @@ describe("BoardPage filters + URL state", () => {
     await userEvent.selectOptions(screen.getByLabelText("Epic"), "none");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("epicFilter=none"));
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "unassigned");
+    await chooseAssignees("Unassigned");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("assigneeFilter=unassigned"));
 
     await userEvent.selectOptions(screen.getByLabelText("Ticket type"), "reaction");
@@ -1670,7 +1684,7 @@ describe("BoardPage filters + URL state", () => {
     await userEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]);
 
     expect(screen.getByLabelText("Epic")).toHaveValue("");
-    expect(screen.getByLabelText("Assignee")).toHaveValue("");
+    await expectAssigneeFilter("All assignees");
     expect(screen.getByLabelText("Ticket type")).toHaveValue("");
     expect(screen.getByLabelText("Search tickets")).toHaveValue("");
     const location = screen.getByTestId("location").textContent ?? "";
@@ -1699,7 +1713,7 @@ describe("BoardPage filters + URL state", () => {
     lanes.getByText("Tritanium"); // sanity: visible unfiltered
 
     await userEvent.selectOptions(screen.getByLabelText("Epic"), "order-a");
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "char-valka");
+    await chooseAssignees("Valka");
 
     expect(lanes.getByText("Tritanium")).toBeInTheDocument();
     expect(lanes.queryByText("Ishtar Hull")).not.toBeInTheDocument();
@@ -1721,17 +1735,24 @@ describe("BoardPage filters + URL state", () => {
     renderPage();
     const lanes = await boardLanes();
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "char-valka");
+    await chooseAssignees("Valka");
     // Both Epic A (t-acq-a) and Epic B (t-man-b) have a Valka ticket.
     expect(lanes.getByText("Weekend Production")).toBeInTheDocument();
     expect(lanes.getByText("Ion Batch")).toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "char-freya");
+    await chooseAssignees("Freya");
     // Only Epic A has a Freya ticket (t-man-a).
     expect(lanes.getByText("Weekend Production")).toBeInTheDocument();
     expect(lanes.queryByText("Ion Batch")).not.toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "unassigned");
+    // Several assignees at once: either one's tickets qualify.
+    await chooseAssignees("Valka", "Freya");
+    await expectAssigneeFilter("2 characters");
+    expect(lanes.getByText("Ion Batch")).toBeInTheDocument();
+    expect(lanes.getByText("Ishtar Hull")).toBeInTheDocument();
+    expect(lanes.queryByText("Move blueprints")).not.toBeInTheDocument();
+
+    await chooseAssignees("Unassigned");
     await userEvent.selectOptions(screen.getByLabelText("Epic"), "none");
     // No Epic shows no Epic cards at all, even though a standalone
     // Unassigned Ticket exists -- Epic cards never satisfy "no Epic".
@@ -1747,21 +1768,21 @@ describe("BoardPage filters + URL state", () => {
     const lanes = await boardLanes();
     const toolbar = await boardToolbar();
 
-    await userEvent.selectOptions(toolbar.getByLabelText("Assignee"), "char-valka");
+    await chooseAssignees("Valka");
     await userEvent.click(lanes.getByText("Weekend Production"));
     expect(await screen.findByRole("complementary", { name: "Weekend Production" })).toBeInTheDocument();
 
     const inspector = screen.getByRole("complementary", { name: "Weekend Production" });
     await userEvent.click(within(inspector).getByText("ISK-9001"));
     expect(await screen.findByRole("complementary", { name: "Tritanium" })).toBeInTheDocument();
-    expect(toolbar.getByLabelText("Assignee")).toHaveValue("char-valka");
+    await expectAssigneeFilter("Valka");
 
     await userEvent.click(screen.getByRole("button", { name: "Back to Epic" }));
     expect(await screen.findByRole("complementary", { name: "Weekend Production" })).toBeInTheDocument();
-    expect(toolbar.getByLabelText("Assignee")).toHaveValue("char-valka");
+    await expectAssigneeFilter("Valka");
 
     await userEvent.click(screen.getByRole("button", { name: "Close Epic inspector" }));
-    expect(toolbar.getByLabelText("Assignee")).toHaveValue("char-valka");
+    await expectAssigneeFilter("Valka");
   });
 
   it("reassigning a ticket away from the active Assignee filter keeps the Inspector open and the card disappears, filter unchanged", async () => {
@@ -1777,7 +1798,7 @@ describe("BoardPage filters + URL state", () => {
 
     renderPage();
     const toolbar = await boardToolbar();
-    await userEvent.selectOptions(toolbar.getByLabelText("Assignee"), "char-valka");
+    await chooseAssignees("Valka");
     const lanes = await boardLanes();
     await userEvent.click(await lanes.findByText("Standalone task"));
 
@@ -1790,7 +1811,7 @@ describe("BoardPage filters + URL state", () => {
     // Card disappears from the filtered lanes once the reload lands.
     await waitFor(() => expect(lanes.queryByText("Standalone task")).not.toBeInTheDocument());
     // The URL filter itself is untouched.
-    expect(toolbar.getByLabelText("Assignee")).toHaveValue("char-valka");
+    await expectAssigneeFilter("Valka");
   });
 
   it("creating a standalone Ticket under an active Epic filter opens its Inspector without rewriting the filter, and the new card stays filtered out", async () => {
@@ -1836,7 +1857,7 @@ describe("BoardPage filters + URL state", () => {
     expect(screen.queryByText("No tickets match these filters.")).not.toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText("Epic"), "order-a");
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "char-freya");
+    await chooseAssignees("Freya");
     await userEvent.selectOptions(screen.getByLabelText("Ticket type"), "acquisition");
 
     expect(await screen.findByText("No tickets match these filters.")).toBeInTheDocument();
