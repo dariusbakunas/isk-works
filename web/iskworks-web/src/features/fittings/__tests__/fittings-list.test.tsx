@@ -43,7 +43,8 @@ describe("Fittings › list", () => {
     renderPage();
 
     await screen.findByRole("table", { name: "Fits" });
-    fireEvent.change(screen.getByLabelText("Flyable by"), { target: { value: AURA } });
+    fireEvent.click(screen.getByRole("button", { name: /^Flyable by: All/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Aura" }));
     const rows = screen.getAllByRole("row").filter((row) => row.dataset.rowKey);
     expect(rows.map((row) => row.dataset.rowKey)).toHaveLength(2);
     expect(screen.queryByRole("row", { name: /L4 Cruise/ })).not.toBeInTheDocument();

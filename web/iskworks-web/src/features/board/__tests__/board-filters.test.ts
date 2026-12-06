@@ -98,7 +98,7 @@ describe("parseBoardFiltersFromParams / withBoardFilterParam / withoutBoardFilte
     );
     expect(parseBoardFiltersFromParams(params)).toEqual({
       epicFilter: "epic-a",
-      assigneeFilter: "char-valka",
+      assigneeFilter: ["char-valka"],
       typeFilter: "manufacturing",
       search: "ion",
     });
@@ -148,7 +148,7 @@ describe("hasActiveBoardFilters", () => {
 
   it.each([
     ["epicFilter", "epic-a"],
-    ["assigneeFilter", "unassigned"],
+    ["assigneeFilter", ["unassigned"]],
     ["typeFilter", "generic"],
     ["search", "ion"],
   ] as const)("is true when %s is set", (key, value) => {
@@ -188,12 +188,12 @@ describe("filterBoardTickets", () => {
   });
 
   it("filters by a specific Assignee", () => {
-    const result = filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "char-valka" }, context);
+    const result = filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["char-valka"] }, context);
     expect(result.map((t) => t.id).sort()).toEqual(["t-acq-valka", "t-gen-standalone", "t-man-valka-b"].sort());
   });
 
   it("filters by Unassigned", () => {
-    const result = filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "unassigned" }, context);
+    const result = filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["unassigned"] }, context);
     expect(result.map((t) => t.id).sort()).toEqual(["t-gen-unassigned", "t-reaction"].sort());
   });
 
@@ -240,7 +240,7 @@ describe("filterBoardTickets", () => {
   it("combines every active filter with AND semantics", () => {
     const filters: BoardFilterState = {
       epicFilter: "epic-a",
-      assigneeFilter: "char-valka",
+      assigneeFilter: ["char-valka"],
       typeFilter: "acquisition",
       search: "trit",
     };
@@ -259,7 +259,7 @@ describe("filterBoardTickets", () => {
 
   it("a stale/unknown Assignee id yields zero matches, not an error", () => {
     expect(
-      filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "char-deleted" }, context),
+      filterBoardTickets(tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["char-deleted"] }, context),
     ).toHaveLength(0);
   });
 });
@@ -296,20 +296,20 @@ describe("boardEpicCardIsVisible", () => {
   it("under Assignee filtering, an Epic is visible only if it has a matching child Ticket", () => {
     // Both Epics have a Valka ticket.
     expect(
-      boardEpicCardIsVisible(epicA, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "char-valka" }, context),
+      boardEpicCardIsVisible(epicA, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["char-valka"] }, context),
     ).toBe(true);
     expect(
-      boardEpicCardIsVisible(epicB, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "char-valka" }, context),
+      boardEpicCardIsVisible(epicB, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["char-valka"] }, context),
     ).toBe(true);
 
     // No Epic has a Freya ticket under epic-b.
     expect(
-      boardEpicCardIsVisible(epicB, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: "char-freya" }, context),
+      boardEpicCardIsVisible(epicB, tickets, { ...EMPTY_BOARD_FILTERS, assigneeFilter: ["char-freya"] }, context),
     ).toBe(false);
   });
 
   it("an Epic explicitly selected but with zero Tickets matching the other filters is hidden -- no unrelated/empty Epic cards floating", () => {
-    const filters: BoardFilterState = { ...EMPTY_BOARD_FILTERS, epicFilter: "epic-b", assigneeFilter: "char-freya" };
+    const filters: BoardFilterState = { ...EMPTY_BOARD_FILTERS, epicFilter: "epic-b", assigneeFilter: ["char-freya"] };
     expect(boardEpicCardIsVisible(epicB, tickets, filters, context)).toBe(false);
   });
 });

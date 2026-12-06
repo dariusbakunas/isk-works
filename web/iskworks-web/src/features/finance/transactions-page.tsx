@@ -31,6 +31,7 @@ import {
   type SavedFinanceFilter,
   type SortDirection,
 } from "../../api/finance";
+import { CharacterFilter } from "../../components/character-filter";
 import { MoneyAmount, formatIskCompact } from "../../components/money";
 import { OperationalTable, OperationalTableRow, type OperationalColumn } from "../../components/operational-table";
 import { CharacterName, Private } from "../../observability/private";
@@ -304,15 +305,6 @@ function FiltersPanel({ filter, page, savedFilters, saveName, saving, onDeleteSa
   function toggleSection(section: keyof typeof openSections) {
     setOpenSections((current) => ({ ...current, [section]: !current[section] }));
   }
-  function toggleConnection(id: string) {
-    const selected = filter.connectionIds.length === 0
-      ? page?.availableCharacters.map(({ connectionId }) => connectionId) ?? []
-      : filter.connectionIds;
-    const next = selected.includes(id)
-      ? selected.filter((value) => value !== id)
-      : [...selected, id];
-    onFilter({ connectionIds: next });
-  }
   function toggleType(type: FinanceTransactionType) {
     const next = filter.transactionTypes.includes(type)
       ? filter.transactionTypes.filter((value) => value !== type)
@@ -328,18 +320,16 @@ function FiltersPanel({ filter, page, savedFilters, saveName, saving, onDeleteSa
       </div>
       <div className="space-y-4 px-3 py-3">
         <FinanceFilterSection id="finance-characters" onToggle={() => toggleSection("characters")} open={openSections.characters} title="Characters">
-          <div className="space-y-1.5">
-            {page?.availableCharacters.map((character) => (
-              <FinanceCheckbox
-                checked={filter.connectionIds.length === 0 || filter.connectionIds.includes(character.connectionId)}
-                key={character.connectionId}
-                onChange={() => toggleConnection(character.connectionId)}
-              >
-                <CharacterName className="block truncate font-medium text-foreground" name={character.characterName} />
-                <span className="block font-mono text-[0.625rem] text-muted" data-private="">{character.walletBalance ? `${formatIskCompact(character.walletBalance)} ISK` : "Balance unavailable"}</span>
-              </FinanceCheckbox>
-            ))}
-          </div>
+          <CharacterFilter
+            characters={(page?.availableCharacters ?? []).map((character) => ({
+              connectionId: character.connectionId,
+              characterName: character.characterName,
+              note: character.walletBalance ? `${formatIskCompact(character.walletBalance)} ISK` : "Balance unavailable",
+            }))}
+            fill
+            onChange={(connectionIds) => onFilter({ connectionIds })}
+            selected={filter.connectionIds}
+          />
         </FinanceFilterSection>
 
         <FinanceFilterSection id="finance-date-range" onToggle={() => toggleSection("dateRange")} open={openSections.dateRange} title="Date range">
