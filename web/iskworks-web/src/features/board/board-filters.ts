@@ -13,18 +13,21 @@ import type { OrderSummary, Ticket, TicketKind, TicketSummary } from "../../api/
 export interface BoardFilterState {
   /** `""` = All Epics, `"none"` = No Epic, else an Order/Epic id. */
   epicFilter: string;
-  /** `""` = All assignees, `"unassigned"` = Unassigned, else a connected
-   * character's connectionId. */
-  assigneeFilter: string;
+  /** Empty = All assignees; otherwise any of these, each a connected
+   * character's connectionId or `UNASSIGNED_FILTER`. */
+  assigneeFilter: string[];
   /** `""` = All types, else a canonical `TicketKind`. */
   typeFilter: TicketKind | "";
   /** Free text, matched case-insensitively as a trimmed substring. */
   search: string;
 }
 
+/** The assignee filter entry for tickets nobody is assigned to. */
+export const UNASSIGNED_FILTER = "unassigned";
+
 export const EMPTY_BOARD_FILTERS: BoardFilterState = {
   epicFilter: "",
-  assigneeFilter: "",
+  assigneeFilter: [],
   typeFilter: "",
   search: "",
 };
@@ -50,7 +53,7 @@ export function parseBoardFiltersFromParams(params: URLSearchParams): BoardFilte
   const typeRaw = params.get(PARAM_TYPE_FILTER) ?? "";
   return {
     epicFilter: params.get(PARAM_EPIC_FILTER) ?? "",
-    assigneeFilter: params.get(PARAM_ASSIGNEE_FILTER) ?? "",
+    assigneeFilter: params.getAll(PARAM_ASSIGNEE_FILTER).filter((id) => id !== ""),
     typeFilter: VALID_TICKET_KINDS.has(typeRaw) ? (typeRaw as TicketKind) : "",
     search: params.get(PARAM_SEARCH) ?? "",
   };
@@ -66,18 +69,26 @@ export function parseBoardFiltersFromParams(params: URLSearchParams): BoardFilte
  */
 export function withBoardFilterParam(
   params: URLSearchParams,
-  key: "epicFilter" | "assigneeFilter" | "typeFilter" | "search",
+  key: "epicFilter" | "typeFilter" | "search",
   value: string,
 ): URLSearchParams {
   const paramName = {
     epicFilter: PARAM_EPIC_FILTER,
-    assigneeFilter: PARAM_ASSIGNEE_FILTER,
     typeFilter: PARAM_TYPE_FILTER,
     search: PARAM_SEARCH,
   }[key];
   const next = new URLSearchParams(params);
   if (value === "") next.delete(paramName);
   else next.set(paramName, value);
+  return next;
+}
+
+/** Like `withBoardFilterParam`, for the assignee list: one
+ * `assigneeFilter` param per entry, none when the list is empty. */
+export function withBoardAssigneeFilter(params: URLSearchParams, assignees: string[]): URLSearchParams {
+  const next = new URLSearchParams(params);
+  next.delete(PARAM_ASSIGNEE_FILTER);
+  for (const id of assignees) next.append(PARAM_ASSIGNEE_FILTER, id);
   return next;
 }
 
@@ -95,7 +106,7 @@ export function withoutBoardFilters(params: URLSearchParams): URLSearchParams {
 export function hasActiveBoardFilters(filters: BoardFilterState): boolean {
   return (
     filters.epicFilter !== "" ||
-    filters.assigneeFilter !== "" ||
+    filters.assigneeFilter.length > 0 ||
     filters.typeFilter !== "" ||
     filters.search.trim() !== ""
   );
@@ -123,10 +134,9 @@ function matchesEpic(ticket: TicketSummary, epicFilter: string): boolean {
   return epics.includes(epicFilter);
 }
 
-function matchesAssignee(ticket: TicketSummary, assigneeFilter: string): boolean {
-  if (assigneeFilter === "") return true;
-  if (assigneeFilter === "unassigned") return ticket.assigneeCharacterId === null;
-  return ticket.assigneeCharacterId === assigneeFilter;
+function matchesAssignee(ticket: TicketSummary, assigneeFilter: string[]): boolean {
+  if (assigneeFilter.length === 0) return true;
+  return assigneeFilter.includes(ticket.assigneeCharacterId ?? UNASSIGNED_FILTER);
 }
 
 function matchesType(ticket: TicketSummary, typeFilter: TicketKind | ""): boolean {

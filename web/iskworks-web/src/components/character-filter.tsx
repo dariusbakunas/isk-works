@@ -6,7 +6,7 @@ import { CharacterName, PRIVATE_ATTR } from "../observability/private";
 export interface CharacterFilterOption {
   connectionId: string;
   characterName: string;
-  /** A short caveat under the name, e.g. "No calendar access". */
+  /** A short second line under the name, e.g. "No calendar access". */
   note?: string;
 }
 
@@ -39,10 +39,22 @@ export function CharacterFilter({
   characters,
   selected,
   onChange,
+  label = "Filter by character",
+  noneOption,
+  allLabel,
+  fill = false,
 }: {
   characters: CharacterFilterOption[];
   selected: string[];
   onChange: (connectionIds: string[]) => void;
+  /** What the filter narrows, read out before the current selection. */
+  label?: string;
+  /** An extra row for things that belong to no character, e.g. "Unassigned". */
+  noneOption?: { id: string; label: string };
+  /** The summary when nothing is narrowed; defaults to "All N chars". */
+  allLabel?: string;
+  /** Take the full width of the container (a filter rail) instead of hugging the content. */
+  fill?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -70,10 +82,13 @@ export function CharacterFilter({
     };
   }, [open]);
 
+  const optionCount = characters.length + (noneOption ? 1 : 0);
+  const noneSelected = noneOption !== undefined && selected.includes(noneOption.id);
   const single = selected.length === 1 ? characters.find(({ connectionId }) => connectionId === selected[0]) : undefined;
   const summary = selected.length > 0
-    ? single?.characterName ?? `${selected.length} characters`
-    : characters.length === 1 ? characters[0].characterName : `All ${characters.length} chars`;
+    ? single?.characterName
+      ?? (noneSelected ? (selected.length === 1 ? noneOption.label : `${selected.length} selected`) : `${selected.length} characters`)
+    : allLabel ?? (optionCount === 1 ? characters[0].characterName : `All ${characters.length} chars`);
 
   function toggle(connectionId: string) {
     // From "all", picking one narrows to just that one; emptying goes back to all.
@@ -82,25 +97,25 @@ export function CharacterFilter({
       : selected.includes(connectionId)
         ? selected.filter((id) => id !== connectionId)
         : [...selected, connectionId];
-    onChange(next.length === characters.length ? [] : next);
+    onChange(next.length === optionCount ? [] : next);
   }
 
   function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const count = characters.length + 1;
+    const count = optionCount + 1;
     const current = itemRefs.current.indexOf(document.activeElement as HTMLButtonElement);
     const direction = event.key === "ArrowDown" ? 1 : -1;
     itemRefs.current[(current + direction + count) % count]?.focus();
   }
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className={fill ? "relative w-full" : "relative"} ref={rootRef}>
       <button
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label={`Filter by character: ${summary}`}
-        className="iw-character-filter-trigger"
+        aria-label={`${label}: ${summary}`}
+        className={fill ? "iw-character-filter-trigger w-full" : "iw-character-filter-trigger"}
         disabled={characters.length === 0}
         onClick={() => setOpen((value) => !value)}
         ref={triggerRef}
@@ -113,7 +128,7 @@ export function CharacterFilter({
             .slice(0, 4)
             .map(({ character, index }) => (
               <span
-                className="grid h-4 w-4 place-items-center rounded-full border border-panel-strong text-[0.5rem] font-bold text-background"
+                className="grid h-4 w-4 place-items-center rounded-full border border-panel-strong text-[0.5rem] font-bold uppercase leading-none text-background"
                 key={character.connectionId}
                 style={{ background: characterColor(index) }}
               >
@@ -122,11 +137,11 @@ export function CharacterFilter({
             ))}
           {characters.length === 0 ? <Users className="h-3 w-3" /> : null}
         </span>
-        <span className="max-w-32 truncate" {...PRIVATE_ATTR}>{summary}</span>
+        <span className={fill ? "min-w-0 flex-1 truncate text-left" : "max-w-32 truncate"} {...PRIVATE_ATTR}>{summary}</span>
         <ChevronDown aria-hidden="true" className="h-3 w-3" />
       </button>
       {open ? (
-        <div className="iw-character-filter-menu" onKeyDown={handleMenuKeyDown} role="menu">
+        <div className="iw-character-filter-menu" onKeyDown={handleMenuKeyDown} role="menu" style={fill ? { width: "100%" } : undefined}>
           <button
             className="iw-character-filter-option"
             onClick={() => onChange([])}
@@ -142,7 +157,7 @@ export function CharacterFilter({
             return (
               <button
                 aria-checked={checked}
-                aria-label={character.note ? `${character.characterName}, ${character.note.toLowerCase()}` : character.characterName}
+                aria-label={character.note ? `${character.characterName}, ${character.note.charAt(0).toLowerCase()}${character.note.slice(1)}` : character.characterName}
                 className="iw-character-filter-option"
                 key={character.connectionId}
                 onClick={() => toggle(character.connectionId)}
@@ -154,11 +169,25 @@ export function CharacterFilter({
                 <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: characterColor(index) }} />
                 <span className="min-w-0">
                   <CharacterName className="block truncate" name={character.characterName} />
-                  {character.note ? <span className="block text-[0.625rem] text-muted">{character.note}</span> : null}
+                  {character.note ? <span className="block truncate text-[0.625rem] text-muted" {...PRIVATE_ATTR}>{character.note}</span> : null}
                 </span>
               </button>
             );
           })}
+          {noneOption ? (
+            <button
+              aria-checked={selected.length === 0 || noneSelected}
+              className="iw-character-filter-option"
+              onClick={() => toggle(noneOption.id)}
+              ref={(node) => { itemRefs.current[characters.length + 1] = node; }}
+              role="menuitemcheckbox"
+              type="button"
+            >
+              <span className="w-4">{selected.length === 0 || noneSelected ? <Check aria-hidden="true" className="h-3 w-3 text-primary" /> : null}</span>
+              <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full border border-muted" />
+              <span className="text-muted">{noneOption.label}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

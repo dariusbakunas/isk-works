@@ -63,7 +63,7 @@ const page: LoadedAssetPage = {
     syncStates: [],
   },
   facets: {
-    characters: [{ value: "connection", label: "Valka", count: 1 }],
+    characters: [{ value: "connection", label: "Valka", count: 1 }, { value: "connection-2", label: "Freya", count: 0 }],
     locations: [{ value: "60003760", label: "Jita IV - Moon 4", count: 1 }],
     assetKinds: [],
     groups: [{ value: "18", label: "Mineral", count: 1 }],
@@ -142,21 +142,18 @@ test("returns the asset table to the top when filters change", async () => {
   expect(workspace!.scrollTop).toBe(0);
 });
 
-test("supports selecting none and all characters", async () => {
+test("filters by character and back to all characters", async () => {
   render(<MemoryRouter><AssetsWorkspacePage /></MemoryRouter>);
   await screen.findByText("Tritanium");
   vi.mocked(queryAssets).mockClear();
 
-  fireEvent.click(screen.getByRole("button", { name: "Select no characters" }));
-  expect(screen.getByText("No synchronized assets match these filters.")).toBeInTheDocument();
-  expect(queryAssets).not.toHaveBeenCalled();
-
-  fireEvent.click(screen.getByRole("checkbox", { name: /Valka/i }));
+  fireEvent.click(screen.getByRole("button", { name: /Filter by character/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Valka/i }));
   await waitFor(() => expect(queryAssets).toHaveBeenCalledWith(
     expect.objectContaining({ connectionIds: ["connection"] }),
   ));
 
-  fireEvent.click(screen.getByRole("button", { name: "Select all characters" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "All characters" }));
   await waitFor(() => expect(queryAssets).toHaveBeenLastCalledWith(
     expect.objectContaining({ connectionIds: [] }),
   ));

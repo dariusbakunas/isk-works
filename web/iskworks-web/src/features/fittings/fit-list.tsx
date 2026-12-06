@@ -6,6 +6,7 @@ import { editFitTags, type FitSummary } from "../../api/fittings";
 import { EveTypeImage } from "../../components/eve-type-image";
 import { OperationalTable, OperationalTableRow, type OperationalColumn } from "../../components/operational-table";
 import { EmptyState, InlineAlert } from "../../components/primitives";
+import { CharacterFilter } from "../../components/character-filter";
 import { PRIVATE_ATTR } from "../../observability/private";
 import { EngineUnavailableHint, PilotPortrait, useEngineAvailable, useFittingsContext } from "./fit-shared";
 import { TagChips, TagInput, workspaceTags } from "./fit-tags";
@@ -200,7 +201,7 @@ export function FitList({ revision, onChanged }: { revision: number; onChanged: 
   const engineAvailable = useEngineAvailable();
   const { data, error, errorMessage, loading } = useFits(revision);
   const [query, setQuery] = useState("");
-  const [flyableBy, setFlyableBy] = useState("");
+  const [flyableBy, setFlyableBy] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [mode, setMode] = useTreeMode();
@@ -216,7 +217,8 @@ export function FitList({ revision, onChanged }: { revision: number; onChanged: 
           fit.name.toLowerCase().includes(needle) ||
           (fit.ship.name ?? "").toLowerCase().includes(needle) ||
           fit.tags.some((tag) => tag.toLowerCase().includes(needle))) &&
-        (!flyableBy || flies(fit, flyableBy)),
+        // Several characters: a fit stays when any of them can fly it.
+        (flyableBy.length === 0 || flyableBy.some((connectionId) => flies(fit, connectionId))),
     );
   }, [data, flyableBy, query]);
   const allTags = useMemo(() => workspaceTags(data ?? []), [data]);
@@ -293,20 +295,10 @@ export function FitList({ revision, onChanged }: { revision: number; onChanged: 
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-xs text-muted">
-              Flyable by
-              <select
-                {...PRIVATE_ATTR}
-                className="iw-input"
-                onChange={(event) => setFlyableBy(event.target.value)}
-                value={flyableBy}
-              >
-                <option value="">All characters</option>
-                {roster.map((character) => (
-                  <option key={character.connectionId} value={character.connectionId}>{character.characterName}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex items-center gap-1.5 text-xs text-muted">
+              <span aria-hidden="true">Flyable by</span>
+              <CharacterFilter characters={roster} label="Flyable by" onChange={setFlyableBy} selected={flyableBy} />
+            </div>
             <button
               className="iw-button-secondary gap-1.5"
               disabled={!engineAvailable}

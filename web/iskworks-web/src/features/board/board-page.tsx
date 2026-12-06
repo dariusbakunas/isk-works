@@ -8,6 +8,7 @@ import {
   type TicketStatus,
   type TicketSummary,
 } from "../../api/industry";
+import { CharacterFilter } from "../../components/character-filter";
 import { Badge, InlineAlert, LoadingState, PageHeader, StatusDot, type Tone } from "../../components/primitives";
 import {
   boardEpicCardIsVisible,
@@ -15,6 +16,8 @@ import {
   hasActiveBoardFilters,
   parseBoardFiltersFromParams,
   TICKET_TYPE_FILTER_OPTIONS,
+  UNASSIGNED_FILTER,
+  withBoardAssigneeFilter,
   withBoardFilterParam,
   withoutBoardFilters,
 } from "./board-filters";
@@ -165,7 +168,7 @@ export function BoardPage() {
   // for why those were never renamed or overloaded.
   const filters = useMemo(() => parseBoardFiltersFromParams(params), [params]);
 
-  function setFilterParam(key: "epicFilter" | "assigneeFilter" | "typeFilter" | "search", value: string) {
+  function setFilterParam(key: "epicFilter" | "typeFilter" | "search", value: string) {
     // `replace: true` -- a filter/search change updates the current
     // history entry rather than pushing a new one, so typing a search
     // query doesn't turn "back" into an undo-one-keystroke button.
@@ -363,20 +366,14 @@ export function BoardPage() {
             </option>
           ))}
         </select>
-        <select
-          aria-label="Assignee"
-          className="iw-input w-40"
-          onChange={(event) => setFilterParam("assigneeFilter", event.target.value)}
-          value={filters.assigneeFilter}
-        >
-          <option value="">All assignees</option>
-          <option value="unassigned">Unassigned</option>
-          {view.assigneeFilterOptions.map((character) => (
-            <option key={character.connectionId} value={character.connectionId}>
-              {character.characterName}
-            </option>
-          ))}
-        </select>
+        <CharacterFilter
+          characters={view.assigneeFilterOptions}
+          allLabel="All assignees"
+          label="Assignee"
+          noneOption={{ id: UNASSIGNED_FILTER, label: "Unassigned" }}
+          onChange={(assignees) => setParams(withBoardAssigneeFilter(params, assignees), { replace: true })}
+          selected={filters.assigneeFilter}
+        />
         <select
           aria-label="Ticket type"
           className="iw-input w-36"
