@@ -10,6 +10,9 @@ import {
   WalletCards,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+
+import { useCooldown } from "../../hooks/use-cooldown";
+import { recordSyncCooldowns, syncAvailableAt, syncOutcomeMessage, type SyncCooldowns } from "../../lib/sync-outcomes";
 import { useSearchParams } from "react-router";
 
 import {
@@ -95,6 +98,7 @@ export function TransactionsPage() {
   const [saveName, setSaveName] = useState("");
   const [savingFilter, setSavingFilter] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [cooldowns, setCooldowns] = useState<SyncCooldowns>({});
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -124,14 +128,14 @@ export function TransactionsPage() {
     }
   }
 
+  const syncCooldown = useCooldown(syncAvailableAt(cooldowns, filter.connectionIds));
+
   async function handleSync() {
     setSyncing(true);
     try {
       const outcomes = await syncFinance(filter.connectionIds);
-      const failed = outcomes.filter((outcome) => !outcome.succeeded);
-      setMessage(failed.length === 0
-        ? `Synchronized ${outcomes.length} character${outcomes.length === 1 ? "" : "s"}.`
-        : `${outcomes.length - failed.length} synchronized; ${failed.length} failed.`);
+      setMessage(syncOutcomeMessage(outcomes));
+      setCooldowns((current) => recordSyncCooldowns(current, outcomes, Date.now()));
       setFilter((current) => ({ ...current }));
     } catch (error) {
       setMessage(errorMessage(error));
@@ -203,7 +207,7 @@ export function TransactionsPage() {
             <span className="ml-auto whitespace-nowrap text-muted">{rows.length} of {page?.totalCount ?? 0} rows</span>
             <ColumnChooser columns={visibleColumns} onChange={setVisibleColumns} />
             <button className="inline-flex h-7 items-center rounded-[3px] border border-border bg-panel-strong px-2 text-[0.6875rem] font-semibold text-muted transition hover:border-primary/70 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" onClick={() => void handleExport()} type="button"><Download aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />Export</button>
-            <button className="inline-flex h-7 items-center rounded-[3px] border border-border bg-panel-strong px-2 text-[0.6875rem] font-semibold text-muted transition hover:border-primary/70 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60" disabled={syncing} onClick={() => void handleSync()} type="button"><RefreshCw aria-hidden="true" className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing" : "Sync"}</button>
+            <button className="inline-flex h-7 items-center rounded-[3px] border border-border bg-panel-strong px-2 text-[0.6875rem] font-semibold text-muted transition hover:border-primary/70 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60" disabled={syncing || syncCooldown.waiting} onClick={() => void handleSync()} type="button"><RefreshCw aria-hidden="true" className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing" : syncCooldown.waiting ? `Sync in ${syncCooldown.remaining}` : "Sync"}</button>
           </div>
           {message ? <div className="border-b border-border bg-primary/10 px-3 py-1.5 text-foreground" role="status">{message}</div> : null}
           <ActiveExtraFilters filter={filter} labels={labels} onClear={(patch) => updateFilter(patch)} />

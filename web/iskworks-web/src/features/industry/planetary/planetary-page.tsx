@@ -38,6 +38,7 @@ import {
   ProductionCell,
   StorageCell,
 } from "./planetary-cells";
+import { earliestSyncAt, useCooldown } from "../../../hooks/use-cooldown";
 import { countdown, formatHours, isStale, toneText } from "./planetary-format";
 import { PlanetarySectionTabs } from "./planetary-section-tabs";
 
@@ -283,6 +284,13 @@ export function PlanetaryPage() {
   const emptyCharacterCount = overview?.characters.filter((character) => character.planets.length === 0).length ?? 0;
 
   const noAccess = overview !== null && overview.characters.every((character) => !character.scopeGranted);
+  // Refresh only syncs colonies that are due, so it waits for the first
+  // character whose colonies are.
+  const refreshCooldown = useCooldown(
+    earliestSyncAt(
+      (overview?.characters ?? []).filter((character) => character.scopeGranted).map((character) => character.sync.nextRefreshAt),
+    ),
+  );
 
   return (
     <>
@@ -298,9 +306,17 @@ export function PlanetaryPage() {
             </span>
           ) : null}
           {overview && !noAccess ? (
-            <button className="iw-button-secondary" disabled={refreshing} onClick={() => void refresh()} type="button">
+            <button
+              className="iw-button-secondary"
+              disabled={refreshing || refreshCooldown.waiting}
+              onClick={() => void refresh()}
+              title={refreshCooldown.waiting ? "Colonies are up to date; the next sync is due then." : undefined}
+              type="button"
+            >
               <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              <span className="ml-1.5">{refreshing ? "Refreshing…" : "Refresh"}</span>
+              <span className="ml-1.5">
+                {refreshing ? "Refreshing…" : refreshCooldown.waiting ? `Refresh in ${refreshCooldown.remaining}` : "Refresh"}
+              </span>
             </button>
           ) : null}
         </div>

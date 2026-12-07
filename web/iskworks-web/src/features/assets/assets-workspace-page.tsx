@@ -17,6 +17,8 @@ import { useAssetsQuery } from "./use-assets-query";
 import { TypeInfoButton } from "../../components/type-info/type-info-button";
 import { ownedBlueprint } from "../../components/type-info/type-info-state";
 import { apiMessage } from "../../api/api-error";
+import { useCooldown } from "../../hooks/use-cooldown";
+import { recordSyncCooldowns, syncAvailableAt, syncOutcomeMessage, type SyncCooldowns } from "../../lib/sync-outcomes";
 
 const columns: Array<{ key: AssetColumn; label: string; width: string; numeric?: boolean }> = [
   { key: "item", label: "Item", width: "18rem" }, { key: "quantity", label: "Quantity", width: "6rem", numeric: true },
@@ -47,6 +49,8 @@ export function AssetsWorkspacePage() {
   const [selected, setSelected] = useState<FlatAssetRow | null>(null);
   const [contentsOf, setContentsOf] = useState<FlatAssetRow | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [cooldowns, setCooldowns] = useState<SyncCooldowns>({});
+  const syncCooldown = useCooldown(syncAvailableAt(cooldowns, connectionIds));
   const [exportOpen, setExportOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const workspace = useRef<HTMLElement>(null);
@@ -61,7 +65,19 @@ export function AssetsWorkspacePage() {
   }, [queryKey]);
   function reset() { setSearchText(""); setSearch(""); setConnectionIds([]); setLocationIds([]); setNoLocations(false); setKinds([]); setNoKinds(false); setGroupIds([]); setNoGroups(false); setBlueprints([]); setReconciliation([]); setSort("item"); setOrder("asc"); }
   function changeSort(next: AssetSortColumn) { if (next === sort) setOrder((value) => value === "asc" ? "desc" : "asc"); else { setSort(next); setOrder(next === "observed" ? "desc" : "asc"); } }
-  async function handleSync() { setSyncing(true); try { const outcomes = await syncAssets(connectionIds); const failed = outcomes.filter(({ succeeded }) => !succeeded); setMessage(failed.length ? `${outcomes.length - failed.length} synchronized; ${failed.length} failed.` : `Synchronized ${outcomes.length} character${outcomes.length === 1 ? "" : "s"}.`); assets.refresh(); } catch (error) { setMessage(apiMessage(error)); } finally { setSyncing(false); } }
+  async function handleSync() {
+    setSyncing(true);
+    try {
+      const outcomes = await syncAssets(connectionIds);
+      setMessage(syncOutcomeMessage(outcomes));
+      setCooldowns((current) => recordSyncCooldowns(current, outcomes, Date.now()));
+      assets.refresh();
+    } catch (error) {
+      setMessage(apiMessage(error));
+    } finally {
+      setSyncing(false);
+    }
+  }
   async function handleExport(keys: AssetColumn[]) { const blob = await exportAssets(query, keys); const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "isk-works-assets.csv"; anchor.click(); URL.revokeObjectURL(url); }
   return (
     <section className="relative -mx-3 -my-3 flex h-[calc(var(--iw-viewport-h)-var(--iw-header-h)-var(--iw-footer-h,0px))] min-h-0 flex-col overflow-clip bg-background text-xs sm:-mx-4 sm:-my-4" data-assets-workspace ref={workspace}>
@@ -73,7 +89,7 @@ export function AssetsWorkspacePage() {
           <AssetFilters blueprints={blueprints} connectionIds={connectionIds} groupIds={groupIds} kinds={kinds} locationIds={locationIds} noGroups={noGroups} noKinds={noKinds} noLocations={noLocations} page={page} reconciliation={reconciliation} setBlueprints={setBlueprints} setConnectionIds={setConnectionIds} setGroupIds={setGroupIds} setKinds={setKinds} setLocationIds={setLocationIds} setNoGroups={setNoGroups} setNoKinds={setNoKinds} setNoLocations={setNoLocations} setReconciliation={setReconciliation} />
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex min-h-10 items-center gap-2 border-b border-border bg-panel px-2"><div className="relative min-w-48 max-w-md flex-1"><Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" /><input aria-label="Search assets" className="iw-input min-h-7 py-1 pl-7 text-xs" onChange={(event) => setSearchText(event.target.value)} placeholder="Search item, character, location, or group" value={searchText} /></div><span className="ml-auto whitespace-nowrap text-muted">{assets.rows.length} of {page?.total ?? 0} rows</span><ColumnChooser onChange={setVisible} visible={visible} /><Action disabled={!page || page.total === 0} icon={<Download className="h-3.5 w-3.5" />} label="Export" onClick={() => setExportOpen(true)} /><Action disabled={syncing} icon={<RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />} label={syncing ? "Syncing" : "Sync"} onClick={() => void handleSync()} /></div>
+          <div className="flex min-h-10 items-center gap-2 border-b border-border bg-panel px-2"><div className="relative min-w-48 max-w-md flex-1"><Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" /><input aria-label="Search assets" className="iw-input min-h-7 py-1 pl-7 text-xs" onChange={(event) => setSearchText(event.target.value)} placeholder="Search item, character, location, or group" value={searchText} /></div><span className="ml-auto whitespace-nowrap text-muted">{assets.rows.length} of {page?.total ?? 0} rows</span><ColumnChooser onChange={setVisible} visible={visible} /><Action disabled={!page || page.total === 0} icon={<Download className="h-3.5 w-3.5" />} label="Export" onClick={() => setExportOpen(true)} /><Action disabled={syncing || syncCooldown.waiting} icon={<RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />} label={syncing ? "Syncing" : syncCooldown.waiting ? `Sync in ${syncCooldown.remaining}` : "Sync"} onClick={() => void handleSync()} /></div>
           {message ? <div className="border-b border-border bg-primary/10 px-3 py-1.5" role="status">{message}</div> : null}
           <AssetTable assets={assets} onOpenContents={setContentsOf} onSelect={setSelected} onSort={changeSort} order={order} resetKey={queryKey} selected={selected} sort={sort} visible={visible} />
         </main>

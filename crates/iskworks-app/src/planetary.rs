@@ -91,6 +91,9 @@ pub struct AlertCountsDto {
 pub struct PlanetarySyncDto {
     pub observed_at: Option<DateTime<Utc>>,
     pub refresh_state: MarketRefreshState,
+    /// When the worker syncs this character's colonies next; a manual sync
+    /// before then is skipped.
+    pub next_refresh_at: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
 }
 
@@ -499,6 +502,10 @@ impl PlanetaryService {
                         .planets_source
                         .as_ref()
                         .map_or(MarketRefreshState::Missing, |source| source.refresh_state),
+                    next_refresh_at: character
+                        .planets_source
+                        .as_ref()
+                        .and_then(|source| source.next_refresh_at),
                     last_error: character
                         .planets_source
                         .as_ref()

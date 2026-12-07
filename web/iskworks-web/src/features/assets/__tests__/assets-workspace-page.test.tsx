@@ -97,6 +97,19 @@ test("renders a dense flat asset table and opens contextual details", async () =
   expect(screen.queryByRole("complementary", { name: "Selected asset" })).not.toBeInTheDocument();
 });
 
+test("a sync refused as too soon is not a failure and disables Sync with the time left", async () => {
+  vi.mocked(syncAssets).mockResolvedValue([
+    { connectionId: "c1", characterName: "Pilot", succeeded: false, runs: [], error: "too soon", retryAfterSeconds: 17, tooSoon: true },
+  ]);
+  render(<MemoryRouter><AssetsWorkspacePage /></MemoryRouter>);
+  await screen.findByRole("table", { name: "Synchronized assets" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+
+  expect(await screen.findByText("Synced moments ago; nothing new to fetch yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sync in 17s" })).toBeDisabled();
+});
+
 test("debounces search before querying the server", async () => {
   render(<MemoryRouter><AssetsWorkspacePage /></MemoryRouter>);
   await screen.findByText("Tritanium");
