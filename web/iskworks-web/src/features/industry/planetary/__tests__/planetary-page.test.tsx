@@ -175,7 +175,7 @@ describe("PlanetaryPage", () => {
     expect(within(expired).getByText("Expired")).toBeInTheDocument();
     expect(within(table).getByRole("row", { name: /Q-3HS5 IV/ })).toHaveTextContent("4d 4h");
     const starved = within(table).getByRole("row", { name: /Q-3HS5 VI/ });
-    expect(within(starved).getByTitle("Lasts 0.0h")).toHaveClass("text-destructive");
+    expect(within(starved).getByTitle("Lasts 0m")).toHaveClass("text-destructive");
     expect(within(table).getByRole("row", { name: /EUU-4N II/ })).toHaveAttribute("data-accent", "warning");
   });
 

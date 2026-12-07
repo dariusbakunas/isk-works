@@ -6,10 +6,16 @@ export type Tone = "ok" | "warn" | "danger";
 
 const HOUR_MS = 3_600_000;
 
-/** "4d 4h", "2.2h", or whole days from a week up ("9d"). */
+/** Hours as "54m", "2h 12m" or "100h 24m": never rolled up into days. */
+export function formatHoursMinutes(hours: number): string {
+  if (!Number.isFinite(hours) || hours <= 0) return "0m";
+  const minutes = Math.round(hours * 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** "54m", "2h 12m", "4d 4h", or whole days from a week up ("9d"). */
 export function formatHours(hours: number): string {
-  if (!Number.isFinite(hours) || hours <= 0) return "0.0h";
-  if (hours < 24) return `${hours.toFixed(1)}h`;
+  if (!Number.isFinite(hours) || Math.round(hours * 60) < 24 * 60) return formatHoursMinutes(hours);
   if (hours >= 24 * 7) return `${Math.round(hours / 24)}d`;
   const rounded = Math.round(hours);
   return `${Math.floor(rounded / 24)}d ${rounded % 24}h`;
