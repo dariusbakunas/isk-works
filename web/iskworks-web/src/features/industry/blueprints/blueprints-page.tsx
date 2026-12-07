@@ -17,6 +17,7 @@ import {
 } from "../../../components/operational-table";
 import { downloadText } from "../../../components/csv";
 import { Badge } from "../../../components/primitives";
+import { CharacterFilter } from "../../../components/character-filter";
 import { CharacterName } from "../../../observability/private";
 import { FinanceCheckbox, FinanceFilterSection } from "../../../components/finance-filter-controls";
 import { BuildsSectionTabs } from "../builds/builds-section-tabs";
@@ -349,16 +350,24 @@ function Filters({ library, onChange, view }: { library: ReturnType<typeof useBl
         setSelected={(values) => onChange({ groupIds: values.map(Number) })}
         title="Product group"
       />
-      <OptionSection
+      <FinanceFilterSection
         id="blueprint-characters"
-        isPrivate
+        meta={view.connectionIds.length > 0 ? view.connectionIds.length : undefined}
         onToggle={() => toggle("characters")}
         open={open.characters}
-        options={facets?.characters ?? []}
-        selected={view.connectionIds}
-        setSelected={(values) => onChange({ connectionIds: values })}
         title="Character"
-      />
+      >
+        <CharacterFilter
+          characters={(facets?.characters ?? []).map((option) => ({
+            connectionId: option.value,
+            characterName: option.label,
+            note: `${option.count.toLocaleString()} ${option.count === 1 ? "blueprint" : "blueprints"}`,
+          }))}
+          fill
+          onChange={(connectionIds) => onChange({ connectionIds })}
+          selected={view.connectionIds}
+        />
+      </FinanceFilterSection>
       <OptionSection
         id="blueprint-locations"
         onToggle={() => toggle("locations")}
@@ -379,9 +388,8 @@ function Filters({ library, onChange, view }: { library: ReturnType<typeof useBl
 }
 
 /** Nothing ticked means everything; ticking narrows to the ticked options. */
-function OptionSection({ id, isPrivate = false, onToggle, open, options, selected, setSelected, title }: {
+function OptionSection({ id, onToggle, open, options, selected, setSelected, title }: {
   id: string;
-  isPrivate?: boolean;
   onToggle: () => void;
   open: boolean;
   options: BlueprintFilterOption[];
@@ -395,7 +403,7 @@ function OptionSection({ id, isPrivate = false, onToggle, open, options, selecte
         <div className="max-h-56 space-y-1.5 overflow-y-auto">
           {options.map((option) => (
             <FinanceCheckbox checked={selected.includes(option.value)} key={option.value} onChange={() => setSelected(toggled(selected, option.value))}>
-              <span className="block truncate" data-private={isPrivate ? "" : undefined} title={option.label}>{option.label}</span>
+              <span className="block truncate" title={option.label}>{option.label}</span>
               <span className="font-mono text-[0.625rem] text-muted">{option.count.toLocaleString()}</span>
             </FinanceCheckbox>
           ))}
