@@ -21,6 +21,7 @@ import { CharacterIndustryTab } from "./character-industry-tab";
 import { CharacterSkillQueueTab } from "./skill-queue-tab";
 import { LiveTrainingProgress } from "./live-training-progress";
 import { useStableCallback } from "../../hooks/use-stable-callback";
+import { earliestSyncAt, useCooldown } from "../../hooks/use-cooldown";
 
 type LoadState =
   | { status: "loading" }
@@ -195,6 +196,9 @@ export function CharacterInspector({
 
   const detail = state.status === "ready" ? state.detail : null;
   const health = detail ? healthMeta[detail.health] : null;
+  // Sync now only runs sources that are due, so it has nothing to do before
+  // the earliest one is.
+  const syncCooldown = useCooldown(detail ? earliestSyncAt(detail.sources.map((source) => source.nextRefreshAt)) : null);
   const needsReconnect = detail
     ? detail.connectionStatus !== "connected" ||
       detail.sources.some((source) => missingScopeFrom(source.lastError) !== null)
@@ -303,11 +307,18 @@ export function CharacterInspector({
                   <button
                     aria-busy={busy}
                     className="border border-border bg-background px-2 py-1 text-[9px] text-muted disabled:opacity-50"
-                    disabled={busy}
+                    disabled={busy || syncCooldown.waiting || detail.connectionStatus !== "connected"}
                     onClick={() => void syncNow()}
+                    title={
+                      detail.connectionStatus !== "connected"
+                        ? "Reconnect this character before syncing."
+                        : syncCooldown.waiting
+                          ? "Every source is up to date; the next one is due then."
+                          : undefined
+                    }
                     type="button"
                   >
-                    {busy ? "Syncing…" : "Sync now"}
+                    {busy ? "Syncing…" : syncCooldown.waiting ? `Next sync in ${syncCooldown.remaining}` : "Sync now"}
                   </button>
                 </div>
 

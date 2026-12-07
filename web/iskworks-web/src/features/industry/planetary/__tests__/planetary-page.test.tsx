@@ -66,7 +66,7 @@ function character(overrides: Partial<PlanetaryCharacter> & Pick<PlanetaryCharac
     connectionId: `conn-${overrides.eveCharacterId}`,
     piSkillLevel: 5,
     scopeGranted: true,
-    sync: { observedAt: new Date().toISOString(), refreshState: "current", lastError: null },
+    sync: { observedAt: new Date().toISOString(), refreshState: "current", nextRefreshAt: null, lastError: null },
     iskPerMonth: "342460000",
     nextExpiryAt: inHours(100),
     alertCount: 0,
@@ -256,6 +256,22 @@ describe("PlanetaryPage", () => {
     expect(tooltip).toHaveTextContent("23,684");
   });
 
+  test("refresh waits, with a countdown, until some character's colonies are due", async () => {
+    const soon = new Date(Date.now() + 12 * 60_000 - 5_000).toISOString();
+    api.getPlanetary.mockResolvedValue(
+      overview([
+        { ...corvin, sync: { ...corvin.sync, nextRefreshAt: soon } },
+        { ...valka, sync: { ...valka.sync, nextRefreshAt: inHours(1) } },
+        // No scope: never syncs, so it must not keep Refresh enabled.
+        character({ eveCharacterId: 3, name: "No PI", scopeGranted: false }),
+      ]),
+    );
+    renderPage();
+    await screen.findByRole("table", { name: "Planetary colonies" });
+
+    expect(screen.getByRole("button", { name: "Refresh in 12m" })).toBeDisabled();
+  });
+
   test("refresh syncs each character with the scope then reloads", async () => {
     const user = userEvent.setup();
     api.getPlanetary.mockResolvedValue(
@@ -332,7 +348,7 @@ describe("PlanetaryPage", () => {
       overview([
         character({
           ...valka,
-          sync: { observedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), refreshState: "current", lastError: null },
+          sync: { observedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), refreshState: "current", nextRefreshAt: null, lastError: null },
         }),
       ]),
     );

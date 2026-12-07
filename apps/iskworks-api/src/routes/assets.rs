@@ -158,6 +158,10 @@ struct AssetSyncOutcome {
     succeeded: bool,
     runs: Vec<iskworks_core::EsiSyncRun>,
     error: Option<String>,
+    /// Seconds until this character may be synced by hand again.
+    retry_after_seconds: u64,
+    /// The sync didn't run: one for this character started moments ago.
+    too_soon: bool,
 }
 
 async fn sync_assets(
@@ -204,12 +208,16 @@ async fn sync_assets(
                 succeeded: true,
                 runs,
                 error: None,
+                retry_after_seconds: iskworks_app::manual_sync_wait_seconds(None),
+                too_soon: false,
             }),
             Err(error) => outcomes.push(AssetSyncOutcome {
                 connection_id: connection.id,
                 character_name: connection.character_name,
                 succeeded: false,
                 runs: Vec::new(),
+                retry_after_seconds: iskworks_app::manual_sync_wait_seconds(Some(&error)),
+                too_soon: matches!(error, iskworks_app::EsiApplicationError::SyncTooSoon { .. }),
                 error: Some(crate::error::public_outcome_message(error)),
             }),
         }

@@ -24,7 +24,7 @@ function piCharacter(scopeGranted: boolean): PlanetaryCharacter {
     name: "Kira Vantor",
     piSkillLevel: 5,
     scopeGranted,
-    sync: { observedAt: null, refreshState: "current", lastError: null },
+    sync: { observedAt: null, refreshState: "current", nextRefreshAt: null, lastError: null },
     iskPerMonth: "0",
     nextExpiryAt: null,
     alertCount: 0,

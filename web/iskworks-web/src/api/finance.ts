@@ -117,6 +117,10 @@ export interface FinanceSyncOutcome {
   succeeded: boolean;
   runs: Array<{ summary: string; cacheExpiresAt: string | null }>;
   error: string | null;
+  /** Seconds until this character may be synced by hand again. */
+  retryAfterSeconds: number;
+  /** The sync didn't run: one for this character started moments ago. */
+  tooSoon: boolean;
 }
 
 export interface FinanceQuery {

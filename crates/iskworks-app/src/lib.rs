@@ -68,6 +68,7 @@ pub use jobs::{
     ActiveJobs, JobCharacter, JobCharacterSnapshot, JobHistoryView, JobSlots, JobView,
     JobsCharacterSource, JobsService, JobsSyncState, SlotUsage,
 };
+pub use manual_sync_gate::manual_sync_wait_seconds;
 pub use market_orders::{
     BookUnavailable, DepthOrder, EsiStructureLocationResolver, MarketOrderLocation,
     MarketOrderLocationKind, MarketOrderRow, MarketOrdersError, MarketOrdersOverview,

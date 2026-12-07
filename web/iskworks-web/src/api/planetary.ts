@@ -78,7 +78,13 @@ export interface PlanetaryCharacter {
   name: string;
   piSkillLevel: number | null;
   scopeGranted: boolean;
-  sync: { observedAt: string | null; refreshState: PlanetarySyncState; lastError: string | null };
+  sync: {
+    observedAt: string | null;
+    refreshState: PlanetarySyncState;
+    /** When the colonies sync next; a manual sync before then does nothing. */
+    nextRefreshAt: string | null;
+    lastError: string | null;
+  };
   iskPerMonth: string;
   nextExpiryAt: string | null;
   alertCount: number;

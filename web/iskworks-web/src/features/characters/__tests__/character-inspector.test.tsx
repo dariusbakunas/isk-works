@@ -275,6 +275,34 @@ describe("CharacterInspector", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  test("Sync now waits, with a countdown, until a source is due", async () => {
+    const inTwelveMinutes = new Date(Date.now() + 12 * 60_000 - 5_000).toISOString();
+    const fixture = detailFixture();
+    charactersApi.getCharacter.mockResolvedValue({
+      ...fixture,
+      sources: fixture.sources.map((source) => ({ ...source, nextRefreshAt: inTwelveMinutes })),
+    });
+    const user = userEvent.setup();
+
+    render(<CharacterInspector connectionId="conn-1" onChanged={vi.fn()} onClose={vi.fn()} />);
+    await screen.findByRole("tab", { name: "Overview" });
+    await user.click(screen.getByRole("tab", { name: "Sync" }));
+
+    expect(screen.getByRole("button", { name: "Next sync in 12m" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Sync now/ })).not.toBeInTheDocument();
+  });
+
+  test("Sync now is disabled for a character that needs reconnecting", async () => {
+    charactersApi.getCharacter.mockResolvedValue({ ...detailFixture(), connectionStatus: "needsReconnection" });
+    const user = userEvent.setup();
+
+    render(<CharacterInspector connectionId="conn-1" onChanged={vi.fn()} onClose={vi.fn()} />);
+    await screen.findByRole("tab", { name: "Overview" });
+    await user.click(screen.getByRole("tab", { name: "Sync" }));
+
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+  });
+
   test("Disconnect calls the API, notifies the roster, and closes the inspector", async () => {
     charactersApi.getCharacter.mockResolvedValue(detailFixture());
     esiApi.disconnectConnection.mockResolvedValue({});
