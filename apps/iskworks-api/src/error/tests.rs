@@ -132,7 +132,10 @@ async fn ticket_recording_reversal_errors_have_stable_http_contracts() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn build_preview_unavailable_markers_map_to_the_exact_legacy_api_error() {
+    // These responses are redacted, so they emit the internal log line.
+    hold_internal_log_lock!();
     // The coordinator (iskworks-app) never models "dependency not wired
     // into API state"; the API layer maps it to the same response
     // `AppState`'s accessors produce. These assertions pin that contract.
@@ -650,7 +653,10 @@ async fn a_pi_solver_failure_has_its_own_redacted_code() {
 /// reached through ESI) and store errors returned straight from a route
 /// keep their old codes and messages.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn store_errors_keep_their_http_contracts() {
+    // The `AlreadyReversed` case is redacted, so it emits the internal log line.
+    hold_internal_log_lock!();
     let cases = [
         (
             ApiError::Integration(EsiApplicationError::Persistence(StoreError::NotFound)),
