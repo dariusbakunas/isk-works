@@ -7,6 +7,7 @@ import { formatIskCompact, formatIskSummary } from "../../../components/money";
 import {
   countdown,
   formatHours,
+  formatHoursMinutes,
   formatQuantity,
   importTone,
   PLANET_TYPES,
@@ -133,8 +134,8 @@ export function ImportsCell({ planet }: { planet: Planet }) {
               {formatQuantity(Number(item.qtyPerHour))}/h
             </span>
             <span
-              className={`w-11 shrink-0 text-right font-mono text-[0.65rem] tabular-nums ${toneText[tone]} ${tone === "ok" ? "" : "font-bold"}`}
-              title={`Lasts ${lasts.toFixed(1)}h`}
+              className={`w-14 shrink-0 text-right font-mono text-[0.65rem] tabular-nums ${toneText[tone]} ${tone === "ok" ? "" : "font-bold"}`}
+              title={`Lasts ${formatHoursMinutes(lasts)}`}
             >
               {formatHours(lasts)}
             </span>
