@@ -106,7 +106,10 @@ beforeEach(() => {
       { value: "25", label: "Frigate", count: 3, categoryId: 6 },
       { value: "429", label: "Composite", count: 1, categoryId: 4 },
     ],
-    characters: [{ value: "0b8f8d6e-2f43-4c1a-9a55-5d0f3c6f9a11", label: "Valka", count: 4 }],
+    characters: [
+      { value: "0b8f8d6e-2f43-4c1a-9a55-5d0f3c6f9a11", label: "Valka", count: 3 },
+      { value: "7c1e5a20-91d4-4f0b-8a63-2b6d4e9f1c33", label: "Mox", count: 1 },
+    ],
     locations: [{ value: "60003760", label: "Jita IV - Moon 4", count: 4 }],
   });
 });
@@ -170,6 +173,24 @@ describe("Blueprints page", () => {
     })));
     expect(screen.getByTestId("location")).toHaveTextContent("kinds=copy");
     expect(screen.getByTestId("location")).toHaveTextContent("categoryIds=6");
+  });
+
+  test("the character filter narrows to the picked character", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("table", { name: "Owned blueprints" });
+
+    await user.click(screen.getByRole("button", { name: "Filter by character: All 2 chars" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Mox, 1 blueprint" }));
+
+    await waitFor(() => expect(listBlueprintLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      connectionIds: ["7c1e5a20-91d4-4f0b-8a63-2b6d4e9f1c33"],
+    })));
+    expect(screen.getByTestId("location")).toHaveTextContent("connectionIds=7c1e5a20-91d4-4f0b-8a63-2b6d4e9f1c33");
+    expect(screen.getByRole("button", { name: "Filter by character: Mox" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "All characters" }));
+    await waitFor(() => expect(listBlueprintLibrary).toHaveBeenLastCalledWith(expect.objectContaining({ connectionIds: [] })));
   });
 
   test("a filter changed while a search is still debouncing survives the search", async () => {
