@@ -6,6 +6,7 @@ import { getSession, logout } from "./api/auth";
 import { ApiError, createWorkspace, getWorkspaceState, type WorkspaceStateResponse } from "./api/workspace";
 import { identifyViewer, trackEvent } from "./observability/logrocket";
 import { AppFooter } from "./components/app-footer";
+import { EveClock } from "./components/eve-clock";
 import { HELP_PATH, LEGAL_PATH } from "./components/community-links";
 import { AccountMenu, ApiVersionLine } from "./components/navigation/account-menu";
 import { CommandPalette } from "./components/navigation/command-palette";
@@ -499,6 +500,10 @@ function AppShell({
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <MobileNav isAdmin={isAdmin} onOpenSearch={openPalette} renderAccount={renderAccount} workspaceName={workspaceName} />
+        {/* Desktop top bar; below md the clock sits in MobileNav's bar. Its height is --iw-header-h. */}
+        <div className="hidden h-7 shrink-0 items-center justify-end border-b border-border bg-sidebar px-4 md:flex" data-testid="app-top-bar">
+          <EveClock />
+        </div>
         <div className="iw-app-layout flex-1 lg:grid">
           <main className="iw-page-container min-w-0">{children}</main>
           <aside data-testid="app-right-rail" id="app-right-rail" />

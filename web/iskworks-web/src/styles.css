@@ -568,11 +568,12 @@ body {
 :root { --iw-viewport-h: calc(100vh - var(--iw-banner-h, 0px)); }
 
 /* Height of the app's top bar: the mobile navigation bar (h-11) below md; from
-   md up the navigation is a left rail and there is no top bar. Full-height
-   workspaces subtract this instead of a hardcoded header height. */
+   md up the navigation is a left rail and the top bar is the slim strip that
+   holds the EVE clock (h-7, see App.tsx). Full-height workspaces subtract this
+   instead of a hardcoded header height. */
 :root { --iw-header-h: 2.75rem; }
 @media (min-width: 48rem) {
-  :root { --iw-header-h: 0px; }
+  :root { --iw-header-h: 1.75rem; }
 }
 
 /* Environment and maintenance banners (see components/site-banners.tsx):

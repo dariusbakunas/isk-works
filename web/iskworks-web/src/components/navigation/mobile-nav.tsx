@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useLocation } from "react-router";
 
 import mascotHead from "../../assets/mascot-head.png";
+import { EveClock } from "../eve-clock";
 import { RailContent } from "./navigation-rail";
 import { resolveNavEntry } from "./registry";
 
@@ -73,8 +74,9 @@ export function MobileNav({
         <strong className="truncate text-xs text-bright" data-testid="mobile-nav-title">
           {entry?.parent?.label ?? entry?.label ?? "ISK Works"}
         </strong>
+        <EveClock className="ml-auto" />
         {onOpenSearch ? (
-          <button aria-label="Search" className={`ml-auto ${iconButton}`} onClick={onOpenSearch} type="button">
+          <button aria-label="Search" className={iconButton} onClick={onOpenSearch} type="button">
             <Search aria-hidden="true" className="h-4 w-4" />
           </button>
         ) : null}
