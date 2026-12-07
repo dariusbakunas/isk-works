@@ -76,7 +76,7 @@ fn character(name: &str, eve_id: i64, summary: Option<Value>) -> PlanetaryCharac
                 .then(|| "missing scope: esi-planets.manage_planets.v1".to_string()),
             summary,
             last_attempted_at: None,
-            next_refresh_at: None,
+            next_refresh_at: Some(next_planets_refresh()),
         }),
         skills_summary: Some(json!({ "skills": [
             { "skill_id": 2_495, "trained_skill_level": 4, "active_skill_level": 4 }
@@ -431,6 +431,23 @@ async fn overview_derives_named_priced_planets_per_character() {
         .lock()
         .unwrap()
         .contains(&LAUNCHPAD));
+}
+
+/// When the fixture characters' planets source is next due.
+fn next_planets_refresh() -> chrono::DateTime<Utc> {
+    "2030-01-01T00:30:00Z".parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_character_reports_when_its_planets_sync_again() {
+    let harness = harness(vec![character("Alt", 9, None)]);
+
+    let body = overview(&harness.app).await;
+
+    assert_eq!(
+        body["characters"][0]["sync"]["nextRefreshAt"],
+        "2030-01-01T00:30:00Z"
+    );
 }
 
 #[tokio::test]

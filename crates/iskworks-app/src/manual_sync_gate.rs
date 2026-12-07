@@ -10,8 +10,23 @@ use std::time::{Duration, Instant};
 
 use iskworks_core::{ConnectedCharacterId, EsiSyncKind};
 
+use crate::EsiApplicationError;
+
 /// Minimum time between two manual syncs of the same data for one character.
 pub(crate) const MANUAL_SYNC_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How many seconds until the character whose manual sync just ended this
+/// way may sync the same data again: what is left of the interval when the
+/// gate refused it, the whole interval when the sync ran (whether or not it
+/// succeeded, since the gate counts from its start).
+pub fn manual_sync_wait_seconds(error: Option<&EsiApplicationError>) -> u64 {
+    match error {
+        Some(EsiApplicationError::SyncTooSoon {
+            retry_after_seconds,
+        }) => *retry_after_seconds,
+        _ => MANUAL_SYNC_INTERVAL.as_secs(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum SyncedData {
@@ -65,6 +80,17 @@ impl ManualSyncGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_sync_reports_its_own_wait_and_any_other_the_full_interval() {
+        let refused = EsiApplicationError::SyncTooSoon {
+            retry_after_seconds: 17,
+        };
+        assert_eq!(manual_sync_wait_seconds(Some(&refused)), 17);
+        let failed = EsiApplicationError::Configuration("no client id".to_string());
+        assert_eq!(manual_sync_wait_seconds(Some(&failed)), 60);
+        assert_eq!(manual_sync_wait_seconds(None), 60);
+    }
 
     #[test]
     fn a_second_sync_of_the_same_data_waits_out_the_interval() {
