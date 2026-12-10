@@ -57,6 +57,7 @@ impl BlueprintLibraryRepository for FakeLibrary {
                     build_id: BuildId(Uuid::nil()),
                     name: "Rifter run".to_string(),
                 }],
+                cost: None,
             }],
             total: 1,
             summary: BlueprintLibrarySummary {
