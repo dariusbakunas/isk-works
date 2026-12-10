@@ -499,8 +499,23 @@ fn all_prices() -> BTreeMap<i64, &'static str> {
 }
 
 fn fixture_with(invention_data: bool, prices: BTreeMap<i64, &'static str>) -> Fixture {
+    let (state, fixture, _, _) = fixture_state(invention_data, prices);
+    Fixture {
+        app: build_router(state),
+        ..fixture
+    }
+}
+
+/// The app state before routing, so a test can add repositories, with the
+/// configured workspace and owner ids. The returned fixture's `app` has no
+/// routes yet.
+fn fixture_state(
+    invention_data: bool,
+    prices: BTreeMap<i64, &'static str>,
+) -> (AppState, Fixture, Uuid, Uuid) {
     let workspace = NewWorkspace::manual("Invention Test".to_string());
     let workspace_id = workspace.workspace.id;
+    let owner_id = workspace.owner.id.0;
     let facility = facility(workspace_id, FacilityRole::Manufacturing);
     let pilot = character(&[(ENCRYPTION, 5), (STARSHIP, 5), (MECHANICAL, 5)]);
     let raitaru = rigged_raitaru(workspace_id);
@@ -514,25 +529,75 @@ fn fixture_with(invention_data: bool, prices: BTreeMap<i64, &'static str>) -> Fi
     let raitaru_id = raitaru.id.0;
     let character_id = pilot.connection_id.0;
     let expert_id = expert.connection_id.0;
-    let app = build_router(
-        AppState::new(Arc::new(ConfiguredWorkspaceRepository::new(
-            WorkspaceState::configured(workspace.workspace, workspace.owner),
-        )))
-        .with_sde_repository(Arc::new(FakeSde { invention_data }))
-        .with_industry_repository(Arc::new(FakeIndustry {
-            facilities: vec![facility, raitaru],
-        }))
-        .with_market_repository(Arc::new(FakeMarket { prices }))
-        .with_adjusted_price_repository(Arc::new(FakeAdjustedPrices))
-        .with_skills_characters(Arc::new(FakeSkillsCharacters(vec![pilot, expert]))),
-    );
+    let state = AppState::new(Arc::new(ConfiguredWorkspaceRepository::new(
+        WorkspaceState::configured(workspace.workspace, workspace.owner),
+    )))
+    .with_sde_repository(Arc::new(FakeSde { invention_data }))
+    .with_industry_repository(Arc::new(FakeIndustry {
+        facilities: vec![facility, raitaru],
+    }))
+    .with_market_repository(Arc::new(FakeMarket { prices }))
+    .with_adjusted_price_repository(Arc::new(FakeAdjustedPrices))
+    .with_skills_characters(Arc::new(FakeSkillsCharacters(vec![pilot, expert])));
+    (
+        state,
+        Fixture {
+            app: axum::Router::new(),
+            facility_id,
+            raitaru_id,
+            character_id,
+            expert_id,
+        },
+        workspace_id.0,
+        owner_id,
+    )
+}
+
+/// The quote fixture with tickets stored in Postgres: the configured
+/// workspace and owner exist there too.
+async fn ticket_fixture(pool: &sqlx::PgPool) -> Fixture {
+    let (state, fixture, workspace_id, owner_id) = fixture_state(true, all_prices());
+    let now = Utc::now();
+    // One transaction: workspace and owner reference each other.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO workspaces (id,display_name,owner_id,created_at,updated_at) \
+         VALUES ($1,'Invention Test',$2,$3,$3)",
+    )
+    .bind(workspace_id)
+    .bind(owner_id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO owners (id,workspace_id,owner_kind,display_name,hidden,created_at,updated_at) \
+         VALUES ($1,$2,'manual','Invention Test',true,$3,$3)",
+    )
+    .bind(owner_id)
+    .bind(workspace_id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     Fixture {
-        app,
-        facility_id,
-        raitaru_id,
-        character_id,
-        expert_id,
+        app: build_router(state.with_order_repository(Arc::new(
+            iskworks_storage::PgOrderRepository::new(pool.clone()),
+        ))),
+        ..fixture
     }
+}
+
+async fn create_ticket(app: &axum::Router, body: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Request::post("/api/invention/tickets")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
 }
 
 fn fixture() -> Fixture {
@@ -835,4 +900,132 @@ async fn an_import_without_invention_data_says_so() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["inventionDataAvailable"], false);
     assert_eq!(body["quote"], Value::Null);
+}
+
+/// The ticket freezes the option the quote shows, worked out here from
+/// the quote's inputs.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_ticket_freezes_the_chosen_option(pool: sqlx::PgPool) {
+    let fixture = ticket_fixture(&pool).await;
+    let inputs = json!({
+        "productTypeId": NEMESIS,
+        "characterId": fixture.character_id,
+        "inventionFacilityId": fixture.facility_id,
+        "manufacturingFacilityId": fixture.facility_id,
+        "targetRuns": 10,
+        "skillOverrides": { STARSHIP.to_string(): 5 },
+    });
+    let (status, quoted) = quote(&fixture.app, inputs.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{quoted}");
+    let process = quoted["quote"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["decryptor"]["typeId"] == PROCESS)
+        .unwrap()
+        .clone();
+
+    let (status, ticket) = create_ticket(
+        &fixture.app,
+        json!({
+            "quote": inputs,
+            "decryptorTypeId": PROCESS,
+            "attempts": 12,
+            "notes": "for the Nemesis run",
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    assert_eq!(ticket["kind"], "invention");
+    assert_eq!(ticket["status"], "todo");
+    assert_eq!(ticket["typeId"], NEMESIS_BLUEPRINT);
+    assert_eq!(ticket["capturedName"], "Nemesis Blueprint");
+    assert_eq!(ticket["quantity"], 12);
+    assert_eq!(ticket["notes"], "for the Nemesis run");
+    assert_eq!(ticket["orderId"], Value::Null);
+    assert_eq!(ticket["sourceBuildId"], Value::Null);
+    assert_eq!(ticket["executionSnapshot"], Value::Null);
+    assert_eq!(ticket["estimatedUnitCost"], process["attemptCost"]);
+    let attempt_cost = Decimal::from_str(process["attemptCost"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        Decimal::from_str(ticket["estimatedLineTotal"].as_str().unwrap()).unwrap(),
+        attempt_cost * Decimal::from(12)
+    );
+
+    let snapshot = &ticket["inventionSnapshot"];
+    assert_eq!(snapshot["sourceBlueprintTypeId"], TRISTAN_BLUEPRINT);
+    assert_eq!(snapshot["sourceBlueprintName"], "Tristan Blueprint");
+    assert_eq!(snapshot["productTypeId"], NEMESIS);
+    assert_eq!(snapshot["productName"], "Nemesis");
+    assert_eq!(snapshot["decryptor"]["typeId"], PROCESS);
+    assert_eq!(snapshot["decryptor"]["name"], "Process Decryptor");
+    assert_eq!(snapshot["chance"], process["chance"]);
+    assert_eq!(snapshot["copy"], process["copy"]);
+    assert_eq!(snapshot["attemptCost"], process["attemptCost"]);
+    assert_eq!(snapshot["costPerCopy"], process["costPerCopy"]);
+    assert_eq!(snapshot["jobFee"], quoted["quote"]["jobFee"]["total"]);
+    assert_eq!(snapshot["copyCost"], quoted["quote"]["copyFee"]["total"]);
+    assert_eq!(
+        snapshot["durationSeconds"],
+        quoted["quote"]["inventionDurationSeconds"]
+    );
+    assert_eq!(
+        snapshot["inventionFacilityId"],
+        fixture.facility_id.to_string()
+    );
+    let materials = snapshot["materials"].as_array().unwrap();
+    assert_eq!(materials.len(), 2);
+    assert!(materials
+        .iter()
+        .all(|material| material["quantityPerAttempt"] == 2));
+
+    // "No decryptor" is the option without a decryptor id.
+    let (status, plain) = create_ticket(
+        &fixture.app,
+        json!({ "quote": { "productTypeId": NEMESIS }, "attempts": 1 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert_eq!(plain["inventionSnapshot"]["decryptor"], Value::Null);
+    assert_eq!(
+        plain["inventionSnapshot"]["copy"],
+        json!({ "materialEfficiency": 2, "timeEfficiency": 4, "runs": 1 })
+    );
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_ticket_needs_valid_attempts_a_known_decryptor_and_an_inventable_product(
+    pool: sqlx::PgPool,
+) {
+    let fixture = ticket_fixture(&pool).await;
+    for attempts in [0, 10_001] {
+        let (status, body) = create_ticket(
+            &fixture.app,
+            json!({ "quote": { "productTypeId": NEMESIS }, "attempts": attempts }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{attempts}: {body}");
+    }
+    // A type that is not a decryptor of this quote.
+    let (status, body) = create_ticket(
+        &fixture.app,
+        json!({ "quote": { "productTypeId": NEMESIS }, "decryptorTypeId": HULL, "attempts": 5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = create_ticket(
+        &fixture.app,
+        json!({ "quote": { "productTypeId": TRISTAN }, "attempts": 5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tickets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

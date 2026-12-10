@@ -2,6 +2,9 @@
 //! invented, the chance, the resulting copy and the costs of "no decryptor"
 //! and of every decryptor, side by side.
 //!
+//! [`InventionService::ticket_plan`] freezes one of those options for an
+//! Invention ticket.
+//!
 //! Nothing is written except the usual evidence registrations (a facility's
 //! solar system for cost indices, adjusted prices). The rules live in
 //! `iskworks_core::invention`; this gathers what they need from the SDE, the
@@ -16,6 +19,9 @@ use iskworks_core::invention::{
     DecryptorEffect, InventedCopy, InventionOption, InventionSkills, ManufacturingCostByCopy,
     QuoteDecryptor, QuoteInputs, QuoteMaterial, ScienceActivity, ScienceFacilityBonus,
     ScienceJobFee, ScienceJobRates,
+};
+use iskworks_core::order::{
+    InventionTicketDecryptor, InventionTicketMaterial, InventionTicketSnapshot,
 };
 use iskworks_core::skills::{parse_skills_summary, CharacterSkillsSnapshot};
 use iskworks_core::{
@@ -40,6 +46,8 @@ const DEFAULT_SKILL_LEVEL: u8 = 4;
 const DEFAULT_TARGET_RUNS: u64 = 100;
 const MAX_TARGET_RUNS: u64 = 1_000_000;
 const SEARCH_LIMIT: u32 = 25;
+/// Most attempts one Invention ticket may hold.
+pub const MAX_INVENTION_TICKET_ATTEMPTS: u64 = 10_000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +159,67 @@ pub struct InventionQuoteResponse {
     /// The types the quote priced, for market coverage registration.
     #[serde(skip)]
     pub priced_types: BTreeMap<i64, String>,
+}
+
+/// What an Invention ticket is created from: one option of a quote, frozen.
+#[derive(Debug, Clone)]
+pub struct InventionTicketPlan {
+    /// The invented blueprint: the ticket's item and the product of the
+    /// jobs it will match.
+    pub blueprint_type_id: i64,
+    pub blueprint_name: String,
+    pub attempts: u64,
+    pub snapshot: InventionTicketSnapshot,
+    /// As [`InventionQuoteResponse::priced_types`].
+    pub priced_types: BTreeMap<i64, String>,
+}
+
+/// The option of `view` for `decryptor_type_id` (`None` is "no
+/// decryptor"), as a ticket freezes it. `None` when the quote has no such
+/// option.
+#[must_use]
+pub fn invention_ticket_snapshot(
+    view: &InventionQuoteView,
+    decryptor_type_id: Option<i64>,
+    facility: Option<(Uuid, String)>,
+) -> Option<InventionTicketSnapshot> {
+    let option = view.options.iter().find(|option| {
+        option.decryptor.as_ref().map(|decryptor| decryptor.type_id) == decryptor_type_id
+    })?;
+    let (invention_facility_id, invention_facility_name) = facility.unzip();
+    Some(InventionTicketSnapshot {
+        source_blueprint_type_id: view.source_blueprint_type_id,
+        source_blueprint_name: view.source_blueprint_name.clone(),
+        product_type_id: view.product_type_id,
+        product_name: view.product_name.clone(),
+        decryptor: option
+            .decryptor
+            .as_ref()
+            .map(|decryptor| InventionTicketDecryptor {
+                type_id: decryptor.type_id,
+                name: decryptor.name.clone(),
+                unit_price: decryptor.unit_price,
+            }),
+        chance: option.chance,
+        copy: option.copy,
+        materials: view
+            .materials
+            .iter()
+            .map(|material| InventionTicketMaterial {
+                type_id: material.type_id,
+                type_name: material.type_name.clone(),
+                quantity_per_attempt: material.quantity,
+                unit_price: material.unit_price,
+            })
+            .collect(),
+        job_fee: view.job_fee.total,
+        copy_cost: view.copy_fee.total,
+        attempt_cost: option.attempt_cost,
+        cost_per_copy: option.cost_per_copy,
+        invention_facility_id,
+        invention_facility_name,
+        duration_seconds: view.invention_duration_seconds,
+    })
 }
 
 #[derive(Clone)]
@@ -555,6 +624,56 @@ impl InventionService {
                 options,
             }),
             priced_types,
+        })
+    }
+
+    /// Runs the quote for `command` and freezes the option for
+    /// `decryptor_type_id` (`None` is "no decryptor") for a ticket of
+    /// `attempts` attempts. The figures are the server's own: a client
+    /// sends the quote's inputs, never its results.
+    ///
+    /// `Validation` for attempts outside `1..=`
+    /// [`MAX_INVENTION_TICKET_ATTEMPTS`] or an import without invention
+    /// data; `NotFound` as [`Self::quote`], or for a decryptor the quote
+    /// has no option for.
+    pub async fn ticket_plan(
+        &self,
+        workspace_id: WorkspaceId,
+        scope: MarketScope,
+        command: InventionQuoteCommand,
+        decryptor_type_id: Option<i64>,
+        attempts: u64,
+        now: DateTime<Utc>,
+    ) -> Result<InventionTicketPlan, StoreError> {
+        if !(1..=MAX_INVENTION_TICKET_ATTEMPTS).contains(&attempts) {
+            return Err(StoreError::Validation(format!(
+                "Attempts must be between 1 and {MAX_INVENTION_TICKET_ATTEMPTS}."
+            )));
+        }
+        let facility = match command.invention_facility_id {
+            Some(id) => Some((id, self.facility(workspace_id, id).await?.name)),
+            None => None,
+        };
+        let response = self.quote(workspace_id, scope, command, now).await?;
+        let view = response.quote.ok_or_else(|| {
+            StoreError::Validation(
+                "Invention data is not imported; run the SDE import again.".to_string(),
+            )
+        })?;
+        let snapshot = invention_ticket_snapshot(&view, decryptor_type_id, facility)
+            .ok_or(StoreError::NotFound)?;
+        let blueprint_name = view
+            .outputs
+            .iter()
+            .find(|output| output.blueprint_type_id == view.blueprint_type_id)
+            .map(|output| output.blueprint_name.clone())
+            .ok_or(StoreError::InvalidData)?;
+        Ok(InventionTicketPlan {
+            blueprint_type_id: view.blueprint_type_id,
+            blueprint_name,
+            attempts,
+            snapshot,
+            priced_types: response.priced_types,
         })
     }
 

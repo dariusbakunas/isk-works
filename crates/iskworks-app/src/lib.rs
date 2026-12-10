@@ -61,8 +61,9 @@ pub use fittings::{
     FitStatsView, FitSummary, FitTextPreview, FitType, FittingService, PilotChoice, PilotHeadline,
 };
 pub use invention::{
-    InventionProductSearch, InventionQuoteCommand, InventionQuoteResponse, InventionQuoteView,
-    InventionService, InventionSkillRole, InventionSkillView,
+    invention_ticket_snapshot, InventionProductSearch, InventionQuoteCommand,
+    InventionQuoteResponse, InventionQuoteView, InventionService, InventionSkillRole,
+    InventionSkillView, InventionTicketPlan, MAX_INVENTION_TICKET_ATTEMPTS,
 };
 pub use jobs::{
     ActiveJobs, JobCharacter, JobCharacterSnapshot, JobHistoryView, JobSlots, JobView,
