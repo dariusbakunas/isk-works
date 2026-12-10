@@ -1079,6 +1079,7 @@ async fn record_production_does_not_recheck_dependent_tickets(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

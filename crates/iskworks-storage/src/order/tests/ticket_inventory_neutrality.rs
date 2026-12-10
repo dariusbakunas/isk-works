@@ -48,6 +48,7 @@ async fn manufacturing_ticket_creation_reserves_nothing_even_when_stock_covers_i
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -136,6 +137,7 @@ async fn many_tickets_can_reference_the_same_scarce_stock_without_reserving_it(p
                 own_installation_cost: None,
                 total_production_cost: None,
                 plan_evidence: None,
+                invention_snapshot: None,
             })
             .await
             .unwrap();
@@ -200,6 +202,7 @@ async fn bulk_manufacturing_ticket_creation_reserves_nothing(pool: PgPool) {
                 own_installation_cost: None,
                 total_production_cost: None,
                 plan_evidence: None,
+                invention_snapshot: None,
             })
             .await
             .unwrap();
@@ -250,6 +253,7 @@ async fn canceling_a_ticket_touches_no_inventory(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -305,6 +309,7 @@ async fn archiving_and_restoring_a_ticket_touches_no_inventory(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -427,6 +432,7 @@ async fn linking_a_requirement_to_a_ticket_twice_is_idempotent(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -495,6 +501,7 @@ async fn linking_rejects_zero_allocated_quantity(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -538,6 +545,7 @@ async fn linking_an_unknown_requirement_returns_not_found(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

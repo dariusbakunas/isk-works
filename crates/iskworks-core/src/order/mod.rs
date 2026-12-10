@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::invention::InventedCopy;
 use crate::{
     AcquisitionProgressUpdate, AcquisitionRun, AcquisitionRunId, AcquisitionRunItem, BuildId,
     ConnectedCharacterId, FulfillmentScope, InventoryEventId, InventoryEventKind, Money,

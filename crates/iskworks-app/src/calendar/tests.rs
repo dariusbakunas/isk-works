@@ -81,6 +81,7 @@ fn industry_job(job_id: i64, occurs_at: chrono::DateTime<Utc>) -> IndustryJobDto
         end_date: Some(occurs_at),
         pause_date: None,
         cost: None,
+        successful_runs: None,
     }
 }
 

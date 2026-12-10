@@ -44,6 +44,17 @@ struct LinkRow {
     end_date: DateTime<Utc>,
     pause_date: Option<DateTime<Utc>>,
     last_seen_at: DateTime<Utc>,
+    successful_runs: Option<i64>,
+}
+
+/// The industry activity a ticket of this kind runs jobs for, if any.
+fn job_activity(kind: TicketKind) -> Option<IndustryActivity> {
+    match kind {
+        TicketKind::Manufacturing => Some(IndustryActivity::Manufacturing),
+        TicketKind::Reaction => Some(IndustryActivity::Reaction),
+        TicketKind::Invention => Some(IndustryActivity::Invention),
+        TicketKind::Acquisition | TicketKind::Generic => None,
+    }
 }
 
 #[async_trait]
@@ -53,11 +64,13 @@ impl TicketJobRepository for PgOrderRepository {
         workspace_id: WorkspaceId,
     ) -> Result<Vec<TicketJobCandidate>, OrderError> {
         let rows: Vec<CandidateRow> = sqlx::query_as(
+            // An Invention ticket's runs are its attempts (`quantity`).
             "SELECT id, kind, assignee_character_id, type_id, \
-                    (execution_snapshot->>'runs')::bigint AS runs, created_at \
+                    CASE WHEN kind = 'invention' THEN quantity \
+                         ELSE (execution_snapshot->>'runs')::bigint END AS runs, created_at \
              FROM tickets \
              WHERE workspace_id = $1 AND status = 'in_progress' AND archived_at IS NULL \
-               AND kind IN ('manufacturing', 'reaction') \
+               AND kind IN ('manufacturing', 'reaction', 'invention') \
                AND assignee_character_id IS NOT NULL AND type_id IS NOT NULL",
         )
         .bind(workspace_id.0)
@@ -69,10 +82,8 @@ impl TicketJobRepository for PgOrderRepository {
                 Ok(TicketJobCandidate {
                     ticket_id: TicketId(row.id),
                     assignee: ConnectedCharacterId(row.assignee_character_id),
-                    activity: match ticket_kind_from_str(&row.kind)? {
-                        TicketKind::Reaction => IndustryActivity::Reaction,
-                        _ => IndustryActivity::Manufacturing,
-                    },
+                    activity: job_activity(ticket_kind_from_str(&row.kind)?)
+                        .ok_or(OrderError::TicketJobMismatch)?,
                     product_type_id: row.type_id,
                     runs: row.runs.map(u64_from_i64).transpose()?,
                     created_at: row.created_at,
@@ -86,11 +97,14 @@ impl TicketJobRepository for PgOrderRepository {
         workspace_id: WorkspaceId,
     ) -> Result<Vec<TicketIndustryJob>, OrderError> {
         let rows: Vec<LinkRow> = sqlx::query_as(
-            "SELECT ticket_id, connection_id, job_id, activity_id, blueprint_type_id, \
-                    product_type_id, facility_id, runs, cost, status, start_date, end_date, \
-                    pause_date, last_seen_at \
-             FROM ticket_industry_jobs WHERE workspace_id = $1 \
-             ORDER BY start_date, job_id",
+            "SELECT l.ticket_id, l.connection_id, l.job_id, l.activity_id, l.blueprint_type_id, \
+                    l.product_type_id, l.facility_id, l.runs, l.cost, l.status, l.start_date, \
+                    l.end_date, l.pause_date, l.last_seen_at, h.successful_runs \
+             FROM ticket_industry_jobs l \
+             LEFT JOIN character_industry_jobs h \
+               ON h.workspace_id = l.workspace_id AND h.job_id = l.job_id \
+             WHERE l.workspace_id = $1 \
+             ORDER BY l.start_date, l.job_id",
         )
         .bind(workspace_id.0)
         .fetch_all(&self.pool)
@@ -115,6 +129,7 @@ impl TicketJobRepository for PgOrderRepository {
                         pause_date: row.pause_date,
                     },
                     last_seen_at: row.last_seen_at,
+                    successful_runs: row.successful_runs.map(u64_from_i64).transpose()?,
                 })
             })
             .collect()
@@ -193,11 +208,8 @@ impl TicketJobRepository for PgOrderRepository {
         .await
         .map_err(map_error)?;
         let row = row.ok_or(OrderError::TicketNotFound)?;
-        let activity = match ticket_kind_from_str(&row.kind)? {
-            TicketKind::Manufacturing => IndustryActivity::Manufacturing,
-            TicketKind::Reaction => IndustryActivity::Reaction,
-            _ => return Err(OrderError::TicketJobMismatch),
-        };
+        let activity =
+            job_activity(ticket_kind_from_str(&row.kind)?).ok_or(OrderError::TicketJobMismatch)?;
         Ok(TicketJobTarget {
             ticket_id,
             assignee: row.assignee_character_id.map(ConnectedCharacterId),

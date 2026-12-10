@@ -33,7 +33,10 @@ pub(super) async fn list_ticket_job_progress(
     let links = service.links(workspace_id).await.map_err(api_error)?;
     let mut jobs: Vec<IndustryJobDto> = links
         .iter()
-        .map(|link| IndustryJobDto::from_observed(&link.job))
+        .map(|link| IndustryJobDto {
+            successful_runs: link.successful_runs,
+            ..IndustryJobDto::from_observed(&link.job)
+        })
         .collect();
     if let Ok(roster) = state.character_roster_service() {
         if let Err(error) = roster.label_industry_jobs(workspace_id, &mut jobs).await {
@@ -194,6 +197,7 @@ mod tests {
                 pause_date: None,
             },
             last_seen_at: now,
+            successful_runs: None,
         }
     }
 

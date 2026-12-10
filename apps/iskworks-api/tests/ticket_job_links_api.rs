@@ -337,3 +337,124 @@ async fn an_unlinked_auto_match_stays_unlinked(pool: PgPool) {
     // Reading progress syncs again; the job doesn't come back.
     assert!(linked_job_ids(&fx.app, &ticket).await.is_empty());
 }
+
+/// An Invention ticket for `blueprint`, `attempts` attempts, In Progress and
+/// assigned to `assignee`.
+async fn seed_invention_ticket(
+    pool: &PgPool,
+    fx: &Fixture,
+    assignee: Uuid,
+    blueprint: i64,
+    attempts: i64,
+) -> String {
+    let (status, ticket) = send(
+        &fx.app,
+        "POST",
+        "/api/tickets",
+        Some(json!({ "kind": "generic", "capturedName": "Muninn Blueprint" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    let id = ticket["id"].as_str().unwrap().to_string();
+    let snapshot = json!({
+        "sourceBlueprintTypeId": 974,
+        "sourceBlueprintName": "Rupture Blueprint",
+        "productTypeId": 12015,
+        "productName": "Muninn",
+        "decryptor": null,
+        "chance": "0.4",
+        "copy": { "materialEfficiency": 2, "timeEfficiency": 4, "runs": 1 },
+        "materials": [],
+        "jobFee": null,
+        "copyCost": null,
+        "attemptCost": null,
+        "costPerCopy": null,
+        "inventionFacilityId": null,
+        "inventionFacilityName": null,
+        "durationSeconds": null,
+    });
+    sqlx::query(
+        "UPDATE tickets SET kind = 'invention', type_id = $2, quantity = $3, \
+           assignee_character_id = $4, invention_snapshot = $5, status = 'in_progress' \
+         WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&id).unwrap())
+    .bind(blueprint)
+    .bind(attempts)
+    .bind(assignee)
+    .bind(snapshot)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_invention_ticket_links_its_invention_jobs_and_reports_their_outcome(pool: PgPool) {
+    const MUNINN_BLUEPRINT: i64 = 12_016;
+    let fx = fixture(&pool).await;
+    let invention_job = |job_id: i64, runs: i64| {
+        let mut job = esi_job(job_id, MUNINN_BLUEPRINT, "2098-01-01T00:00:00Z");
+        job["activity_id"] = json!(8);
+        job["blueprint_type_id"] = json!(974);
+        job["runs"] = json!(runs);
+        job
+    };
+    // Job 3 manufactures from the invented blueprint's type id: same
+    // product id, another activity.
+    let inventor = seed_character_with_jobs(
+        &pool,
+        &fx,
+        json!([
+            invention_job(1, 6),
+            invention_job(2, 4),
+            esi_job(3, MUNINN_BLUEPRINT, "2098-01-01T00:00:00Z"),
+            invention_job(4, 5),
+        ]),
+    )
+    .await;
+    let ticket = seed_invention_ticket(&pool, &fx, inventor, MUNINN_BLUEPRINT, 10).await;
+
+    // Its ten attempts are covered by jobs 1 and 2; job 4 is left alone.
+    assert_eq!(linked_job_ids(&fx.app, &ticket).await, vec![1, 2]);
+
+    // The Jobs history knows how job 1 ended.
+    sqlx::query(
+        "INSERT INTO character_industry_jobs (workspace_id, connection_id, job_id, activity_id, \
+           blueprint_type_id, product_type_id, facility_id, runs, successful_runs, status, \
+           start_date, end_date, first_seen_at, last_seen_at) \
+         VALUES ($1, $2, 1, 8, 974, $3, 60000001, 6, 2, 'delivered', now(), now(), now(), now())",
+    )
+    .bind(fx.workspace_id)
+    .bind(inventor)
+    .bind(MUNINN_BLUEPRINT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, progress) = send(&fx.app, "GET", "/api/tickets/job-progress", None).await;
+    assert_eq!(status, StatusCode::OK, "{progress}");
+    let jobs = progress[0]["jobs"].as_array().unwrap();
+    assert_eq!(jobs[0]["activity"], "invention");
+    assert_eq!(jobs[0]["runs"], 6);
+    assert_eq!(jobs[0]["successfulRuns"], 2);
+    // Not finished: no outcome yet.
+    assert!(jobs[1].get("successfulRuns").is_none());
+
+    // A job can also be linked by hand.
+    let (status, choices) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/tickets/{ticket}/job-choices"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{choices}");
+    let choice_ids: Vec<i64> = choices
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["job"]["jobId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(choice_ids, vec![4]);
+}

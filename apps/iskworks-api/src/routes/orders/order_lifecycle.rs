@@ -235,6 +235,7 @@ pub(super) async fn create_order(
                 own_installation_cost: operation.own_installation_cost,
                 total_production_cost: operation.total_production_cost,
                 plan_evidence: Some(operation.evidence.clone()),
+                invention_snapshot: None,
             },
             parent_occurrence_key: operation.parent_occurrence_key.clone(),
         });
@@ -622,8 +623,9 @@ pub(super) async fn list_order_tickets(
                 Some(production_recording_summary(&ticket, &recordings))
             }
             // Generic has no recording contract at all -- "not recorded"
-            // would misleadingly imply something is missing.
-            TicketKind::Generic => None,
+            // would misleadingly imply something is missing. Invention
+            // has none yet.
+            TicketKind::Generic | TicketKind::Invention => None,
         };
         summaries.push(OrderTicketSummary {
             ticket,

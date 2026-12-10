@@ -1,5 +1,7 @@
-//! Links In Progress Manufacturing/Reaction tickets to the ESI industry jobs
-//! their assignee runs for them. A link is stored once made, so it outlives
+//! Links In Progress Manufacturing, Reaction and Invention tickets to the
+//! ESI industry jobs their assignee runs for them. An Invention ticket's
+//! product is the invented blueprint and its runs are attempts, which is
+//! how ESI reports an invention job. A link is stored once made, so it outlives
 //! the ticket leaving In Progress and the job leaving ESI on delivery; the
 //! link keeps the job's last known state, including what installing it cost.
 //! Links never change a ticket's workflow `status`, which stays
@@ -32,7 +34,8 @@ pub struct TicketJobCandidate {
     pub created_at: DateTime<Utc>,
 }
 
-/// What a manual link checks a job against: any Manufacturing/Reaction
+/// What a manual link checks a job against: any Manufacturing, Reaction or
+/// Invention
 /// ticket, whatever its status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketJobTarget {
@@ -131,6 +134,11 @@ pub struct TicketIndustryJob {
     pub ticket_id: TicketId,
     pub job: ObservedIndustryJob,
     pub last_seen_at: DateTime<Utc>,
+    /// How many of the job's runs succeeded, from the Jobs history
+    /// (`character_industry_jobs`). Filled on read and never written with
+    /// the link; `None` until ESI has reported the job finished. For an
+    /// invention job this is the copies that came out.
+    pub successful_runs: Option<u64>,
 }
 
 /// What one sync writes: links to insert or refresh, and links to drop.
@@ -146,7 +154,8 @@ pub struct TicketJobSyncPlan {
 
 #[async_trait]
 pub trait TicketJobRepository: Send + Sync {
-    /// In Progress, assigned, unarchived Manufacturing/Reaction tickets.
+    /// In Progress, assigned, unarchived Manufacturing, Reaction and
+    /// Invention tickets.
     async fn ticket_job_candidates(
         &self,
         workspace_id: WorkspaceId,
@@ -168,7 +177,7 @@ pub trait TicketJobRepository: Send + Sync {
 
     /// What a manual link checks against. `TicketNotFound` for no such
     /// ticket, `TicketJobMismatch` for one that runs no job (not
-    /// Manufacturing/Reaction).
+    /// Manufacturing, Reaction or Invention).
     async fn ticket_job_target(
         &self,
         workspace_id: WorkspaceId,
@@ -236,6 +245,7 @@ pub fn plan_ticket_job_sync(
                 ticket_id: link.ticket_id,
                 job: (*job).clone(),
                 last_seen_at: now,
+                successful_runs: None,
             });
         } else if observed_connections.contains(&link.job.connection_id)
             && link.job.status != DELIVERED_JOB_STATUS
@@ -279,6 +289,7 @@ pub fn plan_ticket_job_sync(
                     ticket_id: ticket.ticket_id,
                     job: (*job).clone(),
                     last_seen_at: now,
+                    successful_runs: None,
                 });
             }
         }
@@ -344,6 +355,7 @@ mod tests {
             ticket_id: ticket_id(ticket_n),
             job,
             last_seen_at: at(0),
+            successful_runs: None,
         }
     }
 
@@ -403,6 +415,38 @@ mod tests {
             2,
         );
         assert!(plan.upserts.is_empty());
+    }
+
+    #[test]
+    fn an_invention_ticket_claims_invention_jobs_for_its_blueprint_up_to_its_attempts() {
+        // An invention job's product is the invented blueprint and its
+        // runs are attempts.
+        const BLUEPRINT: i64 = 12_016;
+        let invention = TicketJobCandidate {
+            activity: IndustryActivity::Invention,
+            product_type_id: BLUEPRINT,
+            ..ticket(1, 0, Some(10))
+        };
+        let attempt = |job_id, runs| ObservedIndustryJob {
+            activity_id: 8,
+            product_type_id: Some(BLUEPRINT),
+            ..job(job_id, 1, runs)
+        };
+        let manufacturing_same_type = ObservedIndustryJob {
+            product_type_id: Some(BLUEPRINT),
+            ..job(7, 1, 5)
+        };
+        let observed = [
+            manufacturing_same_type,
+            attempt(8, 5),
+            attempt(9, 5),
+            attempt(10, 5),
+        ];
+        let plan = sync(&[invention], &[], &observed, 2);
+        assert_eq!(
+            new_links(&plan, &[]),
+            vec![(ticket_id(1), 8), (ticket_id(1), 9)]
+        );
     }
 
     #[test]

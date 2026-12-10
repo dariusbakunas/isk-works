@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{FacilityRole, IndustryFacilityProfile, Money};
 
@@ -63,7 +63,7 @@ impl DecryptorEffect {
 }
 
 /// The blueprint copy a successful attempt yields.
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InventedCopy {
     pub material_efficiency: u8,

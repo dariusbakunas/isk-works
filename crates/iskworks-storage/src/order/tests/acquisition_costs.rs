@@ -344,6 +344,7 @@ async fn record_acquisition_rejects_a_manufacturing_ticket(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -397,6 +398,7 @@ async fn record_acquisition_rejects_a_reaction_ticket(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -540,6 +542,7 @@ async fn record_acquisition_does_not_recheck_dependent_tickets(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

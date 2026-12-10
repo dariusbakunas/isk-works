@@ -241,6 +241,7 @@ async fn rejects_a_non_acquisition_ticket(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -587,6 +588,7 @@ async fn completing_a_batched_acquisition_run_does_not_change_any_ticket_status(
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

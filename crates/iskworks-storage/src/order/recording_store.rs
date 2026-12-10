@@ -380,7 +380,7 @@ impl RecordingStore for PgOrderRepository {
             TicketKind::Manufacturing | TicketKind::Reaction => {
                 execution_snapshot_runs(&execution_snapshot)?.unwrap_or(recorded)
             }
-            TicketKind::Generic => recorded,
+            TicketKind::Generic | TicketKind::Invention => recorded,
         };
         tx.commit().await.map_err(map_error)?;
 

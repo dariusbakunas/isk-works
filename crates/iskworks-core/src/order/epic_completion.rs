@@ -128,6 +128,7 @@ mod tests {
             plan_evidence: None,
             merged_into_ticket_id: None,
             operations: Vec::new(),
+            invention_snapshot: None,
         }
     }
 

@@ -32,6 +32,7 @@ async fn start_ticket_transitions_todo_to_in_progress(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -83,6 +84,7 @@ async fn completing_an_acquisition_ticket_does_not_post_inventory(pool: PgPool) 
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -161,6 +163,7 @@ async fn completing_a_manufacturing_ticket_does_not_consume_materials(pool: PgPo
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -229,6 +232,7 @@ async fn completing_a_production_tickets_fulfilling_ticket_does_not_unblock_it(p
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -261,6 +265,7 @@ async fn completing_a_production_tickets_fulfilling_ticket_does_not_unblock_it(p
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -330,6 +335,7 @@ async fn canceling_a_fulfilling_ticket_does_not_revert_its_dependents_workflow_s
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -743,6 +749,7 @@ async fn ticket_lifecycle_across_every_kind_never_mutates_inventory_recordings_o
         TicketKind::Acquisition,
         TicketKind::Manufacturing,
         TicketKind::Reaction,
+        TicketKind::Invention,
     ] {
         let new_ticket = match kind {
             TicketKind::Generic => NewTicket {
@@ -771,6 +778,7 @@ async fn ticket_lifecycle_across_every_kind_never_mutates_inventory_recordings_o
                 own_installation_cost: None,
                 total_production_cost: None,
                 plan_evidence: None,
+                invention_snapshot: None,
             },
             TicketKind::Acquisition => {
                 new_acquisition_ticket_no_estimate(workspace_id, owner_id, 44, "Vexor", 2)
@@ -788,6 +796,9 @@ async fn ticket_lifecycle_across_every_kind_never_mutates_inventory_recordings_o
                 Vec::new(),
                 None,
             ),
+            TicketKind::Invention => {
+                invention_ticket(workspace_id, owner_id, 2186, "Hammerhead II Blueprint", 5)
+            }
         };
         let (ticket, _) = repository.create_ticket(new_ticket).await.unwrap();
         assert_eq!(ticket.status, TicketStatus::Todo, "{kind:?} starts Todo");
@@ -892,6 +903,7 @@ async fn list_ticket_prerequisite_fulfillments_returns_the_right_rows_for_a_tick
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -924,6 +936,7 @@ async fn list_ticket_prerequisite_fulfillments_returns_the_right_rows_for_a_tick
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -995,6 +1008,7 @@ async fn linking_a_ticket_with_a_different_type_id_is_rejected(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

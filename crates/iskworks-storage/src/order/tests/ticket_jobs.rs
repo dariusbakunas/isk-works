@@ -83,6 +83,7 @@ async fn ticket_jobs_round_trip_and_a_job_keeps_its_first_ticket(pool: PgPool) {
                     ticket_id: first.id,
                     job: job.clone(),
                     last_seen_at: now,
+                    successful_runs: None,
                 }],
                 removed_job_ids: Vec::new(),
             },
@@ -108,6 +109,7 @@ async fn ticket_jobs_round_trip_and_a_job_keeps_its_first_ticket(pool: PgPool) {
                     ticket_id: second.id,
                     job: delivered,
                     last_seen_at: now,
+                    successful_runs: None,
                 }],
                 removed_job_ids: Vec::new(),
             },
@@ -239,4 +241,65 @@ async fn jobs_link_by_hand_move_between_tickets_and_unlinks_are_remembered(pool:
         .await
         .unwrap()
         .is_empty());
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_invention_ticket_round_trips_and_runs_invention_jobs(pool: PgPool) {
+    let (workspace_id, owner_id, _import_id) = fixture_workspace(&pool).await;
+    let character = fixture_character(&pool, workspace_id, owner_id, "Inventor").await;
+    let repository = PgOrderRepository::new(pool.clone());
+    let mut new_ticket =
+        invention_ticket(workspace_id, owner_id, 2186, "Hammerhead II Blueprint", 5);
+    new_ticket.assignee_character_id = Some(character);
+    let (created, prerequisites) = repository.create_ticket(new_ticket).await.unwrap();
+    assert!(prerequisites.is_empty());
+    assert_eq!(created.invention_snapshot, Some(invention_snapshot()));
+
+    // The snapshot is read back as stored.
+    let stored = repository
+        .get_ticket(workspace_id, created.id)
+        .await
+        .unwrap();
+    assert_eq!(stored.kind, TicketKind::Invention);
+    assert_eq!(stored.type_id, Some(2186));
+    assert_eq!(stored.quantity, Some(5));
+    assert_eq!(stored.execution_snapshot, None);
+    assert_eq!(stored.invention_snapshot, Some(invention_snapshot()));
+
+    // Its job target is the invention activity for the invented blueprint.
+    let target = repository
+        .ticket_job_target(workspace_id, created.id)
+        .await
+        .unwrap();
+    assert_eq!(target.activity, IndustryActivity::Invention);
+    assert_eq!(target.product_type_id, 2186);
+
+    // In Progress, it is a candidate whose runs are its attempts.
+    repository
+        .set_ticket_status(workspace_id, created.id, TicketStatus::InProgress)
+        .await
+        .unwrap();
+    let candidates = repository
+        .ticket_job_candidates(workspace_id)
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].activity, IndustryActivity::Invention);
+    assert_eq!(candidates[0].product_type_id, 2186);
+    assert_eq!(candidates[0].runs, Some(5));
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_invention_ticket_cannot_join_an_epic_or_lack_its_snapshot(pool: PgPool) {
+    let (workspace_id, owner_id, _import_id) = fixture_workspace(&pool).await;
+    let repository = PgOrderRepository::new(pool.clone());
+    let mut without_snapshot = invention_ticket(workspace_id, owner_id, 2186, "Blueprint", 5);
+    without_snapshot.invention_snapshot = None;
+    assert!(repository.create_ticket(without_snapshot).await.is_err());
+
+    let mut snapshot_on_generic = generic_ticket(workspace_id, owner_id, "Move blueprints");
+    snapshot_on_generic.invention_snapshot = Some(invention_snapshot());
+    assert!(repository.create_ticket(snapshot_on_generic).await.is_err());
 }

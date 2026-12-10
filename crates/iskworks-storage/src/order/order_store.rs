@@ -509,6 +509,7 @@ impl OrderStore for PgOrderRepository {
                 plan_evidence: new_ticket.plan_evidence,
                 merged_into_ticket_id: None,
                 operations,
+                invention_snapshot: new_ticket.invention_snapshot,
             });
         }
 

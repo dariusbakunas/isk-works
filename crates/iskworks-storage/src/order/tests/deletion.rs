@@ -47,6 +47,7 @@ async fn delete_order_removes_frozen_plan_and_detaches_linked_tickets(pool: PgPo
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
