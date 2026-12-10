@@ -318,6 +318,187 @@ pub(super) async fn record_ticket_production_route(
         .into_response())
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RecordInventionRequest {
+    /// A preview ignores it.
+    idempotency_key: uuid::Uuid,
+    /// Attempts this recording covers.
+    attempts: u64,
+    /// How many of them yielded a copy.
+    succeeded: u64,
+    /// The decryptor actually used; absent for none. It may differ from
+    /// the one the ticket planned.
+    #[serde(default)]
+    decryptor_type_id: Option<i64>,
+    /// What installing the jobs cost.
+    job_fees: String,
+    /// Anything else the batch cost, e.g. the Tech I copy runs.
+    #[serde(default)]
+    other_cost: Option<String>,
+    #[serde(default)]
+    note: String,
+}
+
+/// The repository input for `request`: the inputs consumed and the copy
+/// yielded come from the ticket's frozen quote and the SDE, never from the
+/// client.
+async fn invention_input(
+    state: &AppState,
+    workspace_id: iskworks_core::WorkspaceId,
+    ticket_id: TicketId,
+    request: RecordInventionRequest,
+) -> Result<RecordInventionInput, ApiError> {
+    if request.attempts == 0 || request.succeeded > request.attempts {
+        return Err(OrderError::InvalidInventionOutcome.into());
+    }
+    let job_fees = Money::parse(request.job_fees.trim())?;
+    let other_cost = match request.other_cost.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() => Money::parse(value)?,
+        _ => Money::zero(),
+    };
+    let ticket = state
+        .order_repository()?
+        .get_ticket(workspace_id, ticket_id)
+        .await?;
+    let (Some(snapshot), Some(blueprint_type_id)) = (&ticket.invention_snapshot, ticket.type_id)
+    else {
+        return Err(OrderError::RecordingRequiresInventionTicket.into());
+    };
+    let plan = state
+        .invention_service()?
+        .recording_plan(
+            blueprint_type_id,
+            snapshot,
+            request.decryptor_type_id,
+            request.attempts,
+        )
+        .await?;
+    Ok(RecordInventionInput {
+        idempotency_key: request.idempotency_key,
+        attempts: request.attempts,
+        successful_attempts: request.succeeded,
+        decryptor_type_id: request.decryptor_type_id,
+        copy: plan.copy,
+        inputs: plan.inputs,
+        job_fees,
+        other_cost,
+        note: request.note.trim().to_string(),
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct InventionRecordingPreviewResponse {
+    /// The datacores and decryptor leaving inventory.
+    lines: Vec<iskworks_core::order::RecordingPreviewLine>,
+    /// The copy each successful attempt yields.
+    copy: iskworks_core::invention::InventedCopy,
+    /// Consumed inputs + job fees + other cost.
+    total_cost: Money,
+    /// `total cost / succeeded`; absent when nothing succeeded.
+    cost_per_copy: Option<Money>,
+    /// The whole cost when nothing succeeded: no copy carries it.
+    written_off_cost: Money,
+}
+
+/// What recording this outcome would do -- the same body as
+/// `record-invention`, nothing recorded. `idempotencyKey` is ignored.
+pub(super) async fn preview_ticket_invention_route(
+    State(state): State<AppState>,
+    Path(ticket_id): Path<uuid::Uuid>,
+    Json(request): Json<RecordInventionRequest>,
+) -> Result<axum::response::Response, ApiError> {
+    let (workspace_id, _owner_id) = workspace_context(&state).await?;
+    let ticket_id = TicketId(ticket_id);
+    let input = invention_input(&state, workspace_id, ticket_id, request).await?;
+    let (copy, succeeded) = (input.copy, input.successful_attempts);
+    let fees = input.job_fees.0 + input.other_cost.0;
+    let preview = match state
+        .order_repository()?
+        .preview_ticket_invention(workspace_id, ticket_id, input)
+        .await
+    {
+        Ok(preview) => preview,
+        Err(OrderError::InsufficientAvailable(shortages)) => {
+            return Err(insufficient_available(&state, workspace_id, ticket_id, shortages).await);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let consumed: rust_decimal::Decimal = preview
+        .lines
+        .iter()
+        .map(|line| line.current.total_historical_cost.0 - line.resulting.total_historical_cost.0)
+        .sum();
+    let total_cost = Money(consumed + fees);
+    let cost_per_copy = if succeeded > 0 {
+        Some(
+            total_cost
+                .checked_div_quantity(succeeded)
+                .map_err(|_| OrderError::InvalidInventionOutcome)?,
+        )
+    } else {
+        None
+    };
+    Ok(Json(InventionRecordingPreviewResponse {
+        lines: preview.lines,
+        copy,
+        total_cost,
+        cost_per_copy,
+        written_off_cost: if succeeded == 0 {
+            total_cost
+        } else {
+            Money::zero()
+        },
+    })
+    .into_response())
+}
+
+/// Explicit "these attempts are done" recording for an Invention ticket.
+/// In one transaction: one `Consumption` per datacore (and the decryptor)
+/// at its inventory weighted average, and one cost per copy that came out
+/// -- an equal share of `consumed inputs + jobFees + otherCost`. No output
+/// enters inventory: an invented copy is not an inventory item, its cost
+/// shows on its row in the Blueprints library once the blueprints sync
+/// reports it. With `succeeded = 0` the cost is written off. **Does not**
+/// change the ticket's status. Idempotent on `idempotencyKey` (`200` on
+/// replay, `201` on first post).
+pub(super) async fn record_ticket_invention_route(
+    State(state): State<AppState>,
+    Path(ticket_id): Path<uuid::Uuid>,
+    Json(request): Json<RecordInventionRequest>,
+) -> Result<axum::response::Response, ApiError> {
+    let (workspace_id, _owner_id) = workspace_context(&state).await?;
+    let ticket_id = TicketId(ticket_id);
+    let input = invention_input(&state, workspace_id, ticket_id, request).await?;
+    let outcome = match state
+        .order_repository()?
+        .record_ticket_invention(workspace_id, ticket_id, input)
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(OrderError::InsufficientAvailable(shortages)) => {
+            return Err(insufficient_available(&state, workspace_id, ticket_id, shortages).await);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    // Copies already synced take their cost straight away.
+    state.attach_copy_costs(workspace_id).await;
+    let status = if outcome.created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        status,
+        Json(RecordProductionResponse {
+            recording: outcome.recording,
+            summary: outcome.summary,
+        }),
+    )
+        .into_response())
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RevertTicketInventoryRecordingResponse {

@@ -177,7 +177,38 @@ An option of a quote can become a Board ticket of kind `invention`.
 - **Outcome.** `GET /api/tickets/job-progress` adds `successfulRuns` to a
   linked job once the Jobs history (`character_industry_jobs`) has it,
   which is after ESI reports the job finished.
-- Recording the outcome is not built yet.
+- **Recording.** `POST /api/tickets/:id/record-invention` takes
+  `{ idempotencyKey, attempts, succeeded, decryptorTypeId?, jobFees,
+  otherCost?, note? }`; `/preview` takes the same body and records
+  nothing. The server works out what was consumed: the snapshot's
+  datacores times the attempts, plus one decryptor per attempt. The
+  decryptor is the one actually used, which may differ from the planned
+  one; the copy's ME, TE and runs follow it. Inputs leave inventory at
+  their weighted average, from free stock only. The batch cost is
+  `consumed inputs + jobFees + otherCost` (`otherCost` is for what
+  inventory does not hold, such as the Tech I copy runs).
+- **Copies are not inventory.** Recording posts no output. Each
+  successful attempt gets a row in `blueprint_copy_costs` with an equal
+  share of the batch cost. With no success the cost is written off: it
+  stays on the recording (`invention.writtenOffCost`) and nothing carries
+  it. A recording can cover part of the ticket's attempts; the ticket's
+  recording summary counts attempts. Reverting a recording gives the
+  inputs back and deletes its cost rows.
+- **Which copy.** ESI does not say which items a job produced, so a cost
+  starts pending and is attached to a synced blueprint copy that fits
+  (`plan_copy_cost_attribution`): same owner, type, ME and TE, first seen
+  after the ticket was created, runs left no more than the copy started
+  with, and no cost yet. A full copy is preferred to a used one, then the
+  assignee's, then the lowest item id. Identical copies are
+  interchangeable, so which one takes which cost does not matter.
+  Attaching runs after a recording and before the Board's tickets and the
+  Blueprints library are read; nothing runs in the blueprints sync. A
+  copy used up before it was ever synced never gets its cost.
+- **Where the cost shows.** A Blueprints library row
+  (`GET /api/industry/blueprints`) carries `cost` for such a copy:
+  `originalCost`, `originalRuns`, `costPerRun`, `remainingValue`
+  (cost per run times the runs left) and the ticket. A recording lists
+  `invention.copiesAttached`. Build plans do not use the cost yet.
 
 ## Page
 

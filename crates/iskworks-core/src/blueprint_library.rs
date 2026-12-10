@@ -151,6 +151,10 @@ pub struct BlueprintLibraryRow {
     pub location_flag: String,
     pub observed_at: DateTime<Utc>,
     pub used_by_builds: Vec<BlueprintLibraryBuildRef>,
+    /// What an invented copy cost, once its Invention ticket's recording
+    /// has been matched to it. `None` for everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<crate::order::BlueprintCopyCost>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Default)]

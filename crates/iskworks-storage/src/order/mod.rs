@@ -34,9 +34,11 @@ use crate::inventory::PgInventoryRepository;
 
 mod acquisition;
 mod combine;
+mod copy_costs;
 mod epic_completion;
 mod error;
 mod inserts;
+mod invention_recording;
 mod inventory_posting;
 mod order_store;
 mod recording_preview;

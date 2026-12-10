@@ -9,7 +9,8 @@ pub(super) async fn find_ticket_recording_by_key(
 ) -> Result<Option<TicketInventoryRecording>, OrderError> {
     sqlx::query_as::<_, TicketInventoryRecordingRow>(
         "SELECT id, ticket_id, kind, recorded_quantity, runs_completed, \
-         installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at \
+         installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at, \
+             successful_attempts, decryptor_type_id, other_cost, invention_total_cost \
          FROM ticket_inventory_recordings WHERE ticket_id = $1 AND idempotency_key = $2",
     )
     .bind(ticket_id.0)
@@ -74,4 +75,22 @@ pub(super) fn execution_snapshot_runs(
             Ok(Some(snapshot.runs))
         }
     }
+}
+
+/// `SUM(runs_completed)` across every invention recording of `ticket_id`:
+/// the attempts recorded.
+pub(super) async fn recorded_attempts_sum(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: TicketId,
+) -> Result<u64, OrderError> {
+    let sum: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(runs_completed), 0)::bigint \
+         FROM ticket_inventory_recordings WHERE ticket_id = $1 AND kind = 'invention' \
+         AND reverted_at IS NULL",
+    )
+    .bind(ticket_id.0)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(map_error)?;
+    u64_from_i64(sum)
 }

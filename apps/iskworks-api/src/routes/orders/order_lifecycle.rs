@@ -470,7 +470,7 @@ pub(super) struct OrderTicketSummary {
     prerequisites: Vec<TicketPrerequisite>,
     /// Derived accounting/execution state from the ticket's explicit
     /// inventory recordings -- `Some` for Acquisition/Manufacturing/
-    /// Reaction, `None` for Generic (which has no recording contract at
+    /// Reaction/Invention, `None` for Generic (which has no recording contract at
     /// all -- absence here means "not applicable", not "missing").
     /// Orthogonal to `status`: a `complete` ticket may still be
     /// `notRecorded`.
@@ -488,6 +488,8 @@ pub(super) async fn list_order_tickets(
 ) -> Result<Json<Vec<OrderTicketSummary>>, ApiError> {
     let (workspace_id, owner_id) = workspace_context(&state).await?;
     let repository = state.order_repository()?;
+    // So an invention recording reports the copies found since.
+    state.attach_copy_costs(workspace_id).await;
     let tickets = repository.list_tickets(workspace_id, owner_id).await?;
     let ticket_ids: Vec<TicketId> = tickets.iter().map(|ticket| ticket.id).collect();
 
@@ -622,10 +624,21 @@ pub(super) async fn list_order_tickets(
             TicketKind::Manufacturing | TicketKind::Reaction => {
                 Some(production_recording_summary(&ticket, &recordings))
             }
+            // In attempts: the ticket's quantity against those recorded.
+            TicketKind::Invention => {
+                let recorded: u64 = recordings
+                    .iter()
+                    .filter(|recording| recording.reverted_at.is_none())
+                    .filter_map(|recording| recording.runs_completed)
+                    .sum();
+                Some(derive_recording_summary(
+                    ticket.quantity.unwrap_or_default(),
+                    recorded,
+                ))
+            }
             // Generic has no recording contract at all -- "not recorded"
-            // would misleadingly imply something is missing. Invention
-            // has none yet.
-            TicketKind::Generic | TicketKind::Invention => None,
+            // would misleadingly imply something is missing.
+            TicketKind::Generic => None,
         };
         summaries.push(OrderTicketSummary {
             ticket,

@@ -90,6 +90,30 @@ impl RecordingStore for PgOrderRepository {
         Ok(capture.into_preview())
     }
 
+    async fn record_ticket_invention(
+        &self,
+        workspace_id: WorkspaceId,
+        ticket_id: TicketId,
+        input: iskworks_core::order::RecordInventionInput,
+    ) -> Result<iskworks_core::order::RecordInventionOutcome, OrderError> {
+        self.run_ticket_invention(workspace_id, ticket_id, input, None)
+            .await
+    }
+
+    async fn preview_ticket_invention(
+        &self,
+        workspace_id: WorkspaceId,
+        ticket_id: TicketId,
+        mut input: iskworks_core::order::RecordInventionInput,
+    ) -> Result<RecordingPreview, OrderError> {
+        // A fresh key can never replay an existing recording.
+        input.idempotency_key = Uuid::new_v4();
+        let mut capture = PreviewCapture::default();
+        self.run_ticket_invention(workspace_id, ticket_id, input, Some(&mut capture))
+            .await?;
+        Ok(capture.into_preview())
+    }
+
     async fn revert_ticket_inventory_recording(
         &self,
         workspace_id: WorkspaceId,
@@ -146,7 +170,8 @@ impl RecordingStore for PgOrderRepository {
 
         let recording = sqlx::query_as::<_, TicketInventoryRecordingRow>(
             "SELECT id, ticket_id, kind, recorded_quantity, runs_completed, installation_cost, \
-             output_type_id, output_quantity, location_note, note, recorded_at, reverted_at \
+             output_type_id, output_quantity, location_note, note, recorded_at, reverted_at, \
+             successful_attempts, decryptor_type_id, other_cost, invention_total_cost \
              FROM ticket_inventory_recordings WHERE id = $1 FOR UPDATE",
         )
         .bind(recording_id.0)
@@ -233,6 +258,16 @@ impl RecordingStore for PgOrderRepository {
                     None => !expected_output_quantity.eq(&0),
                 };
                 if invalid_shape || invalid_output || invalid_basis {
+                    return Err(OrderError::RecordingEvidenceInvalid);
+                }
+            }
+            // Consumptions only: an invention recording posts no output.
+            TicketInventoryRecordingKind::Invention => {
+                if events.iter().any(|event| {
+                    event.event_kind != "consumption"
+                        || event.quantity_delta >= 0
+                        || event.total_cost_delta > Decimal::ZERO
+                }) {
                     return Err(OrderError::RecordingEvidenceInvalid);
                 }
             }
@@ -363,6 +398,12 @@ impl RecordingStore for PgOrderRepository {
             return Err(OrderError::RecordingAlreadyReversed);
         }
         super::reservations::undo_recording_allocations(&mut tx, recording_id, reverted_at).await?;
+        // The copies it costed carry nothing any more, attached or not.
+        sqlx::query("DELETE FROM blueprint_copy_costs WHERE recording_id = $1")
+            .bind(recording_id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_error)?;
 
         let recorded = match recording.kind {
             TicketInventoryRecordingKind::Acquisition => {
@@ -371,16 +412,20 @@ impl RecordingStore for PgOrderRepository {
             TicketInventoryRecordingKind::Production => {
                 recorded_runs_sum(&mut tx, ticket_id).await?
             }
+            TicketInventoryRecordingKind::Invention => {
+                recorded_attempts_sum(&mut tx, ticket_id).await?
+            }
         };
         let requested = match ticket_kind_from_str(&ticket_kind)? {
-            TicketKind::Acquisition => requested_quantity
+            // An Invention ticket's quantity is its attempts.
+            TicketKind::Acquisition | TicketKind::Invention => requested_quantity
                 .map(u64_from_i64)
                 .transpose()?
                 .unwrap_or_default(),
             TicketKind::Manufacturing | TicketKind::Reaction => {
                 execution_snapshot_runs(&execution_snapshot)?.unwrap_or(recorded)
             }
-            TicketKind::Generic | TicketKind::Invention => recorded,
+            TicketKind::Generic => recorded,
         };
         tx.commit().await.map_err(map_error)?;
 
@@ -408,7 +453,8 @@ impl RecordingStore for PgOrderRepository {
     ) -> Result<Vec<TicketInventoryRecording>, OrderError> {
         let mut recordings = sqlx::query_as::<_, TicketInventoryRecordingRow>(
             "SELECT id, ticket_id, kind, recorded_quantity, runs_completed, \
-             installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at \
+             installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at, \
+             successful_attempts, decryptor_type_id, other_cost, invention_total_cost \
              FROM ticket_inventory_recordings WHERE ticket_id = ANY($1) \
              ORDER BY ticket_id, recorded_at ASC, id ASC",
         )
@@ -459,10 +505,33 @@ impl RecordingStore for PgOrderRepository {
                     total_cost_delta: MoneyDelta(total_cost_delta),
                 });
         }
+        let attached: HashMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
+            "SELECT recording_id, COUNT(*) FROM blueprint_copy_costs \
+             WHERE recording_id = ANY($1) AND eve_item_id IS NOT NULL GROUP BY recording_id",
+        )
+        .bind(
+            recordings
+                .iter()
+                .map(|recording| recording.id.0)
+                .collect::<Vec<_>>(),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_error)?
+        .into_iter()
+        .collect();
         for recording in &mut recordings {
             recording.effects = effects_by_recording
                 .remove(&recording.id.0)
                 .unwrap_or_default();
+            if let Some(invention) = recording.invention.as_mut() {
+                invention.copies_attached = attached
+                    .get(&recording.id.0)
+                    .copied()
+                    .map(u64_from_i64)
+                    .transpose()?
+                    .unwrap_or(0);
+            }
         }
         Ok(recordings)
     }
@@ -476,14 +545,15 @@ impl PgOrderRepository {
     /// committed; read its recording back on a fresh connection and return
     /// it, plus the kind-appropriate recorded total, as an idempotent
     /// replay -- the caller wraps it in the right outcome type.
-    async fn replay_ticket_recording(
+    pub(super) async fn replay_ticket_recording(
         &self,
         ticket_id: TicketId,
         idempotency_key: uuid::Uuid,
     ) -> Result<(TicketInventoryRecording, u64), OrderError> {
         let recording = sqlx::query_as::<_, TicketInventoryRecordingRow>(
             "SELECT id, ticket_id, kind, recorded_quantity, runs_completed, \
-             installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at \
+             installation_cost, output_type_id, output_quantity, location_note, note, recorded_at, reverted_at, \
+             successful_attempts, decryptor_type_id, other_cost, invention_total_cost \
              FROM ticket_inventory_recordings WHERE ticket_id = $1 AND idempotency_key = $2",
         )
         .bind(ticket_id.0)
@@ -499,7 +569,9 @@ impl PgOrderRepository {
         .into_recording()?;
         let column = match recording.kind {
             TicketInventoryRecordingKind::Acquisition => "recorded_quantity",
-            TicketInventoryRecordingKind::Production => "runs_completed",
+            TicketInventoryRecordingKind::Production | TicketInventoryRecordingKind::Invention => {
+                "runs_completed"
+            }
         };
         let sum: i64 = sqlx::query_scalar(&format!(
             "SELECT COALESCE(SUM({column}), 0)::bigint \
@@ -709,6 +781,7 @@ impl PgOrderRepository {
                 reverted_at: None,
                 status: TicketInventoryRecordingStatus::Recorded,
                 effects: Vec::new(),
+                invention: None,
             },
             created: true,
             summary: derive_recording_summary(requested_quantity, recorded),
@@ -1037,6 +1110,7 @@ impl PgOrderRepository {
                 reverted_at: None,
                 status: TicketInventoryRecordingStatus::Recorded,
                 effects: Vec::new(),
+                invention: None,
             },
             created: true,
             summary: derive_recording_summary(requested_runs.unwrap_or(recorded), recorded),

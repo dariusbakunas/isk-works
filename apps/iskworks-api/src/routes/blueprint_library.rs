@@ -97,6 +97,8 @@ async fn list_blueprints(
 ) -> Result<Json<BlueprintLibraryPage>, ApiError> {
     let query = query.into_core()?.validate()?;
     let (workspace_id, _) = workspace_context(&state).await?;
+    // An invented copy the sync has reported since takes its cost now.
+    state.attach_copy_costs(workspace_id).await;
     Ok(Json(
         state
             .blueprint_library_repository()?

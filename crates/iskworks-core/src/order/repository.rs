@@ -377,6 +377,48 @@ pub struct RecordProductionOutcome {
     pub summary: TicketRecordingSummary,
 }
 
+/// One input an invention recording consumes. The caller names it: an
+/// Invention ticket has no prerequisites to resolve a name from.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct RecordInventionInputLine {
+    pub type_id: i64,
+    pub type_name: String,
+    pub quantity: u64,
+}
+
+/// Already-validated input to `record_ticket_invention`.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct RecordInventionInput {
+    pub idempotency_key: Uuid,
+    /// Attempts this recording covers; `> 0`.
+    pub attempts: u64,
+    /// Attempts that yielded a copy; at most `attempts`.
+    pub successful_attempts: u64,
+    /// `None` for "no decryptor".
+    pub decryptor_type_id: Option<i64>,
+    /// The copy a successful attempt yielded: what the cost rows expect to
+    /// find among the synced blueprints.
+    pub copy: InventedCopy,
+    /// Datacores and decryptor actually used, consumed at their inventory
+    /// average. Quantities `> 0`; types distinct.
+    pub inputs: Vec<RecordInventionInputLine>,
+    /// What installing the jobs cost.
+    pub job_fees: Money,
+    /// Costs outside inventory and job fees, e.g. the Tech I copy runs.
+    pub other_cost: Money,
+    pub note: String,
+}
+
+/// Result of `record_ticket_invention`.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct RecordInventionOutcome {
+    pub recording: TicketInventoryRecording,
+    /// `false` on an idempotent replay (nothing posted).
+    pub created: bool,
+    /// In attempts.
+    pub summary: TicketRecordingSummary,
+}
+
 /// How a previewed recording moves one inventory item.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -530,6 +572,12 @@ pub enum OrderError {
     /// `record_ticket_production` was called on an Acquisition ticket.
     #[error("only a manufacturing or reaction ticket can record production")]
     RecordingRequiresProductionTicket,
+    /// `record_ticket_invention` was called on a ticket of another kind.
+    #[error("only an invention ticket can record an invention outcome")]
+    RecordingRequiresInventionTicket,
+    /// More successes than attempts, no attempts, or a repeated input.
+    #[error("the invention outcome is not valid")]
+    InvalidInventionOutcome,
     /// The recorded output `type_id` is not the ticket's product.
     #[error("the recorded output type does not match the ticket's product")]
     RecordingOutputTypeMismatch,
@@ -1221,6 +1269,42 @@ pub trait RecordingStore: Send + Sync {
         ticket_id: TicketId,
         input: RecordProductionInput,
     ) -> Result<RecordProductionOutcome, OrderError>;
+
+    /// Explicit "these attempts are done" recording against an Invention
+    /// ticket. In **one transaction**: inserts one immutable
+    /// `ticket_inventory_recordings` row (`kind = 'invention'`), posts one
+    /// `Consumption` per input at its inventory weighted average, and
+    /// inserts one pending `blueprint_copy_costs` row per successful
+    /// attempt, each carrying an equal share of the batch cost (consumed
+    /// basis + job fees + other cost). It posts **no output event**:
+    /// invented copies are not held in inventory. With no successful
+    /// attempt the cost is written off: recorded on the row, carried by
+    /// nothing.
+    ///
+    /// Inputs draw from free stock only; stock an Epic has reserved is
+    /// refused (`InsufficientAvailable`), as is stock that isn't there
+    /// (`InsufficientInventory`). Rejects a ticket of another kind
+    /// (`RecordingRequiresInventionTicket`) and an impossible outcome
+    /// (`InvalidInventionOutcome`). Touches nothing organizational.
+    /// Idempotent on `(ticket_id, idempotency_key)`.
+    ///
+    /// Attaching the cost rows to physical copies is a separate step
+    /// ([`BlueprintCopyCostRepository`]).
+    async fn record_ticket_invention(
+        &self,
+        workspace_id: WorkspaceId,
+        ticket_id: TicketId,
+        input: RecordInventionInput,
+    ) -> Result<RecordInventionOutcome, OrderError>;
+
+    /// What `record_ticket_invention` would do to inventory, without
+    /// recording anything. Fails the same way recording would.
+    async fn preview_ticket_invention(
+        &self,
+        workspace_id: WorkspaceId,
+        ticket_id: TicketId,
+        input: RecordInventionInput,
+    ) -> Result<RecordingPreview, OrderError>;
 
     /// What `record_ticket_acquisition` would do to inventory, without
     /// recording anything. Fails the same way recording would.

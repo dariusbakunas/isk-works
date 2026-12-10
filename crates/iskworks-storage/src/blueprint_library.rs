@@ -58,7 +58,9 @@ const LIBRARY_CTE: &str = r#"
            COALESCE(location.location_name,station.name_en,system.name_en,
                     observation.captured_location_name) AS location_name,
            observation.location_flag,observation.observed_at,
-           used.build_ids AS used_build_ids,used.build_names AS used_build_names
+           used.build_ids AS used_build_ids,used.build_names AS used_build_names,
+           copy_cost.cost AS copy_cost,copy_cost.original_runs AS copy_original_runs,
+           cost_ticket.id AS cost_ticket_id,cost_ticket.display_id AS cost_ticket_display_id
     FROM blueprint_observations observation
     LEFT JOIN active_import import ON true
     LEFT JOIN eve_connections connection ON connection.id=observation.connection_id
@@ -102,6 +104,12 @@ const LIBRARY_CTE: &str = r#"
        CASE WHEN asset.effective_location_type='solar_system'
             THEN asset.effective_location_id END)
     LEFT JOIN used ON used.observation_id=observation.id::text
+    LEFT JOIN blueprint_copy_costs copy_cost
+      ON copy_cost.workspace_id=observation.workspace_id
+     AND copy_cost.eve_item_id=observation.eve_item_id
+    LEFT JOIN ticket_inventory_recordings cost_recording
+      ON cost_recording.id=copy_cost.recording_id
+    LEFT JOIN tickets cost_ticket ON cost_ticket.id=cost_recording.ticket_id
     WHERE observation.workspace_id=$1
   )"#;
 
@@ -345,12 +353,38 @@ struct LibraryRow {
     observed_at: DateTime<Utc>,
     used_build_ids: Option<Vec<Uuid>>,
     used_build_names: Option<Vec<String>>,
+    copy_cost: Option<rust_decimal::Decimal>,
+    copy_original_runs: Option<i64>,
+    cost_ticket_id: Option<Uuid>,
+    cost_ticket_display_id: Option<String>,
     total: i64,
 }
 
 impl LibraryRow {
     fn into_domain(self) -> Result<BlueprintLibraryRow, IndustryError> {
         let invalid = |what: &str| IndustryError::Persistence(format!("invalid stored {what}"));
+        let licensed_runs = self
+            .licensed_runs
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| invalid("licensed runs"))?;
+        let cost = match (
+            self.copy_cost,
+            self.copy_original_runs,
+            self.cost_ticket_id,
+            self.cost_ticket_display_id,
+        ) {
+            (Some(cost), Some(runs), Some(ticket_id), Some(display_id)) => {
+                iskworks_core::order::BlueprintCopyCost::new(
+                    iskworks_core::Money(cost),
+                    u64::try_from(runs).map_err(|_| invalid("copy runs"))?,
+                    licensed_runs,
+                    iskworks_core::order::TicketId(ticket_id),
+                    display_id,
+                )
+            }
+            _ => None,
+        };
         Ok(BlueprintLibraryRow {
             observation_id: self.observation_id,
             eve_item_id: self.eve_item_id,
@@ -376,11 +410,7 @@ impl LibraryRow {
                 .map_err(|_| invalid("material efficiency"))?,
             time_efficiency: u8::try_from(self.time_efficiency)
                 .map_err(|_| invalid("time efficiency"))?,
-            licensed_runs: self
-                .licensed_runs
-                .map(u64::try_from)
-                .transpose()
-                .map_err(|_| invalid("licensed runs"))?,
+            licensed_runs,
             connection_id: self.connection_id,
             character_name: self.character_name,
             location_id: self.location_id,
@@ -397,6 +427,7 @@ impl LibraryRow {
                     name,
                 })
                 .collect(),
+            cost,
         })
     }
 }
