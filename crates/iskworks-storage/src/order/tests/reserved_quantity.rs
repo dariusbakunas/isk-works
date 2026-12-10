@@ -185,6 +185,7 @@ async fn creating_a_manufacturing_ticket_does_not_raise_reserved_quantity(pool: 
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

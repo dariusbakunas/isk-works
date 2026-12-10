@@ -268,6 +268,8 @@ pub struct NewTicket {
     pub own_installation_cost: Option<Money>,
     pub total_production_cost: Option<Money>,
     pub plan_evidence: Option<PlanOperationEvidence>,
+    /// `Some` exactly for `TicketKind::Invention`.
+    pub invention_snapshot: Option<InventionTicketSnapshot>,
 }
 
 /// A purely organizational, metadata-only Ticket update -- title, notes,

@@ -385,6 +385,7 @@ fn dto(job: &StoredIndustryJob) -> IndustryJobDto {
         end_date: Some(job.end_date),
         pause_date: None,
         cost: job.cost,
+        successful_runs: None,
     }
 }
 

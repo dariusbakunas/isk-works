@@ -335,6 +335,7 @@ pub fn combined_ticket(members: &[CombineMember<'_>]) -> Result<NewTicket, Order
         own_installation_cost: sum_money(tickets().map(|ticket| ticket.own_installation_cost))?,
         total_production_cost: sum_money(tickets().map(|ticket| ticket.total_production_cost))?,
         plan_evidence: None,
+        invention_snapshot: None,
     })
 }
 

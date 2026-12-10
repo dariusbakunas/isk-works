@@ -210,6 +210,7 @@ pub(super) async fn manual_build_backed_new_ticket(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     })
 }
 
@@ -319,6 +320,7 @@ pub(super) async fn create_ticket_route(
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         },
         CreateTicketRequest::Acquisition {
             captured_name,
@@ -358,6 +360,7 @@ pub(super) async fn create_ticket_route(
                 own_installation_cost: None,
                 total_production_cost: None,
                 plan_evidence: None,
+                invention_snapshot: None,
             }
         }
         CreateTicketRequest::Manufacturing {

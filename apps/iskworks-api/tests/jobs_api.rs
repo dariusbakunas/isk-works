@@ -43,6 +43,7 @@ fn running(job_id: i64, activity_id: i64, status: &str, end: DateTime<Utc>) -> I
         end_date: Some(end),
         pause_date: None,
         cost: Some(Money::parse("12400000").unwrap()),
+        successful_runs: None,
     }
 }
 

@@ -239,6 +239,7 @@ fn new_acquisition_ticket(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     }
 }
 
@@ -517,6 +518,7 @@ fn new_acquisition_ticket_no_estimate(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     }
 }
 
@@ -591,6 +593,7 @@ fn mfg_ticket(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     }
 }
 
@@ -708,5 +711,61 @@ fn generic_ticket(workspace_id: WorkspaceId, owner_id: OwnerId, captured_name: &
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
+    }
+}
+
+fn invention_snapshot() -> iskworks_core::order::InventionTicketSnapshot {
+    use iskworks_core::order::{
+        InventionTicketDecryptor, InventionTicketMaterial, InventionTicketSnapshot,
+    };
+    InventionTicketSnapshot {
+        source_blueprint_type_id: 2175,
+        source_blueprint_name: "Hammerhead I Blueprint".to_string(),
+        product_type_id: 2185,
+        product_name: "Hammerhead II".to_string(),
+        decryptor: Some(InventionTicketDecryptor {
+            type_id: 34203,
+            name: "Parity Decryptor".to_string(),
+            unit_price: Money::parse("1200000.00").ok(),
+        }),
+        chance: "0.6975".parse().unwrap(),
+        copy: iskworks_core::invention::InventedCopy {
+            material_efficiency: 3,
+            time_efficiency: 2,
+            runs: 13,
+        },
+        materials: vec![InventionTicketMaterial {
+            type_id: 20419,
+            type_name: "Datacore - Electronic Engineering".to_string(),
+            quantity_per_attempt: 2,
+            unit_price: Money::parse("94000.00").ok(),
+        }],
+        job_fee: Money::parse("18000.00").ok(),
+        copy_cost: None,
+        attempt_cost: Money::parse("1406000.00").ok(),
+        cost_per_copy: Money::parse("2015770.61").ok(),
+        invention_facility_id: None,
+        invention_facility_name: None,
+        duration_seconds: Some(15_900),
+    }
+}
+
+/// A standalone Invention ticket for `attempts` attempts at
+/// `blueprint_type_id`.
+fn invention_ticket(
+    workspace_id: WorkspaceId,
+    owner_id: OwnerId,
+    blueprint_type_id: i64,
+    captured_name: &str,
+    attempts: u64,
+) -> NewTicket {
+    NewTicket {
+        kind: TicketKind::Invention,
+        type_id: Some(blueprint_type_id),
+        quantity: Some(attempts),
+        estimated_unit_cost: Money::parse("1406000.00").ok(),
+        invention_snapshot: Some(invention_snapshot()),
+        ..generic_ticket(workspace_id, owner_id, captured_name)
     }
 }

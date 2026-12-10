@@ -124,6 +124,11 @@ pub struct IndustryJobDto {
     pub pause_date: Option<DateTime<Utc>>,
     /// What installing the job cost (installation fee plus facility tax).
     pub cost: Option<Money>,
+    /// Runs that succeeded, once the job is finished and only where the
+    /// Jobs history is read (a ticket's linked jobs). For an invention job
+    /// this is the copies that came out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub successful_runs: Option<u64>,
 }
 
 impl IndustryJobDto {
@@ -148,6 +153,7 @@ impl IndustryJobDto {
             end_date: Some(job.end_date),
             pause_date: job.pause_date,
             cost: job.cost,
+            successful_runs: None,
         }
     }
 
@@ -696,6 +702,7 @@ fn parse_industry_jobs(
                         _ => None,
                     })
                     .map(Money),
+                successful_runs: None,
             })
         })
         .collect();

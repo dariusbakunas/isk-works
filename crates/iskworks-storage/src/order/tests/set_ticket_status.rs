@@ -153,6 +153,7 @@ async fn set_ticket_status_on_a_manufacturing_ticket_leaves_allocations_and_even
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -231,6 +232,7 @@ async fn set_ticket_status_never_cascades_to_dependent_tickets(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -306,6 +308,7 @@ async fn set_ticket_status_leaves_the_source_build_untouched(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

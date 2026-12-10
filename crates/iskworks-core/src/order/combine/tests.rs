@@ -49,6 +49,7 @@ fn ticket(kind: TicketKind, type_id: i64, order_id: OrderId, key: &str) -> Ticke
             order_id,
             occurrence_key: key.to_string(),
         }],
+        invention_snapshot: None,
     }
 }
 

@@ -330,6 +330,7 @@ pub(super) async fn create_ticket_for_requirement(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     };
 
     // Create + link in one transaction, guarded by the database's
@@ -459,6 +460,7 @@ pub(super) async fn create_buy_ticket(
         own_installation_cost: None,
         total_production_cost: None,
         plan_evidence: None,
+        invention_snapshot: None,
     };
     let links: Vec<(OrderRequirementId, u64)> = pending
         .iter()

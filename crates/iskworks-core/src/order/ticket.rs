@@ -68,6 +68,61 @@ pub enum TicketKind {
     /// Board lanes like any other ticket, and completing it has no side
     /// effect of any kind.
     Generic,
+    /// Invention attempts for one output blueprint. Standalone: no Epic, no
+    /// Build, no prerequisites. `type_id` is the invented blueprint,
+    /// `quantity` the attempts, and `invention_snapshot` the option it was
+    /// created from.
+    Invention,
+}
+
+/// A datacore (or other input) one invention attempt consumes, with the
+/// price it was estimated at.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventionTicketMaterial {
+    pub type_id: i64,
+    pub type_name: String,
+    pub quantity_per_attempt: u64,
+    pub unit_price: Option<Money>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventionTicketDecryptor {
+    pub type_id: i64,
+    pub name: String,
+    pub unit_price: Option<Money>,
+}
+
+/// The Invention page option an Invention ticket was created from, frozen
+/// at creation. Costs are per attempt unless named otherwise, and `None`
+/// where a price or index was missing.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventionTicketSnapshot {
+    /// The Tech I blueprint the jobs are installed on.
+    pub source_blueprint_type_id: i64,
+    pub source_blueprint_name: String,
+    /// What the invented blueprint builds.
+    pub product_type_id: i64,
+    pub product_name: String,
+    /// `None` for "no decryptor".
+    pub decryptor: Option<InventionTicketDecryptor>,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub chance: rust_decimal::Decimal,
+    /// The copy a successful attempt yields.
+    pub copy: InventedCopy,
+    pub materials: Vec<InventionTicketMaterial>,
+    pub job_fee: Option<Money>,
+    /// One run of the Tech I blueprint copy.
+    pub copy_cost: Option<Money>,
+    pub attempt_cost: Option<Money>,
+    /// `attempt cost / chance`.
+    pub cost_per_copy: Option<Money>,
+    pub invention_facility_id: Option<Uuid>,
+    pub invention_facility_name: Option<String>,
+    /// One attempt.
+    pub duration_seconds: Option<u64>,
 }
 
 /// Purely organizational, purely user-controlled. Every transition between
@@ -109,7 +164,8 @@ pub struct Ticket {
     /// operations it executes (`Ticket::epics`).
     pub order_id: Option<OrderId>,
     pub kind: TicketKind,
-    /// `None` only for `Generic` -- every other kind requires an item.
+    /// `None` only for `Generic` -- every other kind requires an item. An
+    /// `Invention` ticket's is the invented blueprint.
     pub type_id: Option<i64>,
     /// This ticket's human-readable title -- an item/product name for a
     /// generated ticket (frozen at creation, same as always), or a
@@ -204,6 +260,9 @@ pub struct Ticket {
     /// restored on its own; splitting the combined ticket restores it.
     #[serde(default)]
     pub merged_into_ticket_id: Option<TicketId>,
+    /// `Some` exactly for `Invention`.
+    #[serde(default)]
+    pub invention_snapshot: Option<InventionTicketSnapshot>,
     /// The frozen Epic operations this ticket executes (see
     /// [`TicketOperation`]), sorted -- derived on read, never written
     /// directly. Empty for acquisition, generic and standalone tickets;

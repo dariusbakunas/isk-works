@@ -66,6 +66,7 @@ pub(super) fn ticket_kind_str(kind: TicketKind) -> &'static str {
         TicketKind::Manufacturing => "manufacturing",
         TicketKind::Reaction => "reaction",
         TicketKind::Generic => "generic",
+        TicketKind::Invention => "invention",
     }
 }
 
@@ -75,6 +76,7 @@ pub(super) fn ticket_kind_from_str(value: &str) -> Result<TicketKind, OrderError
         "manufacturing" => Ok(TicketKind::Manufacturing),
         "reaction" => Ok(TicketKind::Reaction),
         "generic" => Ok(TicketKind::Generic),
+        "invention" => Ok(TicketKind::Invention),
         other => Err(OrderError::Persistence(format!(
             "unknown ticket kind {other}"
         ))),
@@ -226,7 +228,8 @@ pub(super) const TICKET_COLUMNS: &str = "id, workspace_id, owner_id, display_id,
      market_region_id, market_location_id, price_source_id, acquisition_run_id, \
      acquired_quantity, execution_snapshot, created_at, updated_at, completed_at, archived_at, \
      occurrence_key, parent_ticket_id, produced_quantity, material_component_cost, \
-     own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id";
+     own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id, \
+     invention_snapshot";
 
 /// Every `TicketPrerequisiteRow` column.
 pub(super) const TICKET_PREREQUISITE_COLUMNS: &str = "id, ticket_id, type_id, captured_name, \
@@ -273,6 +276,7 @@ pub(super) struct TicketRow {
     pub(super) total_production_cost: Option<Decimal>,
     pub(super) plan_evidence: Option<serde_json::Value>,
     pub(super) merged_into_ticket_id: Option<Uuid>,
+    pub(super) invention_snapshot: Option<serde_json::Value>,
 }
 
 impl TicketRow {
@@ -291,6 +295,17 @@ impl TicketRow {
                 serde_json::from_value::<PlanOperationEvidence>(value).map_err(|error| {
                     OrderError::Persistence(format!("invalid stored plan evidence: {error}"))
                 })
+            })
+            .transpose()?;
+        let invention_snapshot = self
+            .invention_snapshot
+            .map(|value| {
+                serde_json::from_value::<iskworks_core::order::InventionTicketSnapshot>(value)
+                    .map_err(|error| {
+                        OrderError::Persistence(format!(
+                            "invalid stored invention snapshot: {error}"
+                        ))
+                    })
             })
             .transpose()?;
         Ok(Ticket {
@@ -330,6 +345,7 @@ impl TicketRow {
             plan_evidence,
             merged_into_ticket_id: self.merged_into_ticket_id.map(TicketId),
             operations: Vec::new(),
+            invention_snapshot,
         })
     }
 }

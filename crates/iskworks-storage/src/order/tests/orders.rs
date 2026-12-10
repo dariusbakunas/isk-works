@@ -339,6 +339,7 @@ async fn acquisition_ticket_has_no_prerequisites_and_starts_todo(pool: PgPool) {
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();
@@ -382,6 +383,7 @@ async fn manufacturing_ticket_with_an_unmet_prerequisite_starts_todo_with_a_bloc
             own_installation_cost: None,
             total_production_cost: None,
             plan_evidence: None,
+            invention_snapshot: None,
         })
         .await
         .unwrap();

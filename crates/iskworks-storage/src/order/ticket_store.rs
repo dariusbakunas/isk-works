@@ -61,7 +61,7 @@ impl TicketStore for PgOrderRepository {
              price_source_id, acquisition_run_id, acquired_quantity, \
              execution_snapshot, created_at, updated_at, completed_at, archived_at, \
              occurrence_key, parent_ticket_id, produced_quantity, material_component_cost, \
-             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id \
+             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id, invention_snapshot \
              FROM tickets WHERE workspace_id = $1 AND id = $2",
         )
         .bind(workspace_id.0)
@@ -87,7 +87,7 @@ impl TicketStore for PgOrderRepository {
              price_source_id, acquisition_run_id, acquired_quantity, \
              execution_snapshot, created_at, updated_at, completed_at, archived_at, \
              occurrence_key, parent_ticket_id, produced_quantity, material_component_cost, \
-             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id \
+             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id, invention_snapshot \
              FROM tickets WHERE workspace_id = $1 AND owner_id = $2 ORDER BY display_id",
         )
         .bind(workspace_id.0)
@@ -113,7 +113,7 @@ impl TicketStore for PgOrderRepository {
              price_source_id, acquisition_run_id, acquired_quantity, \
              execution_snapshot, created_at, updated_at, completed_at, archived_at, \
              occurrence_key, parent_ticket_id, produced_quantity, material_component_cost, \
-             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id \
+             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id, invention_snapshot \
              FROM tickets WHERE workspace_id = $1 AND id = ANY($2) ORDER BY display_id",
         )
         .bind(workspace_id.0)
@@ -148,7 +148,7 @@ impl TicketStore for PgOrderRepository {
              price_source_id, acquisition_run_id, acquired_quantity, \
              execution_snapshot, created_at, updated_at, completed_at, archived_at, \
              occurrence_key, parent_ticket_id, produced_quantity, material_component_cost, \
-             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id \
+             own_installation_cost, total_production_cost, plan_evidence, merged_into_ticket_id, invention_snapshot \
              FROM tickets WHERE workspace_id = $1 AND (order_id = ANY($2) OR id IN ( \
                SELECT ticket_id FROM order_operation_ticket_claims WHERE order_id = ANY($2))) \
              ORDER BY order_id NULLS LAST, display_id",

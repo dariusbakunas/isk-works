@@ -161,6 +161,7 @@ pub fn operation_ticket(
         own_installation_cost: operation.own_installation_cost,
         total_production_cost: operation.total_production_cost,
         plan_evidence: Some(operation.evidence.clone()),
+        invention_snapshot: None,
     }
 }
 
