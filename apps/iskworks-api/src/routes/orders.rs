@@ -16,7 +16,7 @@ use iskworks_core::order::{
     NewPlanReservation, NewPlanTicket, NewTicket, NewTicketPrerequisite, OperationDependency,
     OperationTicketCreation, Order, OrderError, OrderId, OrderRepository, OrderRequirement,
     OrderRequirementFulfillment, OrderRequirementId, OrderRequirementRollup, OrderStatus,
-    OrderStore, PlanOperation, RecordAcquisitionInput, RecordProductionInput,
+    OrderStore, PlanOperation, RecordAcquisitionInput, RecordInventionInput, RecordProductionInput,
     RecordProductionInputLine, RequirementFulfillmentState, RequirementKind,
     RequirementReservationTotals, RequirementTicketCreation, ReservationShortfall, ReuseChange,
     TakeFrom, Ticket, TicketBlockerRef, TicketId, TicketInventoryRecording, TicketKind,
@@ -98,6 +98,14 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/tickets/:ticket_id/record-production/preview",
             post(preview_ticket_production_route),
+        )
+        .route(
+            "/api/tickets/:ticket_id/record-invention",
+            post(record_ticket_invention_route),
+        )
+        .route(
+            "/api/tickets/:ticket_id/record-invention/preview",
+            post(preview_ticket_invention_route),
         )
         .route(
             "/api/tickets/:ticket_id/recordings/:recording_id/revert",

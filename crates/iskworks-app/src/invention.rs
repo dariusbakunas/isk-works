@@ -20,6 +20,7 @@ use iskworks_core::invention::{
     QuoteDecryptor, QuoteInputs, QuoteMaterial, ScienceActivity, ScienceFacilityBonus,
     ScienceJobFee, ScienceJobRates,
 };
+use iskworks_core::order::RecordInventionInputLine;
 use iskworks_core::order::{
     InventionTicketDecryptor, InventionTicketMaterial, InventionTicketSnapshot,
 };
@@ -172,6 +173,16 @@ pub struct InventionTicketPlan {
     pub snapshot: InventionTicketSnapshot,
     /// As [`InventionQuoteResponse::priced_types`].
     pub priced_types: BTreeMap<i64, String>,
+}
+
+/// What recording some attempts of an Invention ticket consumes and yields.
+#[derive(Debug, Clone)]
+pub struct InventionRecordingPlan {
+    /// The copy each successful attempt yielded.
+    pub copy: iskworks_core::invention::InventedCopy,
+    /// Datacores, and the decryptor when one was used, for all the
+    /// attempts.
+    pub inputs: Vec<RecordInventionInputLine>,
 }
 
 /// The option of `view` for `decryptor_type_id` (`None` is "no
@@ -675,6 +686,87 @@ impl InventionService {
             snapshot,
             priced_types: response.priced_types,
         })
+    }
+
+    /// What recording `attempts` of an Invention ticket consumes, and the
+    /// copy a success yields, for the decryptor actually used (which may
+    /// differ from the one the ticket planned; `None` is "no decryptor").
+    ///
+    /// `blueprint_type_id` is the invented blueprint, the ticket's item.
+    /// `Validation` for a type that is not a decryptor.
+    pub async fn recording_plan(
+        &self,
+        blueprint_type_id: i64,
+        snapshot: &InventionTicketSnapshot,
+        decryptor_type_id: Option<i64>,
+        attempts: u64,
+    ) -> Result<InventionRecordingPlan, StoreError> {
+        let quantity = |per_attempt: u64| {
+            per_attempt
+                .checked_mul(attempts)
+                .ok_or_else(|| StoreError::Validation("Too many attempts.".to_string()))
+        };
+        let mut inputs = Vec::with_capacity(snapshot.materials.len() + 1);
+        for material in &snapshot.materials {
+            inputs.push(RecordInventionInputLine {
+                type_id: material.type_id,
+                type_name: material.type_name.clone(),
+                quantity: quantity(material.quantity_per_attempt)?,
+            });
+        }
+        let planned = snapshot.decryptor.as_ref();
+        let copy = if planned.map(|decryptor| decryptor.type_id) == decryptor_type_id {
+            if let Some(decryptor) = planned {
+                inputs.push(RecordInventionInputLine {
+                    type_id: decryptor.type_id,
+                    type_name: decryptor.name.clone(),
+                    quantity: quantity(1)?,
+                });
+            }
+            snapshot.copy
+        } else {
+            let recipe = self
+                .sde
+                .invention_recipe(blueprint_type_id)
+                .await
+                .map_err(storage)?
+                .ok_or(StoreError::NotFound)?;
+            let product = recipe
+                .products
+                .iter()
+                .find(|product| product.blueprint_type_id == blueprint_type_id)
+                .ok_or(StoreError::InvalidData)?;
+            let base_runs =
+                u64::try_from(product.base_runs).map_err(|_| StoreError::InvalidData)?;
+            let effect = match decryptor_type_id {
+                None => DecryptorEffect::NONE,
+                Some(type_id) => {
+                    let decryptor = self
+                        .sde
+                        .decryptors()
+                        .await
+                        .map_err(storage)?
+                        .into_iter()
+                        .find(|decryptor| decryptor.type_id == type_id)
+                        .ok_or_else(|| {
+                            StoreError::Validation("That item is not a decryptor.".to_string())
+                        })?;
+                    inputs.push(RecordInventionInputLine {
+                        type_id,
+                        type_name: decryptor.name,
+                        quantity: quantity(1)?,
+                    });
+                    DecryptorEffect {
+                        probability_multiplier: decryptor.probability_multiplier,
+                        me_modifier: decryptor.me_modifier,
+                        te_modifier: decryptor.te_modifier,
+                        run_modifier: decryptor.run_modifier,
+                    }
+                }
+            };
+            iskworks_core::invention::invented_copy(base_runs, &effect)
+        };
+        Ok(InventionRecordingPlan { copy, inputs })
     }
 
     async fn facility(

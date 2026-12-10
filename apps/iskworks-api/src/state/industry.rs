@@ -22,6 +22,8 @@ pub(crate) struct IndustryDeps {
     pub(super) production_repository: Option<Arc<dyn ProductionRepository>>,
     pub(super) order_repository: Option<Arc<dyn OrderRepository>>,
     pub(super) ticket_job_repository: Option<Arc<dyn TicketJobRepository>>,
+    pub(super) copy_cost_repository:
+        Option<Arc<dyn iskworks_core::order::BlueprintCopyCostRepository>>,
     pub(super) facility_repository: Option<Arc<iskworks_storage::PgFacilityRepository>>,
     pub(super) facility_defaults_repository:
         Option<Arc<dyn iskworks_core::facility_defaults::FacilityDefaultsRepository>>,
@@ -64,6 +66,15 @@ impl AppState {
     #[must_use]
     pub fn with_ticket_job_repository(mut self, repository: Arc<dyn TicketJobRepository>) -> Self {
         self.industry.ticket_job_repository = Some(repository);
+        self
+    }
+
+    #[must_use]
+    pub fn with_copy_cost_repository(
+        mut self,
+        repository: Arc<dyn iskworks_core::order::BlueprintCopyCostRepository>,
+    ) -> Self {
+        self.industry.copy_cost_repository = Some(repository);
         self
     }
 
@@ -233,6 +244,24 @@ impl AppState {
                 "Production persistence is unavailable.".to_string(),
             ))
         })
+    }
+
+    /// Attaches the costs of invented copies to the copies the blueprints
+    /// sync has since reported. Reads that show those costs call it first.
+    /// Best effort: a failure is logged and the read goes on without it.
+    pub(crate) async fn attach_copy_costs(&self, workspace_id: iskworks_core::WorkspaceId) {
+        let Some(repository) = self.industry.copy_cost_repository.as_deref() else {
+            return;
+        };
+        if let Err(error) = iskworks_core::order::attach_pending_copy_costs(
+            repository,
+            workspace_id,
+            chrono::Utc::now(),
+        )
+        .await
+        {
+            tracing::warn!(%error, "attaching invented copy costs failed");
+        }
     }
 
     pub(crate) fn order_repository(&self) -> Result<Arc<dyn OrderRepository>, ApiError> {

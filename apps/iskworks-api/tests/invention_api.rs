@@ -486,6 +486,8 @@ struct Fixture {
     character_id: Uuid,
     /// The same with Advanced Industry 5.
     expert_id: Uuid,
+    workspace_id: Uuid,
+    owner_id: Uuid,
 }
 
 fn all_prices() -> BTreeMap<i64, &'static str> {
@@ -547,6 +549,8 @@ fn fixture_state(
             raitaru_id,
             character_id,
             expert_id,
+            workspace_id: workspace_id.0,
+            owner_id,
         },
         workspace_id.0,
         owner_id,
@@ -582,11 +586,78 @@ async fn ticket_fixture(pool: &sqlx::PgPool) -> Fixture {
     .unwrap();
     tx.commit().await.unwrap();
     Fixture {
-        app: build_router(state.with_order_repository(Arc::new(
-            iskworks_storage::PgOrderRepository::new(pool.clone()),
-        ))),
+        app: build_router(
+            state
+                .with_order_repository(Arc::new(iskworks_storage::PgOrderRepository::new(
+                    pool.clone(),
+                )))
+                .with_copy_cost_repository(Arc::new(iskworks_storage::PgOrderRepository::new(
+                    pool.clone(),
+                )))
+                .with_blueprint_library_repository(Arc::new(
+                    iskworks_storage::PgBlueprintLibraryRepository::new(pool.clone()),
+                )),
+        ),
+        workspace_id,
+        owner_id,
         ..fixture
     }
+}
+
+/// An active SDE import knowing the invention inputs, and `quantity` of
+/// each in the fixture's inventory at `unit_cost`.
+async fn seed_stock(pool: &sqlx::PgPool, fixture: &Fixture, stock: &[(i64, &str, i64, i64)]) {
+    let import_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO sde_imports (id, source_version, source_label, source_checksum, status, \
+         active, started_at, completed_at) VALUES ($1, 'test', 'fixture', 'invention', \
+         'active', true, now(), now())",
+    )
+    .bind(import_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    for (type_id, name, quantity, unit_cost) in stock {
+        sqlx::query(
+            "INSERT INTO sde_types (import_id, type_id, name_en, published) \
+             VALUES ($1, $2, $3, true)",
+        )
+        .bind(import_id)
+        .bind(type_id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inventory_balances (workspace_id, owner_id, type_id, captured_name, \
+             quantity, total_historical_cost, revision, last_activity_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, 1, now())",
+        )
+        .bind(fixture.workspace_id)
+        .bind(fixture.owner_id)
+        .bind(type_id)
+        .bind(name)
+        .bind(quantity)
+        .bind(Decimal::from(quantity * unit_cost))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+async fn post(app: &axum::Router, path: &str, body: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Request::post(path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn get(app: &axum::Router, path: &str) -> (StatusCode, Value) {
+    send(app, Request::get(path).body(Body::empty()).unwrap()).await
 }
 
 async fn create_ticket(app: &axum::Router, body: Value) -> (StatusCode, Value) {
@@ -1028,4 +1099,162 @@ async fn a_ticket_needs_valid_attempts_a_known_decryptor_and_an_inventable_produ
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+/// Recording an outcome consumes the inputs actually used, costs each copy
+/// that came out, and the cost shows on the copy once it is synced.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn recording_an_outcome_costs_the_invented_copies(pool: sqlx::PgPool) {
+    let fixture = ticket_fixture(&pool).await;
+    seed_stock(
+        &pool,
+        &fixture,
+        &[
+            (
+                DATACORE_STARSHIP,
+                "Datacore - Gallentean Starship Engineering",
+                100,
+                1_000,
+            ),
+            (
+                DATACORE_MECHANICAL,
+                "Datacore - Mechanical Engineering",
+                100,
+                2_000,
+            ),
+            (AUGMENTATION, "Augmentation Decryptor", 10, 50_000),
+        ],
+    )
+    .await;
+    // Planned with a Process decryptor.
+    let (status, ticket) = create_ticket(
+        &fixture.app,
+        json!({ "quote": { "productTypeId": NEMESIS }, "decryptorTypeId": PROCESS, "attempts": 4 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    let ticket_id = ticket["id"].as_str().unwrap().to_string();
+    let record = format!("/api/tickets/{ticket_id}/record-invention");
+
+    // Run with Augmentation instead: 4 attempts, 2 copies.
+    let outcome = json!({
+        "idempotencyKey": Uuid::new_v4(),
+        "attempts": 4,
+        "succeeded": 2,
+        "decryptorTypeId": AUGMENTATION,
+        "jobFees": "40000",
+        "otherCost": "10000",
+        "note": "first batch",
+    });
+    let (status, preview) = post(&fixture.app, &format!("{record}/preview"), outcome.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let lines = preview["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["typeId"], DATACORE_STARSHIP);
+    assert_eq!(lines[0]["resulting"]["quantity"], 92);
+    assert_eq!(lines[2]["typeId"], AUGMENTATION);
+    assert_eq!(lines[2]["resulting"]["quantity"], 6);
+    // The copy the decryptor actually used yields, not the planned one.
+    assert_eq!(
+        preview["copy"],
+        json!({ "materialEfficiency": 0, "timeEfficiency": 6, "runs": 10 })
+    );
+    // 8 x 1,000 + 8 x 2,000 + 4 x 50,000 + 40,000 + 10,000.
+    assert_eq!(whole(&preview["totalCost"]), Decimal::from(274_000));
+    assert_eq!(whole(&preview["costPerCopy"]), Decimal::from(137_000));
+    assert_eq!(whole(&preview["writtenOffCost"]), Decimal::ZERO);
+
+    let (status, recorded) = post(&fixture.app, &record, outcome.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{recorded}");
+    assert_eq!(recorded["recording"]["kind"], "invention");
+    assert_eq!(recorded["recording"]["runsCompleted"], 4);
+    let invention = &recorded["recording"]["invention"];
+    assert_eq!(invention["successfulAttempts"], 2);
+    assert_eq!(invention["decryptorTypeId"], AUGMENTATION);
+    assert_eq!(whole(&invention["totalCost"]), Decimal::from(274_000));
+    assert_eq!(recorded["summary"]["state"], "recorded");
+    // The same key again records nothing more.
+    let (status, replay) = post(&fixture.app, &record, outcome).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+
+    // Nothing synced yet: the costs wait.
+    let (_, tickets) = get(&fixture.app, "/api/tickets").await;
+    let listed = &tickets.as_array().unwrap()[0];
+    assert_eq!(listed["recording"]["state"], "recorded");
+    assert_eq!(listed["recording"]["requestedQuantity"], 4);
+    assert_eq!(listed["recordings"][0]["invention"]["copiesAttached"], 0);
+
+    // The blueprints sync reports one of the two copies, three runs used.
+    sqlx::query(
+        "INSERT INTO blueprint_observations \
+           (id, workspace_id, owner_id, eve_item_id, blueprint_type_id, captured_blueprint_name, \
+            blueprint_kind, material_efficiency, time_efficiency, licensed_runs, location_id, \
+            location_flag, observed_at, imported_at, source_checksum) \
+         VALUES ($1, $2, $3, 555, $4, 'Nemesis Blueprint', 'copy', 0, 6, 7, 60003760, \
+                 'Hangar', now(), now(), 'x')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(fixture.workspace_id)
+    .bind(fixture.owner_id)
+    .bind(NEMESIS_BLUEPRINT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, library) = get(&fixture.app, "/api/industry/blueprints").await;
+    assert_eq!(status, StatusCode::OK, "{library}");
+    let cost = &library["rows"][0]["cost"];
+    assert_eq!(whole(&cost["originalCost"]), Decimal::from(137_000));
+    assert_eq!(cost["originalRuns"], 10);
+    assert_eq!(whole(&cost["costPerRun"]), Decimal::from(13_700));
+    assert_eq!(whole(&cost["remainingValue"]), Decimal::from(95_900));
+    assert_eq!(cost["ticketId"], ticket["id"]);
+    assert_eq!(cost["ticketDisplayId"], ticket["displayId"]);
+    let (_, tickets) = get(&fixture.app, "/api/tickets").await;
+    assert_eq!(
+        tickets[0]["recordings"][0]["invention"]["copiesAttached"],
+        1
+    );
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_outcome_must_be_possible_and_name_a_real_decryptor(pool: sqlx::PgPool) {
+    let fixture = ticket_fixture(&pool).await;
+    let (_, ticket) = create_ticket(
+        &fixture.app,
+        json!({ "quote": { "productTypeId": NEMESIS }, "attempts": 4 }),
+    )
+    .await;
+    let record = format!(
+        "/api/tickets/{}/record-invention",
+        ticket["id"].as_str().unwrap()
+    );
+    let outcome = |attempts: u64, succeeded: u64, decryptor: Value| {
+        json!({
+            "idempotencyKey": Uuid::new_v4(),
+            "attempts": attempts,
+            "succeeded": succeeded,
+            "decryptorTypeId": decryptor,
+            "jobFees": "0",
+        })
+    };
+
+    let (status, body) = post(&fixture.app, &record, outcome(2, 3, Value::Null)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_invention_outcome");
+    let (status, body) = post(&fixture.app, &record, outcome(0, 0, Value::Null)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // A datacore is not a decryptor.
+    let (status, body) = post(
+        &fixture.app,
+        &record,
+        outcome(1, 1, json!(DATACORE_STARSHIP)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // Nothing in stock to consume.
+    let (status, body) = post(&fixture.app, &record, outcome(1, 1, Value::Null)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "insufficient_inventory");
 }

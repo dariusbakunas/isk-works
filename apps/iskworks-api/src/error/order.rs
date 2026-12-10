@@ -184,6 +184,14 @@ pub(super) fn order_response(error: OrderError) -> (StatusCode, ErrorBody) {
             "recording_requires_production_ticket",
             false,
         ),
+        OrderError::RecordingRequiresInventionTicket => (
+            StatusCode::CONFLICT,
+            "recording_requires_invention_ticket",
+            false,
+        ),
+        OrderError::InvalidInventionOutcome => {
+            (StatusCode::BAD_REQUEST, "invalid_invention_outcome", false)
+        }
         OrderError::RecordingOutputTypeMismatch => (
             StatusCode::CONFLICT,
             "recording_output_type_mismatch",
