@@ -151,10 +151,39 @@ unit cost     = (manufacturing cost per run + cost per run) ÷ output per run
   the priced types for market coverage, so data missing on the first
   request is there on a later one.
 
+## Tickets
+
+An option of a quote can become a Board ticket of kind `invention`.
+
+- `POST /api/invention/tickets` takes `{ quote, decryptorTypeId?,
+  attempts, notes?, assigneeCharacterId? }`, where `quote` is the body of
+  a quote request. The server runs the quote again and freezes the option
+  for that decryptor (none when the id is absent) as the ticket's
+  `inventionSnapshot`. A client sends inputs, never figures. Attempts are
+  1 to 10,000. An unknown decryptor or a product that cannot be invented
+  is 404.
+- The ticket's `typeId` is the **invented blueprint**, its `quantity` the
+  attempts, its `estimatedUnitCost` one attempt and
+  `estimatedLineTotal` all of them. It has no Build and no execution
+  snapshot, and is standalone: the database refuses an Epic, a parent
+  ticket or an operation on it. It cannot be combined.
+- **Jobs.** An In Progress, assigned Invention ticket links its
+  assignee's invention jobs by the same rules as production tickets
+  (`plan_ticket_job_sync`): ESI reports the invented blueprint as an
+  invention job's product and the attempts as its runs. Manual link and
+  unlink work the same way. Two open tickets for one blueprint with
+  different decryptors cannot be told apart from the job record; the
+  oldest ticket claims first.
+- **Outcome.** `GET /api/tickets/job-progress` adds `successfulRuns` to a
+  linked job once the Jobs history (`character_industry_jobs`) has it,
+  which is after ESI reports the job finished.
+- Recording the outcome is not built yet.
+
 ## Page
 
-**Invention** (`/invention`, `features/industry/invention/`) is a read-only
-calculator: it has no save, record or "add to plan" action.
+**Invention** (`/invention`, `features/industry/invention/`) is a
+calculator: it has no save, record or "add to plan" action. The page does
+not offer ticket creation yet.
 
 - Inputs live in the URL (`product`, `char`, `skills`, `inv`, `mfg`, `runs`,
   `option`), so a comparison can be bookmarked. A picker left alone takes a
