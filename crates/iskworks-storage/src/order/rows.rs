@@ -490,6 +490,7 @@ pub(super) fn ticket_inventory_recording_kind_from_str(
     match value {
         "acquisition" => Ok(TicketInventoryRecordingKind::Acquisition),
         "production" => Ok(TicketInventoryRecordingKind::Production),
+        "invention" => Ok(TicketInventoryRecordingKind::Invention),
         other => Err(OrderError::Persistence(format!(
             "unknown ticket inventory recording kind {other}"
         ))),
@@ -510,6 +511,10 @@ pub(super) struct TicketInventoryRecordingRow {
     pub(super) note: String,
     pub(super) recorded_at: DateTime<Utc>,
     pub(super) reverted_at: Option<DateTime<Utc>>,
+    pub(super) successful_attempts: Option<i64>,
+    pub(super) decryptor_type_id: Option<i64>,
+    pub(super) other_cost: Option<Decimal>,
+    pub(super) invention_total_cost: Option<Decimal>,
 }
 
 impl TicketInventoryRecordingRow {
@@ -519,10 +524,35 @@ impl TicketInventoryRecordingRow {
         } else {
             TicketInventoryRecordingStatus::Recorded
         };
+        let kind = ticket_inventory_recording_kind_from_str(&self.kind)?;
+        let invention = match kind {
+            TicketInventoryRecordingKind::Invention => {
+                let missing =
+                    || OrderError::Persistence("invention recording lacks its figures".to_string());
+                let successful_attempts =
+                    u64_from_i64(self.successful_attempts.ok_or_else(missing)?)?;
+                let total_cost = Money(self.invention_total_cost.ok_or_else(missing)?);
+                Some(iskworks_core::order::InventionRecordingDetail {
+                    successful_attempts,
+                    decryptor_type_id: self.decryptor_type_id,
+                    other_cost: Money(self.other_cost.ok_or_else(missing)?),
+                    total_cost,
+                    written_off_cost: if successful_attempts == 0 {
+                        total_cost
+                    } else {
+                        Money::zero()
+                    },
+                    // Filled where recordings are listed.
+                    copies_attached: 0,
+                })
+            }
+            TicketInventoryRecordingKind::Acquisition
+            | TicketInventoryRecordingKind::Production => None,
+        };
         Ok(TicketInventoryRecording {
             id: TicketInventoryRecordingId(self.id),
             ticket_id: TicketId(self.ticket_id),
-            kind: ticket_inventory_recording_kind_from_str(&self.kind)?,
+            kind,
             recorded_quantity: self.recorded_quantity.map(u64_from_i64).transpose()?,
             runs_completed: self.runs_completed.map(u64_from_i64).transpose()?,
             installation_cost: self.installation_cost.map(Money),
@@ -534,6 +564,7 @@ impl TicketInventoryRecordingRow {
             reverted_at: self.reverted_at,
             status,
             effects: Vec::new(),
+            invention,
         })
     }
 }

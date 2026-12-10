@@ -332,6 +332,7 @@ mod membership_migration;
 mod order_lifecycle;
 mod orders;
 mod record_acquisition;
+mod record_invention;
 mod record_production;
 mod recording_reversal;
 mod requirement_ticket_creation;

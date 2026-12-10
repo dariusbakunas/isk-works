@@ -36,6 +36,33 @@ impl Default for TicketInventoryRecordingId {
 pub enum TicketInventoryRecordingKind {
     Acquisition,
     Production,
+    /// Posts N `Consumption` events (datacores, decryptor) and no output:
+    /// invented copies are not held in inventory. What the batch cost is
+    /// divided among the copies that came out (`blueprint_copy_costs`).
+    Invention,
+}
+
+/// The parts of an `Invention` recording the other kinds don't have. Its
+/// attempts are the recording's `runs_completed` and its job fees the
+/// `installation_cost`.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventionRecordingDetail {
+    /// Attempts that yielded a copy.
+    pub successful_attempts: u64,
+    /// `None` for "no decryptor".
+    pub decryptor_type_id: Option<i64>,
+    /// Costs outside inventory and job fees, e.g. the Tech I copy runs.
+    pub other_cost: Money,
+    /// Consumed inputs + job fees + other cost.
+    pub total_cost: Money,
+    /// `total_cost` when no attempt succeeded, so no copy carries it;
+    /// zero otherwise.
+    pub written_off_cost: Money,
+    /// How many of the copies have been found among the synced blueprints
+    /// and carry their cost. Filled on read; at most
+    /// `successful_attempts`.
+    pub copies_attached: u64,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -94,6 +121,9 @@ pub struct TicketInventoryRecording {
     pub reverted_at: Option<DateTime<Utc>>,
     pub status: TicketInventoryRecordingStatus,
     pub effects: Vec<TicketInventoryEffect>,
+    /// `Some` exactly for `Invention`.
+    #[serde(default)]
+    pub invention: Option<InventionRecordingDetail>,
 }
 
 /// Derived, never stored. The accounting counterpart to a ticket's
@@ -169,6 +199,7 @@ mod tests {
                 TicketInventoryRecordingStatus::Recorded
             },
             effects: Vec::new(),
+            invention: None,
         }
     }
 
