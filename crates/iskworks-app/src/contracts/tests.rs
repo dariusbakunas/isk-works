@@ -472,6 +472,32 @@ async fn an_issued_exchange_is_valued_with_its_margin() {
 }
 
 #[tokio::test]
+async fn a_finished_transfer_between_my_characters_has_no_margin() {
+    let transfer = CharacterContract {
+        acceptor_id: Some(RHO),
+        price: Some(Decimal::ZERO),
+        date_completed: Some("2026-12-15T00:00:00Z".parse().unwrap()),
+        ..contract(1, ContractType::ItemExchange, ContractStatus::Finished)
+    };
+    let harness = harness(
+        FakeContracts {
+            stored: vec![copy(ANA, transfer.clone()), copy(RHO, transfer)],
+            items: HashMap::from([(1, vec![item(10, ISHTAR)])]),
+            ..FakeContracts::default()
+        },
+        priced_market(),
+    );
+    let overview = harness
+        .service
+        .overview(workspace(), owner(), SCOPE, now())
+        .await
+        .unwrap();
+    let row = &overview.rows[0];
+    assert_eq!(row.section, ContractSection::History);
+    assert_eq!(row.sale.as_ref().unwrap().margin, None);
+}
+
+#[tokio::test]
 async fn nothing_is_registered_for_history_contracts() {
     let harness = harness(
         FakeContracts {

@@ -733,12 +733,15 @@ fn list_row(row: &ContractRow, loaded: &Loaded, now: DateTime<Utc>) -> ContractL
         });
     let basis = cost_basis(items, &loaded.unit_costs, &loaded.blueprint_types);
     let mut sale = sale_figures(contract, value.as_ref(), basis, top_bid);
-    // Margins mean something for listings I issued, and in History only
-    // for ones that sold.
+    // Margins mean something for listings I issued to someone else, and in
+    // History only for ones that sold. A transfer between my characters
+    // isn't a sale, whatever its price.
     if let Some(sale) = sale.as_mut() {
         let mine = row.has_role(ContractRole::Issuer);
+        let between_mine = row.section == ContractSection::BetweenMyCharacters
+            || (mine && row.has_role(ContractRole::Acceptor));
         let sold = row.section != ContractSection::History || contract.status.is_finished();
-        if !mine || !sold {
+        if !mine || between_mine || !sold {
             sale.margin = None;
             sale.margin_at_buyout = None;
         }
