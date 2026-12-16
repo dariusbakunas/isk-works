@@ -24,6 +24,7 @@ mod calendar_events;
 mod character_sources;
 mod character_sync;
 mod connections;
+mod contracts;
 mod error;
 mod industry_jobs;
 mod market_orders;

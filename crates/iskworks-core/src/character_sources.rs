@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::calendar_event::CharacterCalendarEvent;
+use crate::contracts::{CharacterContract, ContractBid, ContractItem};
 use crate::market_orders::CharacterMarketOrder;
 use crate::{
     CharacterIndustryJobObservation, CharacterSourceKind, CharacterSourceSyncState,
@@ -193,5 +194,49 @@ pub trait CharacterSyncRepository: Send + Sync {
         connection_id: ConnectedCharacterId,
         orders: &[CharacterMarketOrder],
         observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+    /// Upserts the contracts ESI returned for the connection. Contracts it
+    /// no longer lists stay: ESI drops them after 30 days, so a missing row
+    /// is history, not a deletion. A changed status stamps
+    /// `status_changed_at`.
+    async fn store_contracts(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contracts: &[CharacterContract],
+        observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+    /// Up to `limit` of the connection's contracts whose items should be
+    /// fetched now, newest first: item exchanges and auctions with no items
+    /// in the workspace yet, under the attempt cap and past their backoff.
+    /// Active contracts qualify; a finished one only gets its first try.
+    async fn contracts_needing_items(
+        &self,
+        connection_id: ConnectedCharacterId,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<i64>, StoreError>;
+    /// Stores a contract's items for the connection's workspace (once: items
+    /// never change) and marks the contract fetched on every connection.
+    async fn store_contract_items(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        items: &[ContractItem],
+        observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+    /// Counts a failed items fetch and backs the contract off (5 minutes,
+    /// doubling, at most 6 hours).
+    async fn record_contract_items_failure(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+    /// Upserts an auction's bids for the connection's workspace.
+    async fn store_contract_bids(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        bids: &[ContractBid],
     ) -> Result<(), StoreError>;
 }

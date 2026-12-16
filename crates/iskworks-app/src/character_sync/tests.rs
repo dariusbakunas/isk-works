@@ -8,6 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use iskworks_core::calendar_event::{CalendarEventResponse, CharacterCalendarEvent};
+use iskworks_core::contracts::{
+    CharacterContract, ContractBid, ContractItem, MAX_CONTRACT_ITEM_ATTEMPTS,
+};
 use iskworks_core::market_orders::{CharacterMarketOrder, OrderRange};
 use iskworks_core::{
     CharacterSourceSyncState, ConnectionStatus, EsiSyncKind, EsiSyncRun, EsiSyncRunId,
@@ -78,6 +81,19 @@ struct RecordingRepository {
     stored_calendar: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterCalendarEvent>)>>,
     recorded_jobs: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterIndustryJobObservation>)>>,
     stored_market_orders: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterMarketOrder>)>>,
+    /// Stored contracts by id, as the storage query sees them.
+    contracts: Mutex<HashMap<i64, FakeContract>>,
+    stored_contract_items: Mutex<Vec<(i64, Vec<ContractItem>)>>,
+    stored_contract_bids: Mutex<Vec<(i64, Vec<ContractBid>)>>,
+}
+
+/// One stored contract and its item-fetch bookkeeping.
+#[derive(Clone)]
+struct FakeContract {
+    contract: CharacterContract,
+    items_fetched: bool,
+    attempts: i32,
+    next_attempt_at: Option<DateTime<Utc>>,
 }
 
 #[async_trait]
@@ -238,6 +254,97 @@ impl CharacterSyncRepository for RecordingRepository {
             .lock()
             .unwrap()
             .push((connection_id, orders.to_vec()));
+        Ok(())
+    }
+
+    async fn store_contracts(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contracts: &[CharacterContract],
+        _observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let mut stored = self.contracts.lock().unwrap();
+        for contract in contracts {
+            stored
+                .entry(contract.contract_id)
+                .and_modify(|existing| existing.contract = contract.clone())
+                .or_insert_with(|| FakeContract {
+                    contract: contract.clone(),
+                    items_fetched: false,
+                    attempts: 0,
+                    next_attempt_at: None,
+                });
+        }
+        Ok(())
+    }
+
+    async fn contracts_needing_items(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<i64>, StoreError> {
+        let stored = self.contracts.lock().unwrap();
+        let mut due: Vec<&FakeContract> = stored
+            .values()
+            .filter(|row| {
+                row.contract.has_fetchable_items()
+                    && !row.items_fetched
+                    && row.attempts < MAX_CONTRACT_ITEM_ATTEMPTS
+                    && row.next_attempt_at.is_none_or(|at| at <= now)
+                    && (row.contract.status.is_active() || row.attempts == 0)
+            })
+            .collect();
+        due.sort_by_key(|row| {
+            std::cmp::Reverse((row.contract.date_issued, row.contract.contract_id))
+        });
+        Ok(due
+            .into_iter()
+            .take(usize::try_from(limit).unwrap_or(0))
+            .map(|row| row.contract.contract_id)
+            .collect())
+    }
+
+    async fn store_contract_items(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        items: &[ContractItem],
+        _observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        if let Some(row) = self.contracts.lock().unwrap().get_mut(&contract_id) {
+            row.items_fetched = true;
+        }
+        self.stored_contract_items
+            .lock()
+            .unwrap()
+            .push((contract_id, items.to_vec()));
+        Ok(())
+    }
+
+    async fn record_contract_items_failure(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        if let Some(row) = self.contracts.lock().unwrap().get_mut(&contract_id) {
+            row.attempts += 1;
+            row.next_attempt_at = Some(now + chrono::Duration::minutes(5));
+        }
+        Ok(())
+    }
+
+    async fn store_contract_bids(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        bids: &[ContractBid],
+    ) -> Result<(), StoreError> {
+        self.stored_contract_bids
+            .lock()
+            .unwrap()
+            .push((contract_id, bids.to_vec()));
         Ok(())
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use async_trait::async_trait;
 use iskworks_core::calendar_event::{CalendarEventRepository, CharacterCalendarEvent};
+use iskworks_core::contracts::{CharacterContract, ContractBid, ContractItem};
 use iskworks_core::market_orders::{CharacterMarketOrder, CharacterMarketOrderRepository};
 use iskworks_core::{
     CharacterConnectionReader, CharacterIndustryJobObservation, CharacterSourceRefreshRepository,
@@ -391,5 +392,56 @@ impl CharacterSyncRepository for PgEsiRepository {
             observed_at,
         )
         .await
+    }
+
+    async fn store_contracts(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contracts: &[CharacterContract],
+        observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.upsert_contracts(connection_id, contracts, observed_at)
+            .await
+    }
+
+    async fn contracts_needing_items(
+        &self,
+        connection_id: ConnectedCharacterId,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<i64>, StoreError> {
+        self.select_contracts_needing_items(connection_id, now, limit)
+            .await
+    }
+
+    async fn store_contract_items(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        items: &[ContractItem],
+        observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.insert_contract_items(connection_id, contract_id, items, observed_at)
+            .await
+    }
+
+    async fn record_contract_items_failure(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.count_contract_items_failure(connection_id, contract_id, now)
+            .await
+    }
+
+    async fn store_contract_bids(
+        &self,
+        connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        bids: &[ContractBid],
+    ) -> Result<(), StoreError> {
+        self.upsert_contract_bids(connection_id, contract_id, bids)
+            .await
     }
 }
