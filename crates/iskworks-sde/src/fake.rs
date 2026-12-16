@@ -7,7 +7,9 @@
 //! name, so a test that reaches an unstubbed read fails loudly instead of
 //! seeing empty data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+use rust_decimal::Decimal;
 
 use async_trait::async_trait;
 
@@ -418,6 +420,22 @@ pub trait FakeSdeRead: Send + Sync {
             std::any::type_name::<Self>()
         )
     }
+    async fn stargate_edges(&self) -> Result<Vec<(i64, i64)>, SdeError> {
+        unimplemented!(
+            "{} does not stub FakeSdeRead::stargate_edges",
+            std::any::type_name::<Self>()
+        )
+    }
+    async fn system_security(
+        &self,
+        solar_system_ids: &[i64],
+    ) -> Result<HashMap<i64, Decimal>, SdeError> {
+        let _ = solar_system_ids;
+        unimplemented!(
+            "{} does not stub FakeSdeRead::system_security",
+            std::any::type_name::<Self>()
+        )
+    }
     async fn skill_catalogue(&self) -> Result<Vec<SkillDefinition>, SdeError> {
         unimplemented!(
             "{} does not stub FakeSdeRead::skill_catalogue",
@@ -810,6 +828,15 @@ impl<T: FakeSdeRead> SdeReadRepository for T {
     }
     async fn region_stargate_edges(&self, region_id: i64) -> Result<Vec<(i64, i64)>, SdeError> {
         FakeSdeRead::region_stargate_edges(self, region_id).await
+    }
+    async fn stargate_edges(&self) -> Result<Vec<(i64, i64)>, SdeError> {
+        FakeSdeRead::stargate_edges(self).await
+    }
+    async fn system_security(
+        &self,
+        solar_system_ids: &[i64],
+    ) -> Result<HashMap<i64, Decimal>, SdeError> {
+        FakeSdeRead::system_security(self, solar_system_ids).await
     }
     async fn skill_catalogue(&self) -> Result<Vec<SkillDefinition>, SdeError> {
         FakeSdeRead::skill_catalogue(self).await

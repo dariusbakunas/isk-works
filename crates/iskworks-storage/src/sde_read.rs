@@ -1151,6 +1151,46 @@ impl SdeReadRepository for PgSdeRepository {
         .map_err(map_sde_sqlx_error)
     }
 
+    async fn stargate_edges(&self) -> Result<Vec<(i64, i64)>, SdeError> {
+        sqlx::query_as::<_, (i64, i64)>(
+            r#"
+            SELECT DISTINCT
+                   LEAST(gate.solar_system_id, gate.destination_solar_system_id),
+                   GREATEST(gate.solar_system_id, gate.destination_solar_system_id)
+            FROM sde_imports import
+            JOIN sde_stargates gate ON gate.import_id = import.id
+            WHERE import.active = true
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sde_sqlx_error)
+    }
+
+    async fn system_security(
+        &self,
+        solar_system_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, rust_decimal::Decimal>, SdeError> {
+        if solar_system_ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let rows = sqlx::query_as::<_, (i64, rust_decimal::Decimal)>(
+            r#"
+            SELECT system.solar_system_id, system.security_status
+            FROM sde_imports import
+            JOIN sde_solar_systems system ON system.import_id = import.id
+            WHERE import.active = true
+              AND system.solar_system_id = ANY($1)
+              AND system.security_status IS NOT NULL
+            "#,
+        )
+        .bind(solar_system_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sde_sqlx_error)?;
+        Ok(rows.into_iter().collect())
+    }
+
     async fn skill_catalogue(&self) -> Result<Vec<iskworks_sde::SkillDefinition>, SdeError> {
         let rows = sqlx::query_as::<_, SkillDefinitionRow>(
             r#"
