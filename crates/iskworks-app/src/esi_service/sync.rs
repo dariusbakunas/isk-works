@@ -403,6 +403,50 @@ impl EsiApplicationService {
     }
 }
 
+impl EsiApplicationService {
+    /// Names from the cache, asking `/universe/names` about the rest and
+    /// caching what it answers. Best-effort: lookup or cache failures only
+    /// leave names out.
+    pub async fn resolve_entity_names(
+        &self,
+        ids: &[i64],
+    ) -> std::collections::HashMap<i64, String> {
+        let mut names = match self.entity_names.entity_names(ids).await {
+            Ok(names) => names,
+            Err(error) => {
+                tracing::warn!(%error, "entity name cache lookup failed");
+                std::collections::HashMap::new()
+            }
+        };
+        let missing: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !names.contains_key(id))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if missing.is_empty() {
+            return names;
+        }
+        let lookup = lookup_entity_names(self.transport.as_ref(), &missing).await;
+        if let Some(error) = &lookup.stopped_by {
+            tracing::warn!(%error, requested_count = missing.len(), "entity name lookup stopped early");
+        }
+        if let Err(error) = self.entity_names.cache_entity_names(&lookup.names).await {
+            tracing::warn!(%error, "entity name cache update failed");
+        }
+        if let Err(error) = self
+            .entity_names
+            .record_entity_name_misses(&lookup.misses)
+            .await
+        {
+            tracing::warn!(%error, "entity name miss update failed");
+        }
+        names.extend(lookup.names.into_iter().map(|name| (name.id, name.name)));
+        names
+    }
+}
+
 /// `/universe/names` takes at most this many IDs per request.
 pub(super) const NAME_LOOKUP_BATCH: usize = 1_000;
 /// How many rejected `/universe/names` requests one lookup may spend

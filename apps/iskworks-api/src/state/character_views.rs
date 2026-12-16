@@ -6,7 +6,7 @@ use crate::error::ApiError;
 use iskworks_app::{
     CalendarService, CharacterRosterService, PlanetaryCharacterSource, PlanetaryService,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Character read models built on synced ESI data: roster, calendar, jobs, planetary, skills, fittings and the asset browser.
 #[derive(Clone, Default)]
@@ -32,9 +32,55 @@ pub(crate) struct CharacterViewDeps {
         Option<Arc<dyn iskworks_core::calendar_entry::CalendarEntryRepository>>,
     pub(super) asset_browser_repository: Option<Arc<iskworks_storage::PgAssetBrowserRepository>>,
     pub(super) fit_asset_holdings: Option<Arc<dyn iskworks_core::fitting::AssetHoldingsRepository>>,
+    pub(super) contracts_service: Option<Arc<iskworks_app::ContractsService>>,
+    /// Built on first use and shared by every clone of the state, so the
+    /// universe graph it caches is loaded once.
+    built_contracts_service: Arc<OnceLock<Arc<iskworks_app::ContractsService>>>,
 }
 
 impl AppState {
+    /// For tests: the Contracts read model with fake sources.
+    #[must_use]
+    pub fn with_contracts_service(mut self, service: Arc<iskworks_app::ContractsService>) -> Self {
+        self.character_views.contracts_service = Some(service);
+        self
+    }
+
+    /// The Contracts read model, built from the ESI, market, SDE and
+    /// inventory stores (unless a test injected one). Needs EVE SSO, which
+    /// names counterparties and resolves structures.
+    pub(crate) fn contracts_service(
+        &self,
+    ) -> Result<Arc<iskworks_app::ContractsService>, ApiError> {
+        if let Some(service) = &self.character_views.contracts_service {
+            return Ok(service.clone());
+        }
+        if let Some(service) = self.character_views.built_contracts_service.get() {
+            return Ok(service.clone());
+        }
+        let esi = self.esi_repository()?;
+        let esi_service = self.esi_service()?;
+        let market = self.market_repository()?;
+        let service = iskworks_app::ContractsService::new(
+            esi,
+            market.clone(),
+            self.sde_repository.clone(),
+            self.inventory_repository()?,
+            esi_service.clone(),
+            Arc::new(iskworks_app::UniverseJumpGraph::new(
+                self.sde_repository.clone(),
+            )),
+        )
+        .with_structure_resolver(Arc::new(
+            iskworks_app::EsiStructureLocationResolver::new(esi_service, market),
+        ));
+        Ok(self
+            .character_views
+            .built_contracts_service
+            .get_or_init(|| Arc::new(service))
+            .clone())
+    }
+
     /// Planetary Interaction data sources, normally wired by [`Self::with_esi`]
     /// from the Postgres ESI repository; tests substitute fakes.
     #[must_use]

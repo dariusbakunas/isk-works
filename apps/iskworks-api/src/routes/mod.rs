@@ -5,6 +5,7 @@ pub(crate) mod blueprint_library;
 pub(crate) mod builds;
 pub(crate) mod calendar;
 pub(crate) mod characters;
+pub(crate) mod contracts;
 #[cfg(all(feature = "dev-auth", debug_assertions))]
 pub(crate) mod dev_auth;
 pub(crate) mod esi;
