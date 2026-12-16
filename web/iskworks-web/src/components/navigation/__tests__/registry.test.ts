@@ -8,6 +8,13 @@ describe("navigation registry", () => {
     expect(navGroups[0].items.map((item) => item.label)).toEqual(["Overview", "Characters", "Skills", "Fittings", "Calendar"]);
   });
 
+  test("Contracts follows Market Orders under Trade", () => {
+    const trade = navGroups.find((group) => group.id === "trade")!;
+    const labels = trade.items.map((item) => item.label);
+    expect(labels.indexOf("Contracts")).toBe(labels.indexOf("Market Orders") + 1);
+    expect(resolveNavEntry("/contracts")?.label).toBe("Contracts");
+  });
+
   test("every entry has an icon and a unique path", () => {
     const items = flatNavItems(true);
     for (const item of items) expect(item.icon).toBeTruthy();

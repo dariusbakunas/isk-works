@@ -568,6 +568,63 @@ describe("App routes", () => {
     expect(await screen.findByRole("heading", { name: "Characters" })).toBeInTheDocument();
   });
 
+  test("the Contracts nav link opens the page with the workspace's contracts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/session")) return mockResponse(authenticatedSession);
+        if (url.endsWith("/api/esi/status")) return mockResponse({ downtime: false, retryAfterSeconds: null });
+        if (url.endsWith("/api/workspace")) return mockResponse(configuredWorkspace);
+        if (url.endsWith("/api/characters")) return mockResponse([]);
+        if (url.endsWith("/api/contracts")) {
+          return mockResponse({
+            generatedAt: "2026-12-16T12:00:00Z",
+            characters: [
+              {
+                connectionId: "11111111-1111-1111-1111-111111111111",
+                eveCharacterId: 90000001,
+                characterName: "Kael Varon",
+                corporationId: 98000001,
+                allianceId: null,
+                contractsScopeMissing: false,
+                contractsSyncedAt: null,
+                contractsSyncError: null,
+              },
+            ],
+            priceScope: { regionId: 10000002, locationId: 60003760 },
+            stargatesMissing: false,
+            summary: {
+              listedCount: 0,
+              listedValue: "0",
+              expiredCount: 0,
+              expiredItemValue: "0",
+              assignedToMe: 0,
+              haulingCount: 0,
+              collateralAtRisk: "0",
+              nextDeadline: null,
+              overdueCount: 0,
+            },
+            sections: [],
+            historyMonths: [],
+            rows: [],
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/");
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+
+    const primaryNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    await user.click(within(primaryNav).getByRole("link", { name: /^Contracts$/ }));
+    expect(await screen.findByRole("heading", { name: "Contracts" })).toBeInTheDocument();
+    expect(await screen.findByText("No active contracts")).toBeInTheDocument();
+    expect(within(primaryNav).getByRole("link", { name: /^Contracts$/ })).toHaveAttribute("aria-current", "page");
+  });
+
   test("the Market Orders nav link opens the page with the workspace's orders", async () => {
     vi.stubGlobal(
       "fetch",
