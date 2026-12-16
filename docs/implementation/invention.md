@@ -213,8 +213,11 @@ An option of a quote can become a Board ticket of kind `invention`.
 ## Page
 
 **Invention** (`/invention`, `features/industry/invention/`) is a
-calculator: it has no save, record or "add to plan" action. The page does
-not offer ticket creation yet.
+calculator with one action: an option's details end in **Create ticket**,
+which sends the page's quote inputs, the option's decryptor, the attempts
+(the 90% figure by default) and an assignee (the page's character by
+default) to `POST /api/invention/tickets`, then links the new ticket on
+the Board. An option without a price can't become a ticket.
 
 - Inputs live in the URL (`product`, `char`, `skills`, `inv`, `mfg`, `runs`,
   `option`), so a comparison can be bookmarked. A picker left alone takes a

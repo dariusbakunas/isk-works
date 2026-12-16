@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { listCharacters, type CharacterRosterEntry } from "../../../../api/characters";
 import { getProductFacilityDefaults, listFacilities, type FacilityProfile } from "../../../../api/industry";
-import { quoteInvention, searchInventableProducts, type InventionQuote } from "../../../../api/invention";
+import {
+  createInventionTicket,
+  quoteInvention,
+  searchInventableProducts,
+  type InventionQuote,
+} from "../../../../api/invention";
+import type { Ticket } from "../../../../api/industry";
 import { InventionPage } from "../invention-page";
 import { ACCELERANT, PROCESS, quote } from "./invention-fixtures";
 
@@ -13,6 +19,7 @@ vi.mock("../../../../api/invention", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../../api/invention")>(),
   quoteInvention: vi.fn(),
   searchInventableProducts: vi.fn(),
+  createInventionTicket: vi.fn(),
 }));
 vi.mock("../../../../api/characters", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../../api/characters")>(),
@@ -75,6 +82,7 @@ beforeEach(() => {
     manufacturingFacilityId: null,
     inventionFacilityId: null,
   });
+  vi.mocked(createInventionTicket).mockReset();
   respond(quote());
 });
 
@@ -410,6 +418,62 @@ describe("InventionPage", () => {
 
     const details = await screen.findByRole("complementary", { name: "Accelerant Decryptor" });
     expect(within(details).getByText("No decryptor price")).toBeInTheDocument();
+  });
+
+  test("creates a ticket from the selected option for the confident attempts", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createInventionTicket).mockResolvedValue({ id: "ticket-104", displayId: "ISK-104" } as Ticket);
+    renderPage(`/invention?product=2185&option=${PROCESS}`);
+
+    const form = await screen.findByRole("form", { name: "Create invention ticket" });
+    expect(within(form).getByRole("spinbutton", { name: "Attempts" })).toHaveValue(27);
+    expect(within(form).getByText("Expected 21 · 90% sure 27")).toBeInTheDocument();
+    await user.clear(within(form).getByRole("spinbutton", { name: "Attempts" }));
+    await user.type(within(form).getByRole("spinbutton", { name: "Attempts" }), "30");
+    await user.click(within(form).getByRole("button", { name: "Create ticket" }));
+
+    expect(createInventionTicket).toHaveBeenCalledWith({
+      quote: expect.objectContaining({ productTypeId: 2185, characterId: CHARACTER }),
+      decryptorTypeId: PROCESS,
+      attempts: 30,
+      assigneeCharacterId: CHARACTER,
+    });
+    const created = await within(form).findByRole("link", { name: "ISK-104" });
+    expect(created).toHaveAttribute("href", "/board?ticket=ticket-104");
+    await user.click(within(form).getByRole("button", { name: "Create another" }));
+    expect(within(form).getByRole("button", { name: "Create ticket" })).toBeEnabled();
+  });
+
+  test("an unassigned ticket sends no assignee", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createInventionTicket).mockResolvedValue({ id: "ticket-104", displayId: "ISK-104" } as Ticket);
+    renderPage(`/invention?product=2185&option=${PROCESS}`);
+
+    const form = await screen.findByRole("form", { name: "Create invention ticket" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Assignee" }), "");
+    await user.click(within(form).getByRole("button", { name: "Create ticket" }));
+
+    expect(createInventionTicket).toHaveBeenCalledWith(expect.not.objectContaining({ assigneeCharacterId: expect.anything() }));
+  });
+
+  test("an unpriced option can't become a ticket", async () => {
+    renderPage(`/invention?product=2185&option=${ACCELERANT}`);
+
+    const form = await screen.findByRole("form", { name: "Create invention ticket" });
+    expect(within(form).getByText("This option has no price yet.")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Create ticket" })).toBeDisabled();
+  });
+
+  test("a ticket that was not created says why and can be tried again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createInventionTicket).mockRejectedValue(new Error("The ticket service did not respond."));
+    renderPage(`/invention?product=2185&option=${PROCESS}`);
+
+    const form = await screen.findByRole("form", { name: "Create invention ticket" });
+    await user.click(within(form).getByRole("button", { name: "Create ticket" }));
+
+    expect(await within(form).findByText("Ticket was not created")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Create ticket" })).toBeEnabled();
   });
 
   test("the character chosen last becomes the default", async () => {
