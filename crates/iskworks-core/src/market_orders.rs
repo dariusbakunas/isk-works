@@ -130,6 +130,89 @@ impl JumpGraph {
         }
         distances
     }
+
+    /// The shortest stargate route from `from` to `to`, at most `max_jumps`
+    /// long. Among equally short routes the one through lower system IDs
+    /// wins, so the answer is the same every time. `None` when `to` is
+    /// farther away or not connected; a route to the same system has 0
+    /// jumps.
+    #[must_use]
+    pub fn shortest_route(&self, from: i64, to: i64, max_jumps: u32) -> Option<Route> {
+        if from == to {
+            return Some(Route {
+                jumps: 0,
+                systems: vec![from],
+            });
+        }
+        let mut parents: HashMap<i64, i64> = HashMap::from([(from, from)]);
+        let mut depth: HashMap<i64, u32> = HashMap::from([(from, 0)]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(system) = queue.pop_front() {
+            let jumps = depth[&system];
+            if jumps >= max_jumps {
+                continue;
+            }
+            // Neighbours are sorted, and the queue is walked in order, so the
+            // first parent found is the lowest-ID one at that distance.
+            for next in self.neighbours.get(&system).into_iter().flatten() {
+                if parents.contains_key(next) {
+                    continue;
+                }
+                parents.insert(*next, system);
+                depth.insert(*next, jumps + 1);
+                if *next == to {
+                    let mut systems = vec![to];
+                    let mut at = to;
+                    while at != from {
+                        at = parents[&at];
+                        systems.push(at);
+                    }
+                    systems.reverse();
+                    return Some(Route {
+                        jumps: jumps + 1,
+                        systems,
+                    });
+                }
+                queue.push_back(*next);
+            }
+        }
+        None
+    }
+}
+
+/// A stargate route: `systems` runs from the start to the end, both
+/// included, so it has `jumps + 1` entries.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct Route {
+    pub jumps: u32,
+    pub systems: Vec<i64>,
+}
+
+impl Route {
+    /// The lowest security on the route, among systems with a known
+    /// security status. `None` when none is known.
+    #[must_use]
+    pub fn min_security(&self, security: &HashMap<i64, Decimal>) -> Option<Decimal> {
+        self.systems
+            .iter()
+            .filter_map(|system| security.get(system).copied())
+            .min()
+    }
+
+    /// The route passes a system the game shows below 0.5 (low-sec, null-sec
+    /// or wormhole space). `None` when no system's security is known.
+    #[must_use]
+    pub fn via_low_sec(&self, security: &HashMap<i64, Decimal>) -> Option<bool> {
+        self.min_security(security)
+            .map(|lowest| displayed_security(lowest) < Decimal::new(5, 1))
+    }
+}
+
+/// Security status as the game shows it: one decimal, halves rounded away
+/// from zero, so 0.45 shows (and counts) as 0.5 high-sec.
+#[must_use]
+pub fn displayed_security(security: Decimal) -> Decimal {
+    security.round_dp_with_strategy(1, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
 }
 
 /// One active order as ESI reported it for one connection.
@@ -192,6 +275,66 @@ mod tests {
 
     fn graph(edges: &[(i64, i64)]) -> JumpGraph {
         JumpGraph::from_edges(edges.iter().copied())
+    }
+
+    fn sec(text: &str) -> Decimal {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_route_to_the_same_system_has_no_jumps() {
+        let route = graph(&[(1, 2)]).shortest_route(7, 7, 50).unwrap();
+        assert_eq!(route.jumps, 0);
+        assert_eq!(route.systems, vec![7]);
+    }
+
+    #[test]
+    fn the_shortest_route_crosses_a_region_border() {
+        // 30000142 (The Forge) -> 30000144 -> 30000772 (another region),
+        // plus a longer way round.
+        let universe = graph(&[
+            (30_000_142, 30_000_144),
+            (30_000_144, 30_000_772),
+            (30_000_142, 30_000_001),
+            (30_000_001, 30_000_002),
+            (30_000_002, 30_000_772),
+        ]);
+        let route = universe.shortest_route(30_000_142, 30_000_772, 50).unwrap();
+        assert_eq!(route.jumps, 2);
+        assert_eq!(route.systems, vec![30_000_142, 30_000_144, 30_000_772]);
+    }
+
+    #[test]
+    fn equally_short_routes_take_the_lower_system_ids() {
+        let diamond = graph(&[(1, 3), (1, 2), (2, 4), (3, 4)]);
+        assert_eq!(
+            diamond.shortest_route(1, 4, 50).unwrap().systems,
+            vec![1, 2, 4]
+        );
+        assert_eq!(
+            diamond.shortest_route(4, 1, 50).unwrap().systems,
+            vec![4, 2, 1]
+        );
+    }
+
+    #[test]
+    fn an_unreachable_or_too_far_system_has_no_route() {
+        let islands = graph(&[(1, 2), (2, 3), (8, 9)]);
+        assert_eq!(islands.shortest_route(1, 9, 50), None);
+        assert_eq!(islands.shortest_route(1, 3, 1), None);
+        assert_eq!(islands.shortest_route(1, 3, 2).unwrap().jumps, 2);
+    }
+
+    #[test]
+    fn security_0_45_counts_as_high_sec_but_0_44_does_not() {
+        let route = graph(&[(1, 2)]).shortest_route(1, 2, 5).unwrap();
+        let borderline = HashMap::from([(1, sec("0.9")), (2, sec("0.45"))]);
+        assert_eq!(route.min_security(&borderline), Some(sec("0.45")));
+        assert_eq!(route.via_low_sec(&borderline), Some(false));
+        let low = HashMap::from([(1, sec("0.9")), (2, sec("0.44"))]);
+        assert_eq!(route.via_low_sec(&low), Some(true));
+        assert_eq!(route.via_low_sec(&HashMap::new()), None);
+        assert_eq!(displayed_security(sec("-0.05")), sec("-0.1"));
     }
 
     #[test]
