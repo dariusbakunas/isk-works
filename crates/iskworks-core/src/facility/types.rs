@@ -35,6 +35,16 @@ pub trait AdjustedPriceRepository: Send + Sync {
         as_of: DateTime<Utc>,
     ) -> Result<BTreeMap<i64, Decimal>, crate::StoreError>;
 
+    /// ESI's `average_price` per type from its newest observation; types
+    /// without one are absent. Fakes that never value contracts keep the
+    /// empty default.
+    async fn latest_average_prices(
+        &self,
+        _type_ids: &[i64],
+    ) -> Result<BTreeMap<i64, Decimal>, crate::StoreError> {
+        Ok(BTreeMap::new())
+    }
+
     async fn latest_adjusted_price_observed_at(
         &self,
         _type_ids: &[i64],

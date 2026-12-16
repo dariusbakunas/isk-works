@@ -157,6 +157,7 @@ async fn failed_adjusted_price_refresh_preserves_the_last_dataset(pool: PgPool) 
             &[iskworks_core::AdjustedPrice {
                 type_id: 34,
                 adjusted_price: Decimal::new(425, 2),
+                average_price: None,
             }],
             observed_at,
             observed_at + chrono::Duration::hours(6),
@@ -690,5 +691,52 @@ async fn science_cost_indices_are_stored_and_read_per_activity(pool: PgPool) {
             .await
             .unwrap(),
         Some((Decimal::new(979, 4), at))
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+async fn saved_prices_read_back_their_latest_average_price(pool: PgPool) {
+    let repository = PgEsiRepository::new(pool);
+    let now = crate::db_now();
+    let price = |type_id, adjusted, average: Option<i64>| iskworks_core::AdjustedPrice {
+        type_id,
+        adjusted_price: Decimal::new(adjusted, 2),
+        average_price: average.map(|value| Decimal::new(value, 2)),
+    };
+    repository
+        .save_adjusted_prices(
+            &[price(34, 400, Some(410)), price(35, 800, Some(820))],
+            now - chrono::Duration::hours(6),
+            now - chrono::Duration::minutes(1),
+            Some("older"),
+        )
+        .await
+        .unwrap();
+    repository
+        .save_adjusted_prices(
+            &[price(34, 425, Some(430)), price(35, 850, None)],
+            now,
+            now + chrono::Duration::hours(6),
+            Some("newer"),
+        )
+        .await
+        .unwrap();
+
+    let averages = repository
+        .latest_average_prices(&[34, 35, 36])
+        .await
+        .unwrap();
+    assert_eq!(averages.get(&34), Some(&Decimal::new(430, 2)));
+    // The newest batch has no average for 35: absent, not the older one.
+    assert_eq!(averages.get(&35), None);
+    assert_eq!(averages.get(&36), None);
+    assert_eq!(
+        repository
+            .latest_adjusted_prices(&[35], now)
+            .await
+            .unwrap()
+            .get(&35),
+        Some(&Decimal::new(850, 2))
     );
 }

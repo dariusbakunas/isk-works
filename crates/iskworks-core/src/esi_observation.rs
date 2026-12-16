@@ -131,6 +131,9 @@ pub struct EveEntityName {
 pub struct AdjustedPrice {
     pub type_id: i64,
     pub adjusted_price: Decimal,
+    /// ESI's `average_price`: the "estimated price" the game client shows
+    /// on contracts. Absent for types ESI doesn't average.
+    pub average_price: Option<Decimal>,
 }
 
 /// One row of `GET /characters/{id}/industry/jobs/?include_completed=true`:

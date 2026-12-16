@@ -271,6 +271,7 @@ fn price(type_id: i64) -> AdjustedPrice {
     AdjustedPrice {
         type_id,
         adjusted_price: Decimal::ONE,
+        average_price: None,
     }
 }
 

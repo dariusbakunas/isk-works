@@ -342,6 +342,7 @@ async fn empty_market_and_system_polls_make_no_esi_request(pool: sqlx::PgPool) {
             &[iskworks_esi::AdjustedPrice {
                 type_id: 34,
                 adjusted_price: rust_decimal::Decimal::ONE,
+                average_price: None,
             }],
             now,
             now + chrono::Duration::hours(6),

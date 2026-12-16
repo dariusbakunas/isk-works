@@ -41,6 +41,40 @@ impl iskworks_core::AdjustedPriceRepository for PgEsiRepository {
         Ok(rows.into_iter().collect())
     }
 
+    async fn latest_average_prices(
+        &self,
+        type_ids: &[i64],
+    ) -> Result<std::collections::BTreeMap<i64, Decimal>, StoreError> {
+        let ids = type_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        // The newest observation per type only: an average the newest batch
+        // dropped is gone, not replaced by an older one.
+        let rows = sqlx::query_as::<_, (i64, Decimal)>(
+            r#"
+            SELECT type_id, average_price
+            FROM (
+              SELECT DISTINCT ON (type_id) type_id, average_price
+              FROM industry_adjusted_price_observations
+              WHERE type_id = ANY($1)
+              ORDER BY type_id, observed_at DESC
+            ) latest
+            WHERE average_price IS NOT NULL
+        "#,
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(rows.into_iter().collect())
+    }
+
     async fn latest_adjusted_price_observed_at(
         &self,
         type_ids: &[i64],
@@ -632,14 +666,15 @@ impl EvidenceRefreshRepository for PgEsiRepository {
         for price in prices {
             sqlx::query(
                 r#"INSERT INTO industry_adjusted_price_observations
-                   (id,type_id,adjusted_price,observed_at,expires_at,etag,
+                   (id,type_id,adjusted_price,average_price,observed_at,expires_at,etag,
                     source_checksum,source_url)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                    ON CONFLICT (type_id,observed_at,source_checksum) DO NOTHING"#,
             )
             .bind(Uuid::new_v4())
             .bind(price.type_id)
             .bind(price.adjusted_price)
+            .bind(price.average_price)
             .bind(observed_at)
             .bind(next_refresh_at)
             .bind(etag)
@@ -726,12 +761,13 @@ impl EvidenceRefreshRepository for PgEsiRepository {
         for chunk in prices.chunks(4_000) {
             let mut query = QueryBuilder::new(
                 "INSERT INTO industry_adjusted_price_observations \
-                 (id, type_id, adjusted_price, observed_at, expires_at, etag, source_checksum, source_url) ",
+                 (id, type_id, adjusted_price, average_price, observed_at, expires_at, etag, source_checksum, source_url) ",
             );
             query.push_values(chunk, |mut row, price| {
                 row.push_bind(Uuid::new_v4())
                     .push_bind(price.type_id)
                     .push_bind(price.adjusted_price)
+                    .push_bind(price.average_price)
                     .push_bind(observed_at)
                     .push_bind(expires_at)
                     .push_bind(etag)

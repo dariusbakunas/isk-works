@@ -2367,10 +2367,12 @@ async fn adjusted_prices_fall_back_to_one_saved_esi_fetch() {
             iskworks_core::AdjustedPrice {
                 type_id: stored,
                 adjusted_price: Decimal::new(5, 0),
+                average_price: None,
             },
             iskworks_core::AdjustedPrice {
                 type_id: fetched,
                 adjusted_price: Decimal::new(7, 0),
+                average_price: None,
             },
         ],
         expires,

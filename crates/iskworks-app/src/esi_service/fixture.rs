@@ -201,18 +201,22 @@ impl EsiTransport for FixtureEsiTransport {
                 iskworks_esi::AdjustedPrice {
                     type_id: 34,
                     adjusted_price: "3.689123456".parse().expect("fixture adjusted price"),
+                    average_price: None,
                 },
                 iskworks_esi::AdjustedPrice {
                     type_id: 35,
                     adjusted_price: "11.25".parse().expect("fixture adjusted price"),
+                    average_price: None,
                 },
                 iskworks_esi::AdjustedPrice {
                     type_id: 36,
                     adjusted_price: "68.5".parse().expect("fixture adjusted price"),
+                    average_price: None,
                 },
                 iskworks_esi::AdjustedPrice {
                     type_id: 37,
                     adjusted_price: "125.75".parse().expect("fixture adjusted price"),
+                    average_price: None,
                 },
             ],
             not_modified: false,
