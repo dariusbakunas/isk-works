@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import type { IndustryJob } from "../../../api/characters";
 import type { TicketSummary } from "../../../api/industry";
 import { AcquisitionRecordingForm } from "./acquisition-recording-form";
+import { InventionRecordingForm } from "./invention-recording-form";
 import { ProductionRecordingForm } from "./production-recording-form";
 import { recordingTerms } from "./recording-meta";
 
@@ -47,7 +48,9 @@ export function RecordOutcomeDialog({
             {ticket.displayId} · {ticket.capturedName}
           </p>
         </div>
-        {isProduction ? (
+        {ticket.kind === "invention" ? (
+          <InventionRecordingForm jobs={jobs} onCancel={onClose} onRecorded={onRecorded} ticket={ticket} />
+        ) : isProduction ? (
           <ProductionRecordingForm jobs={jobs} onCancel={onClose} onRecorded={onRecorded} ticket={ticket} />
         ) : (
           <AcquisitionRecordingForm onCancel={onClose} onRecorded={onRecorded} ticket={ticket} />

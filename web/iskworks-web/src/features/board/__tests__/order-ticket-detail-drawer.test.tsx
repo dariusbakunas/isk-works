@@ -1102,6 +1102,15 @@ describe("OrderTicketDetailDrawer for an invention ticket", () => {
     expect(screen.getByRole("button", { name: "Record invention" })).toBeInTheDocument();
   });
 
+  it("Record invention opens the invention form", async () => {
+    const user = userEvent.setup();
+    render(<OrderTicketDetailDrawer onClose={() => {}} ticket={inventionTicketFixture()} />);
+
+    await user.click(screen.getByRole("button", { name: "Record invention" }));
+
+    expect(screen.getByRole("form", { name: "Record invention" })).toBeInTheDocument();
+  });
+
   it("lists its jobs with the copies each yielded", () => {
     render(
       <OrderTicketDetailDrawer
