@@ -223,6 +223,34 @@ pub trait EsiTransport: Send + Sync {
         let _ = (access_token, character_id);
         Err(EsiError::PermanentFailure)
     }
+    /// One page (1-based) of a region's outstanding public contracts, 1000
+    /// per page. `metadata.pages` gives the count. No token.
+    async fn public_contracts(
+        &self,
+        region_id: i64,
+        page: u32,
+    ) -> Result<EsiResponse<PublicContractObservation>, EsiError> {
+        let _ = (region_id, page);
+        Err(EsiError::PermanentFailure)
+    }
+    /// One page (1-based) of a public contract's items. Never call it for a
+    /// courier: that answers `400` and costs error budget. No token.
+    async fn public_contract_items(
+        &self,
+        contract_id: i64,
+        page: u32,
+    ) -> Result<PublicContractItems, EsiError> {
+        let _ = (contract_id, page);
+        Err(EsiError::PermanentFailure)
+    }
+    /// The bids on a public auction. No token.
+    async fn public_contract_bids(
+        &self,
+        contract_id: i64,
+    ) -> Result<EsiResponse<PublicContractBidObservation>, EsiError> {
+        let _ = contract_id;
+        Err(EsiError::PermanentFailure)
+    }
     /// One page of the character's contracts (1-based `page`): the last 30
     /// days, plus any still in progress. `metadata.pages` gives the count.
     async fn character_contracts(

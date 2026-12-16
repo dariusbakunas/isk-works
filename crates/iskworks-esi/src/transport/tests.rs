@@ -2343,3 +2343,233 @@ async fn character_contract_items_and_bids_use_their_routes() {
     assert_eq!(items.records[0].quantity, 20);
     assert_eq!(bids.records[0].bid_id, 9);
 }
+
+/// Answers one request with `status` (e.g. `"204 No Content"`), `headers`
+/// and `body`, and hands back the request line it received.
+async fn serve_once(
+    status: &'static str,
+    headers: &'static str,
+    body: String,
+) -> (String, tokio::task::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = vec![0_u8; 4096];
+        let read = socket.read(&mut request).await.unwrap();
+        let request = String::from_utf8(request[..read].to_vec()).unwrap();
+        let response = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{headers}connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+        request.lines().next().unwrap_or_default().to_string()
+    });
+    (format!("http://{address}"), server)
+}
+
+#[test]
+fn public_contracts_parse_exchanges_auctions_and_couriers() {
+    let exchange = parse_public_contract(serde_json::json!({
+        "contract_id": 803_065_142_i64,
+        "type": "item_exchange",
+        "issuer_id": 2_119_000_001_i64,
+        "issuer_corporation_id": 98_000_001,
+        "for_corporation": false,
+        "title": "  ",
+        "date_issued": "2026-12-15T10:00:00Z",
+        "date_expired": "2027-01-12T10:00:00Z",
+        "start_location_id": 60_003_760,
+        "end_location_id": 60_003_760,
+        "price": 342000000.0,
+        "buyout": 0.0,
+        "reward": 0.0,
+        "collateral": 0.0,
+        "volume": 101000.0
+    }))
+    .unwrap();
+    assert_eq!(exchange.contract_type, "item_exchange");
+    assert_eq!(exchange.title, None);
+    assert_eq!(exchange.price, Some(Decimal::from(342_000_000)));
+    assert_eq!(exchange.days_to_complete, None);
+
+    let auction = parse_public_contract(serde_json::json!({
+        "contract_id": 1,
+        "type": "auction",
+        "issuer_id": 2,
+        "issuer_corporation_id": 3,
+        "for_corporation": true,
+        "title": "Rare BPC",
+        "date_issued": "2026-12-15T10:00:00Z",
+        "date_expired": "2026-12-22T10:00:00Z",
+        "price": 10000000.0,
+        "buyout": 50000000.0
+    }))
+    .unwrap();
+    assert!(auction.for_corporation);
+    assert_eq!(auction.buyout, Some(Decimal::from(50_000_000)));
+
+    let courier = parse_public_contract(serde_json::json!({
+        "contract_id": 2,
+        "type": "courier",
+        "issuer_id": 2,
+        "issuer_corporation_id": 3,
+        "date_issued": "2026-12-15T10:00:00Z",
+        "date_expired": "2026-12-22T10:00:00Z",
+        "days_to_complete": 3,
+        "start_location_id": 60_008_494,
+        "end_location_id": 60_003_760,
+        "reward": 6500000.0,
+        "collateral": 450000000.0,
+        "volume": 8900.0
+    }))
+    .unwrap();
+    assert_eq!(courier.days_to_complete, Some(3));
+    assert_eq!(courier.end_location_id, Some(60_003_760));
+}
+
+#[test]
+fn public_contract_items_keep_blueprint_attributes_and_asked_for_lines() {
+    let bpc = parse_public_contract_item(serde_json::json!({
+        "record_id": 1, "type_id": 12006, "quantity": 1, "is_included": true,
+        "item_id": 1_051_000_000_001_i64, "is_blueprint_copy": true,
+        "material_efficiency": 10, "time_efficiency": 20, "runs": 5
+    }))
+    .unwrap();
+    assert_eq!(bpc.is_blueprint_copy, Some(true));
+    assert_eq!(
+        (bpc.material_efficiency, bpc.time_efficiency, bpc.runs),
+        (Some(10), Some(20), Some(5))
+    );
+
+    let bpo = parse_public_contract_item(serde_json::json!({
+        "record_id": 2, "type_id": 12006, "quantity": 1, "is_included": true,
+        "material_efficiency": 10, "time_efficiency": 20, "runs": -1
+    }))
+    .unwrap();
+    assert_eq!(bpo.is_blueprint_copy, None);
+    assert_eq!(bpo.runs, Some(-1));
+
+    let wanted = parse_public_contract_item(serde_json::json!({
+        "record_id": 3, "type_id": 626, "quantity": 2, "is_included": false
+    }))
+    .unwrap();
+    assert!(!wanted.is_included);
+    assert_eq!(wanted.material_efficiency, None);
+
+    assert_eq!(
+        parse_public_contract_item(
+            serde_json::json!({ "record_id": 4, "type_id": 34, "quantity": 1 })
+        ),
+        Err(EsiError::InvalidResponse)
+    );
+}
+
+#[tokio::test]
+async fn public_contracts_read_a_page_and_its_page_count() {
+    let body = serde_json::json!([{
+        "contract_id": 7, "type": "item_exchange", "issuer_id": 1, "issuer_corporation_id": 2,
+        "for_corporation": false, "date_issued": "2026-12-15T10:00:00Z",
+        "date_expired": "2027-01-12T10:00:00Z", "start_location_id": 60_003_760,
+        "end_location_id": 60_003_760, "price": 1.0, "volume": 1.0
+    }])
+    .to_string();
+    let (base, server) = serve_once("200 OK", "x-pages: 33\r\n", body).await;
+
+    let response = HttpEsiTransport::public(base)
+        .public_contracts(10_000_002, 2)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        server.await.unwrap(),
+        "GET /latest/contracts/public/10000002/?page=2 HTTP/1.1"
+    );
+    assert_eq!(response.metadata.pages, Some(33));
+    assert_eq!(response.records[0].contract_id, 7);
+}
+
+#[tokio::test]
+async fn public_contract_items_read_items() {
+    let body = serde_json::json!([{
+        "record_id": 1, "type_id": 12005, "quantity": 1, "is_included": true
+    }])
+    .to_string();
+    let (base, server) = serve_once("200 OK", "x-pages: 1\r\n", body).await;
+
+    let items = HttpEsiTransport::public(base)
+        .public_contract_items(803_065_142, 1)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        server.await.unwrap(),
+        "GET /latest/contracts/public/items/803065142/?page=1 HTTP/1.1"
+    );
+    let PublicContractItems::Items(response) = items else {
+        panic!("expected items, got {items:?}");
+    };
+    assert_eq!(response.records[0].type_id, 12005);
+}
+
+#[tokio::test]
+async fn a_gone_public_contract_answers_no_content() {
+    let (base, server) = serve_once("204 No Content", "", String::new()).await;
+    let items = HttpEsiTransport::public(base)
+        .public_contract_items(1, 1)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(items, PublicContractItems::Gone);
+}
+
+#[tokio::test]
+async fn a_courier_s_items_are_not_an_item_contract_rather_than_an_error() {
+    let body =
+        serde_json::json!({ "error": "Contract is not an item exchange or auction" }).to_string();
+    let (base, server) =
+        serve_once("400 Bad Request", "x-esi-error-limit-remain: 99\r\n", body).await;
+    let items = HttpEsiTransport::public(base)
+        .public_contract_items(2, 1)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(items, PublicContractItems::NotItemContract);
+}
+
+#[tokio::test]
+async fn public_contract_items_server_errors_stay_temporary() {
+    let (base, server) = serve_once("503 Service Unavailable", "", String::new()).await;
+    let error = HttpEsiTransport::public(base)
+        .public_contract_items(3, 1)
+        .await
+        .unwrap_err();
+    server.await.unwrap();
+    assert_eq!(error, EsiError::TemporaryFailure);
+}
+
+#[tokio::test]
+async fn public_contract_bids_read_bids_and_an_empty_auction() {
+    let body = serde_json::json!([{
+        "bid_id": 9, "amount": 12500000.0, "date_bid": "2026-12-16T08:00:00Z"
+    }])
+    .to_string();
+    let (base, server) = serve_once("200 OK", "", body).await;
+    let bids = HttpEsiTransport::public(base)
+        .public_contract_bids(5)
+        .await
+        .unwrap();
+    assert_eq!(
+        server.await.unwrap(),
+        "GET /latest/contracts/public/bids/5/ HTTP/1.1"
+    );
+    assert_eq!(bids.records[0].amount, Decimal::from(12_500_000));
+
+    let (base, server) = serve_once("204 No Content", "", String::new()).await;
+    let none = HttpEsiTransport::public(base)
+        .public_contract_bids(6)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert!(none.records.is_empty());
+}
