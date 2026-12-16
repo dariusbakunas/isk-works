@@ -245,6 +245,18 @@ impl From<iskworks_app::PiPlannerError> for ApiError {
     }
 }
 
+impl From<iskworks_app::ContractsError> for ApiError {
+    fn from(value: iskworks_app::ContractsError) -> Self {
+        match value {
+            iskworks_app::ContractsError::Market(error) => Self::Market(error),
+            iskworks_app::ContractsError::Inventory(error) => Self::Inventory(error),
+            iskworks_app::ContractsError::Store(error) => Self::Store(error),
+            iskworks_app::ContractsError::Sde(error) => error.into(),
+            iskworks_app::ContractsError::NotFound(_) => Self::NotFound,
+        }
+    }
+}
+
 impl From<iskworks_app::MarketOrdersError> for ApiError {
     fn from(value: iskworks_app::MarketOrdersError) -> Self {
         match value {
