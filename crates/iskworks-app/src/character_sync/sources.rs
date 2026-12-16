@@ -4,6 +4,7 @@
 mod assets;
 mod calendar;
 mod character_info;
+mod contracts;
 mod industry_jobs;
 mod location;
 mod market_orders;

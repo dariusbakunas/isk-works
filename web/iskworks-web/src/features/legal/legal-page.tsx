@@ -17,6 +17,7 @@ const ESI_SCOPE_PURPOSES: { scope: string; purpose: string }[] = [
   { scope: "Planets", purpose: "the Planetary Interaction page" },
   { scope: "Calendar", purpose: "showing your in-game calendar events on the Calendar (read only)" },
   { scope: "Market orders", purpose: "checking whether your buy and sell orders are still the best price (read only)" },
+  { scope: "Contracts", purpose: "showing your characters' contracts, their items and bids (read only)" },
   { scope: "Location", purpose: "showing where a character currently is" },
 ];
 

@@ -76,7 +76,8 @@ export type CharacterSourceKind =
   | "walletTransactions"
   | "planets"
   | "calendar"
-  | "marketOrders";
+  | "marketOrders"
+  | "contracts";
 export type SourceRefreshState = "missing" | "current" | "refreshing" | "failed";
 
 export interface CharacterSourceDetail {

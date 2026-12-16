@@ -24,7 +24,7 @@ This page explains how.
 |---|---|
 | Location | 10 min |
 | Your market orders | 20 min |
-| Wallet balance | 15 min |
+| Wallet balance, your contracts | 15 min |
 | Wallet transactions / journal, industry jobs, planets, calendar events | 30 min |
 | Skills, assets, blueprints | 60 min |
 | Public character info | 24 h |
@@ -33,7 +33,7 @@ This page explains how.
 None of these intervals is shorter than ESI's own cache time for that data. A
 manual "sync now" is limited to once a minute per character.
 
-Planets, calendar events and market orders use optional scopes: a character
+Planets, calendar events, market orders and contracts use optional scopes: a character
 that doesn't grant them still connects, and only that feature is missing. Calendar events are read
 from `/characters/{id}/calendar/` (50 per page, paged with `from_event`). An
 event's details (`/calendar/{event_id}/`) are fetched only when ISK Works hasn't
@@ -41,6 +41,17 @@ stored that event yet, or its date, title or importance changed. ISK Works never
 reads attendee lists and never responds to events. Market orders are read from
 `/characters/{id}/orders/` (one request per character, every 20 minutes to match
 ESI's cache); ISK Works never places, changes or cancels orders.
+
+Contracts are read from `/characters/{id}/contracts/` (every page, every 15
+minutes; ESI returns the last 30 days plus anything still in progress). ISK
+Works then reads the bids on the character's outstanding auctions
+(`/characters/{id}/contracts/{contract_id}/bids/`) and, once per contract, the
+items of item exchanges and auctions
+(`/characters/{id}/contracts/{contract_id}/items/`): at most 100 a sync, newest
+first, with failed fetches retried after a growing delay and given up after 5
+tries. Courier contracts' items are never requested. A rate-limit or error-limit
+response stops the sync's remaining contract requests until the next sync. ISK
+Works never creates, accepts or changes contracts.
 
 Each skills refresh reads `/characters/{id}/skills/`, plus
 `/characters/{id}/attributes/` (same scope, used for training times) and, when
