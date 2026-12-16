@@ -12,6 +12,7 @@ import {
 import { InlineAlert } from "../../components/primitives";
 import { IndustryJobRow } from "../characters/character-industry-tab";
 import { apiMessage } from "../../api/api-error";
+import { inventionJobOutcome } from "./invention-ticket";
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-[10px] font-semibold uppercase tracking-wide text-muted">{children}</h3>;
@@ -41,6 +42,8 @@ export function TicketJobsSection({
   const [choices, setChoices] = useState<Choices>({ status: "closed" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const isInvention = ticket.kind === "invention";
+  const outcome = isInvention ? inventionJobOutcome(jobs) : null;
 
   async function openChoices() {
     setError("");
@@ -95,16 +98,26 @@ export function TicketJobsSection({
               key={job.jobId}
               nowMs={nowMs}
               trailing={
-                <button
-                  aria-label="Unlink job"
-                  className="shrink-0 text-muted hover:text-foreground disabled:opacity-50"
-                  disabled={busy}
-                  onClick={() => void change(() => unlinkTicketJob(ticket.id, job.jobId))}
-                  title="Unlink job -- it won't be matched to this ticket again"
-                  type="button"
-                >
-                  <X aria-hidden="true" className="h-3 w-3" />
-                </button>
+                <>
+                  {isInvention && job.successfulRuns != null ? (
+                    <span
+                      className="shrink-0 font-mono text-[10px] tabular-nums text-foreground"
+                      title={`${job.successfulRuns} of ${job.runs} attempts succeeded`}
+                    >
+                      {job.successfulRuns.toLocaleString()} of {job.runs.toLocaleString()}
+                    </span>
+                  ) : null}
+                  <button
+                    aria-label="Unlink job"
+                    className="shrink-0 text-muted hover:text-foreground disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => void change(() => unlinkTicketJob(ticket.id, job.jobId))}
+                    title="Unlink job -- it won't be matched to this ticket again"
+                    type="button"
+                  >
+                    <X aria-hidden="true" className="h-3 w-3" />
+                  </button>
+                </>
               }
             />
           ))}
@@ -112,6 +125,12 @@ export function TicketJobsSection({
       ) : (
         <p className="text-[11px] text-muted">No jobs linked.</p>
       )}
+      {isInvention && jobs.length > 0 ? (
+        <p className="text-[11px] text-muted">
+          {(outcome?.attempts ?? 0).toLocaleString()} attempts finished · {(outcome?.copies ?? 0).toLocaleString()}{" "}
+          {outcome?.copies === 1 ? "copy" : "copies"}
+        </p>
+      ) : null}
 
       {choices.status === "needsAssignee" ? (
         <p className="text-[11px] text-muted">Assign the ticket to link its jobs.</p>

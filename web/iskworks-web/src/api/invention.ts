@@ -1,5 +1,5 @@
 import { json, request } from "./industry/request";
-import type { MarketScope } from "./industry";
+import type { MarketScope, Ticket } from "./industry";
 
 // Mirrors `routes/invention.rs`: inventable products and the decryptor
 // comparison quote. Both are reads; nothing is saved.
@@ -163,4 +163,20 @@ export function searchInventableProducts(query: string, signal?: AbortSignal): P
 
 export function quoteInvention(command: InventionQuoteCommand, signal?: AbortSignal): Promise<InventionQuoteResponse> {
   return request("/api/invention/quote", { ...json("POST", command), signal });
+}
+
+export interface CreateInventionTicketCommand {
+  /** The inputs the page quoted with; the server quotes again and freezes
+   * the option, so the client never sends figures. */
+  quote: InventionQuoteCommand;
+  /** Absent for "no decryptor". */
+  decryptorTypeId?: number;
+  /** 1 to 10,000. */
+  attempts: number;
+  notes?: string;
+  assigneeCharacterId?: string;
+}
+
+export function createInventionTicket(command: CreateInventionTicketCommand): Promise<Ticket> {
+  return request("/api/invention/tickets", json("POST", command));
 }

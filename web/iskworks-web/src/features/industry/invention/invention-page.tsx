@@ -31,6 +31,7 @@ import {
   type InventionSort,
   type SortOrder,
 } from "./invention-format";
+import { CreateInventionTicket } from "./create-invention-ticket";
 import { InventionInspector } from "./invention-inspector";
 import {
   DEFAULT_VIEW,
@@ -328,7 +329,17 @@ export function InventionPage() {
         )}
       </div>
       {quote && selected ? (
-        <InventionInspector onClose={() => update({ selected: null })} option={selected} quote={quote} />
+        <InventionInspector onClose={() => update({ selected: null })} option={selected} quote={quote}>
+          {command ? (
+            <CreateInventionTicket
+              characters={roster}
+              command={command}
+              defaultAssigneeId={choices.characterId ?? null}
+              key={`${optionKey(selected)}:${JSON.stringify(command)}`}
+              option={selected}
+            />
+          ) : null}
+        </InventionInspector>
       ) : null}
     </section>
   );

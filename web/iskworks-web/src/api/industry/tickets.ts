@@ -4,6 +4,7 @@ import type { FacilityProfile, InstallationCostBreakdown } from "./facilities";
 import type { RequirementKind } from "./orders";
 import { json, request } from "./request";
 import type { Money } from "./shared";
+import type { InventedCopy } from "../invention";
 import type { TicketInventoryRecording, TicketRecordingSummary } from "./ticket-recording";
 
 // The order::Ticket domain -- a standalone execution work item. Its
@@ -11,7 +12,7 @@ import type { TicketInventoryRecording, TicketRecordingSummary } from "./ticket-
 // contributes to) still go through a join, independent of `orderId`
 // below, which answers a narrower question: explicit organizational Epic
 // membership -- optional, and never inferred from fulfillment links.
-export type TicketKind = "acquisition" | "manufacturing" | "reaction" | "generic";
+export type TicketKind = "acquisition" | "manufacturing" | "reaction" | "generic" | "invention";
 // Purely organizational, purely user-controlled -- every transition is
 // legal in both directions. Dependency state is a separate, derived
 // concept (`TicketSummary.blockedBy`); a ticket can be `inProgress` with
@@ -29,6 +30,31 @@ export interface TaskExecutionSnapshot {
   durationSeconds: number | null;
   installationCost: InstallationCostBreakdown | null;
   materialValue: Money | null;
+}
+
+// The Invention page option an Invention ticket was created from, frozen
+// at creation (mirrors `InventionTicketSnapshot`). Costs are per attempt
+// unless named otherwise, and `null` where a price or index was missing.
+export interface InventionTicketSnapshot {
+  sourceBlueprintTypeId: number;
+  sourceBlueprintName: string;
+  productTypeId: number;
+  productName: string;
+  /** `null` for "no decryptor". */
+  decryptor: { typeId: number; name: string; unitPrice: Money | null } | null;
+  /** A fraction, e.g. "0.697". */
+  chance: string;
+  copy: InventedCopy;
+  materials: { typeId: number; typeName: string; quantityPerAttempt: number; unitPrice: Money | null }[];
+  jobFee: Money | null;
+  /** One run of the Tech I blueprint copy. */
+  copyCost: Money | null;
+  attemptCost: Money | null;
+  costPerCopy: Money | null;
+  inventionFacilityId: string | null;
+  inventionFacilityName: string | null;
+  /** One attempt. */
+  durationSeconds: number | null;
 }
 
 export interface Ticket {
@@ -106,6 +132,9 @@ export interface Ticket {
   operations?: TicketOperation[];
   // On a canceled member of a combined ticket: the combined ticket.
   mergedIntoTicketId?: string | null;
+  // Set only on an `invention` ticket, whose `typeId` is the invented
+  // blueprint and `quantity` the attempts. Optional so fixtures may omit it.
+  inventionSnapshot?: InventionTicketSnapshot | null;
 }
 
 export interface TicketOperation {

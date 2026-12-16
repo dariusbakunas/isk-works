@@ -47,6 +47,7 @@ const VALID_TICKET_KINDS: ReadonlySet<string> = new Set<TicketKind>([
   "acquisition",
   "manufacturing",
   "reaction",
+  "invention",
 ]);
 
 export function parseBoardFiltersFromParams(params: URLSearchParams): BoardFilterState {
@@ -227,4 +228,5 @@ export const TICKET_TYPE_FILTER_OPTIONS: { value: TicketKind | ""; label: string
   { value: "acquisition", label: "Acquisition" },
   { value: "manufacturing", label: "Manufacturing" },
   { value: "reaction", label: "Reaction" },
+  { value: "invention", label: "Invention" },
 ];

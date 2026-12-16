@@ -209,12 +209,23 @@ An option of a quote can become a Board ticket of kind `invention`.
   `originalCost`, `originalRuns`, `costPerRun`, `remainingValue`
   (cost per run times the runs left) and the ticket. A recording lists
   `invention.copiesAttached`. Build plans do not use the cost yet.
+- **On the web.** The Board shows an Invention ticket's attempts,
+  decryptor and copy on its card, with the copies its finished jobs
+  yielded; its inspector shows the frozen plan, each job's outcome and
+  each recording's copies and cost. **Record invention** starts from the
+  finished jobs not yet recorded (attempts, copies, fees shared per
+  attempt), lists the decryptors from a quote of the product and previews
+  before recording. Blueprints shows the cost left on an invented copy in
+  a Cost column and its inspector.
 
 ## Page
 
 **Invention** (`/invention`, `features/industry/invention/`) is a
-calculator: it has no save, record or "add to plan" action. The page does
-not offer ticket creation yet.
+calculator with one action: an option's details end in **Create ticket**,
+which sends the page's quote inputs, the option's decryptor, the attempts
+(the 90% figure by default) and an assignee (the page's character by
+default) to `POST /api/invention/tickets`, then links the new ticket on
+the Board. An option without a price can't become a ticket.
 
 - Inputs live in the URL (`product`, `char`, `skills`, `inv`, `mfg`, `runs`,
   `option`), so a comparison can be bookmarked. A picker left alone takes a

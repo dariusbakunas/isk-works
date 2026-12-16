@@ -2,6 +2,7 @@ import type { InventoryBalance } from "../inventory";
 import { ApiError, type ApiErrorBody } from "../workspace";
 import { json, request } from "./request";
 import type { Money } from "./shared";
+import type { InventedCopy } from "../invention";
 
 // Derived accounting/execution state from a ticket's explicit inventory
 // recordings -- orthogonal to workflow `status` (a `complete` ticket may
@@ -26,7 +27,7 @@ export interface TicketRecordingSummary {
 export interface TicketInventoryRecording {
   id: string;
   ticketId: string;
-  kind: "acquisition" | "production";
+  kind: "acquisition" | "production" | "invention";
   recordedQuantity: number | null;
   runsCompleted: number | null;
   installationCost: Money | null;
@@ -38,6 +39,22 @@ export interface TicketInventoryRecording {
   revertedAt: string | null;
   status: "recorded" | "reversed";
   effects: TicketInventoryEffect[];
+  // Set only on an `invention` recording, whose `runsCompleted` is the
+  // attempts and `installationCost` the job fees.
+  invention?: InventionRecordingDetail | null;
+}
+
+export interface InventionRecordingDetail {
+  successfulAttempts: number;
+  /** `null` for "no decryptor". */
+  decryptorTypeId: number | null;
+  otherCost: Money;
+  /** Consumed inputs + job fees + other cost. */
+  totalCost: Money;
+  /** The whole cost when nothing succeeded, else "0". */
+  writtenOffCost: Money;
+  /** Copies found among the synced blueprints that carry their cost. */
+  copiesAttached: number;
 }
 
 export interface TicketInventoryEffect {
@@ -127,6 +144,41 @@ export function recordTicketProduction(
   },
 ): Promise<RecordProductionResponse> {
   return request(`/api/tickets/${ticketId}/record-production`, json("POST", body));
+}
+
+// An Invention ticket's outcome. The server works out what was consumed
+// (the snapshot's datacores per attempt, one `decryptorTypeId` per attempt)
+// and the copy; the client sends counts and costs only. Idempotent on
+// `idempotencyKey`; inputs come from free stock only.
+export interface RecordInventionBody {
+  idempotencyKey: string;
+  attempts: number;
+  succeeded: number;
+  decryptorTypeId?: number;
+  jobFees: string;
+  otherCost?: string;
+  note?: string;
+}
+
+export interface InventionRecordingPreview {
+  /** The datacores and decryptor leaving inventory. */
+  lines: RecordingPreviewLine[];
+  copy: InventedCopy;
+  totalCost: Money;
+  /** `null` when nothing succeeded. */
+  costPerCopy: Money | null;
+  writtenOffCost: Money;
+}
+
+export function previewTicketInvention(ticketId: string, body: RecordInventionBody): Promise<InventionRecordingPreview> {
+  return request(`/api/tickets/${ticketId}/record-invention/preview`, json("POST", body));
+}
+
+export function recordTicketInvention(
+  ticketId: string,
+  body: RecordInventionBody,
+): Promise<{ recording: TicketInventoryRecording; summary: TicketRecordingSummary }> {
+  return request(`/api/tickets/${ticketId}/record-invention`, json("POST", body));
 }
 
 export interface ReservationHolderView {

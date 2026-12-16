@@ -46,6 +46,20 @@ export interface BlueprintLibraryRow {
   locationFlag: string;
   observedAt: string;
   usedByBuilds: BlueprintLibraryBuildRef[];
+  /** What an invented copy cost, from the Invention ticket that recorded
+   * it; absent for originals and copies with no recorded cost. */
+  cost?: BlueprintCopyCost | null;
+}
+
+export interface BlueprintCopyCost {
+  /** The copy's share of its invention batch. */
+  originalCost: string;
+  originalRuns: number;
+  costPerRun: string;
+  /** Cost per run times the runs left. */
+  remainingValue: string;
+  ticketId: string;
+  ticketDisplayId: string;
 }
 
 export interface BlueprintLibrarySummary {

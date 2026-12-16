@@ -10,6 +10,7 @@ import { recordingStateMeta } from "./recording/recording-meta";
 import { isTicketDraggable, TICKET_DRAG_MIME } from "./ticket-drag";
 import type { TicketJobSummary } from "./ticket-job-progress";
 import { groupBlockersByType } from "./blockers";
+import { formatCopy, formatSuccessRate, type InventionJobOutcome } from "./invention-ticket";
 import { isBatchableOrderTicket } from "./ticket-selection";
 import { ACTIVE_CARD_CLASS, useScrollIntoViewWhenActive } from "./active-card";
 
@@ -20,15 +21,15 @@ import { ACTIVE_CARD_CLASS, useScrollIntoViewWhenActive } from "./active-card";
 // compact row, where the counts live in the tooltip.
 function RecordingIndicator({
   recording,
-  isProduction,
+  unit,
   glyphOnly = false,
 }: {
   recording: TicketRecordingSummary;
-  isProduction: boolean;
+  /** " runs", " attempts", or "" for item quantities. */
+  unit: string;
   glyphOnly?: boolean;
 }) {
   const meta = recordingStateMeta[recording.state];
-  const unit = isProduction ? " runs" : "";
   return (
     <span
       className="flex shrink-0 items-center gap-1 text-[10px] text-muted"
@@ -51,11 +52,11 @@ function RecordingIndicator({
 // drawn without adding card height: a 2px strip along the card's bottom
 // edge plus a remaining-time label in the existing meta row. Display only
 // -- it never moves the card between lanes.
-function jobProgressTitle(summary: TicketJobSummary, requestedRuns: number | null): string {
+function jobProgressTitle(summary: TicketJobSummary, requestedRuns: number | null, unit: string): string {
   const jobs = `${summary.jobCount} ESI job${summary.jobCount === 1 ? "" : "s"}`;
   const runs =
     requestedRuns !== null && summary.jobRuns < requestedRuns
-      ? ` · ${summary.jobRuns.toLocaleString()} of ${requestedRuns.toLocaleString()} runs started`
+      ? ` · ${summary.jobRuns.toLocaleString()} of ${requestedRuns.toLocaleString()}${unit} started`
       : "";
   return `${jobs}${runs} · ${summary.percent}% · ${summary.label}`;
 }
@@ -113,6 +114,7 @@ export function OrderTicketCard({
   ticket,
   assignee,
   jobProgress = null,
+  inventionOutcome = null,
   selectable = false,
   selectionEnabled,
   selected = false,
@@ -131,6 +133,8 @@ export function OrderTicketCard({
   /** The assignee's ESI job(s) matched to this ticket, summarized at the
    * Board's current tick. `null` when nothing is matched. */
   jobProgress?: TicketJobSummary | null;
+  /** An Invention ticket's finished jobs: attempts and copies. */
+  inventionOutcome?: InventionJobOutcome | null;
   selectable?: boolean;
   /** Whether this card's checkbox is enabled in selection mode -- the
    * Board decides from what is already selected (see ticket-selection.ts).
@@ -161,7 +165,16 @@ export function OrderTicketCard({
   const remainingBlockers = blockers.length - 1;
   const isBatched = ticket.acquisitionRunId !== null;
   const isProduction = ticket.kind === "manufacturing" || ticket.kind === "reaction";
-  const quantity = ticket.kind !== "generic" ? `×${(ticket.quantity ?? 0).toLocaleString()}` : null;
+  const isInvention = ticket.kind === "invention";
+  // Runs for production, attempts for invention: both read as job runs.
+  const countsJobRuns = isProduction || isInvention;
+  const quantity =
+    ticket.kind === "generic"
+      ? null
+      : isInvention
+        ? `${(ticket.quantity ?? 0).toLocaleString()} attempts`
+        : `×${(ticket.quantity ?? 0).toLocaleString()}`;
+  const invention = isInvention ? (ticket.inventionSnapshot ?? null) : null;
   const batchable = selectionEnabled ?? isBatchableOrderTicket(ticket);
   const combinedEpicCount = ticket.orderId ? 0 : new Set((ticket.operations ?? []).map((op) => op.orderId)).size;
   // Drag moves the card between workflow lanes -- a bare status write, both
@@ -171,8 +184,9 @@ export function OrderTicketCard({
   const draggable = !selectable && isTicketDraggable(ticket);
   const ref = useScrollIntoViewWhenActive<HTMLDivElement>(active);
   const showJobProgress = !compact && jobProgress !== null;
-  const requestedRuns = isProduction ? (ticket.recording?.requestedQuantity ?? null) : null;
-  const jobTitle = jobProgress ? jobProgressTitle(jobProgress, requestedRuns) : "";
+  const requestedRuns = countsJobRuns ? (ticket.recording?.requestedQuantity ?? null) : null;
+  const recordingUnit = isInvention ? " attempts" : isProduction ? " runs" : "";
+  const jobTitle = jobProgress ? jobProgressTitle(jobProgress, requestedRuns, recordingUnit) : "";
 
   return (
     <div
@@ -224,7 +238,7 @@ export function OrderTicketCard({
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">{quantity}</span>
         ) : null}
         {compact && ticket.recording ? (
-          <RecordingIndicator glyphOnly isProduction={isProduction} recording={ticket.recording} />
+          <RecordingIndicator glyphOnly recording={ticket.recording} unit={recordingUnit} />
         ) : null}
         {assignee ? (
           <span className="flex shrink-0" title={assignee.characterName}>
@@ -265,10 +279,26 @@ export function OrderTicketCard({
             {showJobProgress ? (
               <JobRemainingLabel requestedRuns={requestedRuns} summary={jobProgress} title={jobTitle} />
             ) : null}
-            {ticket.recording ? <RecordingIndicator isProduction={isProduction} recording={ticket.recording} /> : null}
+            {ticket.recording ? <RecordingIndicator recording={ticket.recording} unit={recordingUnit} /> : null}
           </span>
         </div>
       )}
+      {!compact && invention ? (
+        <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-muted">
+          {invention.decryptor?.name ?? "No decryptor"} · {formatCopy(invention.copy)}
+        </p>
+      ) : null}
+      {!compact && isInvention && inventionOutcome ? (
+        <p className="mt-0.5 flex items-center gap-1.5 text-[10px]">
+          <span className="text-foreground">
+            {inventionOutcome.copies.toLocaleString()} {inventionOutcome.copies === 1 ? "copy" : "copies"} from{" "}
+            {inventionOutcome.attempts.toLocaleString()} attempts
+          </span>
+          <span className="font-mono tabular-nums text-muted">
+            {formatSuccessRate(inventionOutcome.copies, inventionOutcome.attempts)}
+          </span>
+        </p>
+      ) : null}
       {showJobProgress ? <JobProgressEdge summary={jobProgress} title={jobTitle} tone={kindMeta.tone} /> : null}
       {isBatched ? (
         <p className="mt-1 text-[10px] text-batch">Batched into an Acquisition Run</p>

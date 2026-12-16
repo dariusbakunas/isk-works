@@ -142,7 +142,7 @@ export function EpicInspector({
 
   const ticketTotal = linkedTickets.length;
   const ticketComplete = linkedTickets.filter((ticket) => ticket.status === "complete").length;
-  const kindBreakdown = { acquisition: 0, manufacturing: 0, reaction: 0, generic: 0 };
+  const kindBreakdown = { acquisition: 0, manufacturing: 0, reaction: 0, generic: 0, invention: 0 };
   for (const ticket of linkedTickets) kindBreakdown[ticket.kind] += 1;
   const recordedCount = linkedTickets.filter((ticket) => ticket.recording?.state === "recorded").length;
 

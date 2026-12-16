@@ -12,10 +12,13 @@ import { formatChance, gapLabel, optionKey, optionName, shoppingLines, shoppingL
 /** One option in full: what an attempt costs, what it yields, and what to
  * have on hand for the target runs. */
 export function InventionInspector({
+  children,
   onClose,
   option,
   quote,
 }: {
+  /** Shown after the plan: the Create ticket form. */
+  children?: ReactNode;
   onClose: () => void;
   option: InventionOption;
   quote: InventionQuote;
@@ -133,6 +136,7 @@ export function InventionInspector({
             <p className="text-muted">Attempts can't be planned at this chance.</p>
           )}
         </Section>
+        {children}
       </div>
     </PlannerInspectorShell>
   );

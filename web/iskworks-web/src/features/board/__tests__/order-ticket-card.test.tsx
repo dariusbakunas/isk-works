@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { isBatchableOrderTicket, OrderTicketCard } from "../order-ticket-card";
-import { makeDataTransfer, ticketFixture } from "./fixtures";
+import { inventionTicketFixture, makeDataTransfer, ticketFixture } from "./fixtures";
 
 describe("OrderTicketCard", () => {
   it("shows matched job progress, and how many runs are started when only some are", () => {
@@ -26,6 +26,29 @@ describe("OrderTicketCard", () => {
 
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
     expect(screen.getByText("8/10 · 3h 12m")).toBeInTheDocument();
+  });
+
+  it("shows an invention ticket's attempts, decryptor and copy", () => {
+    render(
+      <OrderTicketCard
+        jobProgress={{ percent: 30, label: "1h 22m", state: "running", jobCount: 2, jobRuns: 12 }}
+        ticket={inventionTicketFixture()}
+      />,
+    );
+
+    expect(screen.getByText("INV")).toBeInTheDocument();
+    expect(screen.getByText(/28 attempts/)).toBeInTheDocument();
+    expect(screen.getByText("Parity Decryptor · ME 3 · TE 2 · 13 runs")).toBeInTheDocument();
+    expect(screen.getByText("12/28 · 1h 22m")).toBeInTheDocument();
+  });
+
+  it("shows how many copies an invention ticket's finished jobs yielded", () => {
+    render(
+      <OrderTicketCard inventionOutcome={{ jobs: 2, attempts: 12, copies: 5 }} ticket={inventionTicketFixture()} />,
+    );
+
+    expect(screen.getByText("5 copies from 12 attempts")).toBeInTheDocument();
+    expect(screen.getByText("41.7%")).toBeInTheDocument();
   });
 
   it("shows no job progress bar without a match or in the compact row", () => {

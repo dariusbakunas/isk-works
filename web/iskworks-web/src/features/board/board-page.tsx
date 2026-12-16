@@ -36,6 +36,7 @@ import { isSelectable, selectionKind } from "./ticket-selection";
 import { OrderTicketCard } from "./order-ticket-card";
 import { OrderTicketDetailDrawer } from "./order-ticket-detail-drawer";
 import { summarizeTicketJobs } from "./ticket-job-progress";
+import { inventionJobOutcome } from "./invention-ticket";
 import { TicketEditor } from "./ticket-editor";
 import { useBoardData } from "./use-board-data";
 import { useBoardDrag } from "./use-board-drag";
@@ -544,6 +545,9 @@ export function BoardPage() {
                           : null
                       }
                       compact={isCompleteLane}
+                      inventionOutcome={
+                        ticket.kind === "invention" ? inventionJobOutcome(jobsByTicketId.get(ticket.id) ?? []) : null
+                      }
                       jobProgress={summarizeTicketJobs(jobsByTicketId.get(ticket.id) ?? [], nowMs)}
                       key={ticket.id}
                       onDragEnd={drag.endDrag}

@@ -66,3 +66,46 @@ export function ticketFixture(overrides: Partial<TicketSummary> = {}): TicketSum
     ...overrides,
   };
 }
+
+export function inventionTicketFixture(overrides: Partial<TicketSummary> = {}): TicketSummary {
+  return ticketFixture({
+    id: "ticket-104",
+    displayId: "ISK-104",
+    kind: "invention",
+    typeId: 12_066,
+    capturedName: "Hammerhead II Blueprint",
+    quantity: 28,
+    status: "inProgress",
+    estimatedUnitCost: "1329000",
+    estimatedLineTotal: "37212000",
+    recording: {
+      state: "notRecorded",
+      requestedQuantity: 28,
+      recordedQuantity: 0,
+      remainingQuantity: 28,
+      surplusQuantity: 0,
+    },
+    recordings: [],
+    inventionSnapshot: {
+      sourceBlueprintTypeId: 2_174,
+      sourceBlueprintName: "Hammerhead I Blueprint",
+      productTypeId: 2_185,
+      productName: "Hammerhead II",
+      decryptor: { typeId: 34_208, name: "Parity Decryptor", unitPrice: "1100000" },
+      chance: "0.697",
+      copy: { materialEfficiency: 3, timeEfficiency: 2, runs: 13 },
+      materials: [
+        { typeId: 20_418, typeName: "Datacore - Electronic Engineering", quantityPerAttempt: 2, unitPrice: "50000" },
+        { typeId: 20_419, typeName: "Datacore - Graviton Physics", quantityPerAttempt: 2, unitPrice: "55000" },
+      ],
+      jobFee: "18000",
+      copyCost: "1000",
+      attemptCost: "1329000",
+      costPerCopy: "1906743",
+      inventionFacilityId: null,
+      inventionFacilityName: "Tama · Raitaru",
+      durationSeconds: 13_920,
+    },
+    ...overrides,
+  });
+}
