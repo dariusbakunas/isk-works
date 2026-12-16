@@ -465,6 +465,35 @@ async fn region_stargate_edges_keep_only_gates_inside_the_region(pool: PgPool) {
 
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
+async fn universe_stargate_edges_cross_region_borders_once_per_pair(pool: PgPool) {
+    let repository = PgSdeRepository::new(pool);
+    let geography = geography_fixture();
+    let mut dataset = fixture_sde("checksum-universe-graph", "100004");
+    dataset.regions = geography.regions;
+    dataset.constellations = geography.constellations;
+    dataset.solar_systems = geography.solar_systems;
+    dataset.stargates = vec![
+        // Jita to a system in another region, one gate each way.
+        gate(50_000_003, 30_000_142, 30_000_772),
+        gate(50_000_004, 30_000_772, 30_000_142),
+    ];
+    import_active(&repository, &dataset).await;
+
+    assert_eq!(
+        repository.stargate_edges().await.unwrap(),
+        vec![(30_000_142, 30_000_772)]
+    );
+    let security = repository
+        .system_security(&[30_000_142, 30_000_772, 31_000_001])
+        .await
+        .unwrap();
+    assert_eq!(security.len(), 2);
+    assert_eq!(security[&30_000_142], rust_decimal::Decimal::new(9, 1));
+    assert_eq!(security[&30_000_772], rust_decimal::Decimal::new(-2, 1));
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
 async fn planetary_sde_data_round_trips_through_the_active_import(pool: PgPool) {
     let repository = PgSdeRepository::new(pool);
     let geography = geography_fixture();

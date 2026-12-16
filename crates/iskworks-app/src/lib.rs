@@ -34,6 +34,7 @@ mod skills_catalogue;
 mod sync_metrics;
 mod ticket_jobs;
 mod type_info;
+mod universe_graph;
 
 pub use build_graph::{BuildGraphCoordinator, BuildGraphError};
 pub use build_materials::{BuildMaterialsCoordinator, BuildMaterialsError, BuildMaterialsSummary};
@@ -110,3 +111,4 @@ pub use type_info::{
     TypeProducer, TypeQuantity, UsedInItem, UsedInPage, UsedWithSummary, UsedWithView,
     MAX_USED_IN_LIMIT,
 };
+pub use universe_graph::UniverseJumpGraph;

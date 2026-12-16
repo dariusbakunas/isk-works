@@ -790,6 +790,17 @@ pub trait SdeReadRepository: Send + Sync {
     /// in the region, from the active import. Empty when the import has no
     /// stargates.
     async fn region_stargate_edges(&self, region_id: i64) -> Result<Vec<(i64, i64)>, SdeError>;
+    /// Every stargate connection of the active import as distinct
+    /// `(lower, higher)` system pairs, across region borders. Gates work
+    /// both ways, so each pair appears once. Empty when the import has no
+    /// stargates.
+    async fn stargate_edges(&self) -> Result<Vec<(i64, i64)>, SdeError>;
+    /// The SDE security status of each listed system in the active import.
+    /// Systems that are unknown or have no security status are absent.
+    async fn system_security(
+        &self,
+        solar_system_ids: &[i64],
+    ) -> Result<HashMap<i64, Decimal>, SdeError>;
     /// Every published skill in a published group of the active import,
     /// sorted by group name then skill name. Empty when the import predates
     /// skill dogma.

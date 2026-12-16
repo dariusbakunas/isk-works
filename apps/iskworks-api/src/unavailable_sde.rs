@@ -283,6 +283,16 @@ impl SdeReadRepository for UnavailableSdeRepository {
         let _ = region_id;
         Ok(Vec::new())
     }
+    async fn stargate_edges(&self) -> Result<Vec<(i64, i64)>, SdeError> {
+        Ok(Vec::new())
+    }
+    async fn system_security(
+        &self,
+        solar_system_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, rust_decimal::Decimal>, SdeError> {
+        let _ = solar_system_ids;
+        Ok(std::collections::HashMap::new())
+    }
     async fn skill_catalogue(&self) -> Result<Vec<SkillDefinition>, SdeError> {
         Ok(Vec::new())
     }
