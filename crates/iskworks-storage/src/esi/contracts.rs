@@ -1,11 +1,23 @@
 //! The characters' contracts per connection, with their items and auction
 //! bids (the `contracts` character source).
 
+use std::collections::HashMap;
+
+use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use iskworks_core::contracts::{
-    CharacterContract, ContractBid, ContractItem, MAX_CONTRACT_ITEM_ATTEMPTS,
+    CharacterContract, CharacterContractRepository, ContractAvailability, ContractBid,
+    ContractCharacter, ContractItem, ContractStatus, ContractType, StoredContract,
+    MAX_CONTRACT_ITEM_ATTEMPTS,
 };
-use iskworks_core::{ConnectedCharacterId, StoreError};
+use iskworks_core::esi_scope::CONTRACTS_SCOPE;
+use iskworks_core::{
+    CharacterConnectionReader, CharacterSourceKind, ConnectedCharacterId, MarketRefreshState,
+    StoreError, WorkspaceId,
+};
+use rust_decimal::Decimal;
+use serde_json::Value;
+use uuid::Uuid;
 
 use super::{map_sqlx, PgEsiRepository};
 
@@ -257,6 +269,224 @@ impl PgEsiRepository {
             .map_err(map_sqlx)?;
         }
         tx.commit().await.map_err(map_sqlx)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ContractRow {
+    connection_id: Uuid,
+    contract_id: i64,
+    contract_type: String,
+    status: String,
+    availability: String,
+    for_corporation: bool,
+    title: Option<String>,
+    issuer_id: i64,
+    issuer_corporation_id: i64,
+    assignee_id: Option<i64>,
+    acceptor_id: Option<i64>,
+    date_issued: DateTime<Utc>,
+    date_expired: DateTime<Utc>,
+    date_accepted: Option<DateTime<Utc>>,
+    date_completed: Option<DateTime<Utc>>,
+    days_to_complete: Option<i32>,
+    start_location_id: Option<i64>,
+    end_location_id: Option<i64>,
+    price: Option<Decimal>,
+    buyout: Option<Decimal>,
+    reward: Option<Decimal>,
+    collateral: Option<Decimal>,
+    volume: Option<Decimal>,
+    status_changed_at: Option<DateTime<Utc>>,
+    items_fetched: bool,
+}
+
+impl From<ContractRow> for StoredContract {
+    fn from(row: ContractRow) -> Self {
+        Self {
+            connection_id: ConnectedCharacterId(row.connection_id),
+            contract: CharacterContract {
+                contract_id: row.contract_id,
+                contract_type: ContractType::from_esi(&row.contract_type),
+                status: ContractStatus::from_esi(&row.status),
+                availability: ContractAvailability::from_esi(&row.availability),
+                for_corporation: row.for_corporation,
+                title: row.title,
+                issuer_id: row.issuer_id,
+                issuer_corporation_id: row.issuer_corporation_id,
+                assignee_id: row.assignee_id,
+                acceptor_id: row.acceptor_id,
+                date_issued: row.date_issued,
+                date_expired: row.date_expired,
+                date_accepted: row.date_accepted,
+                date_completed: row.date_completed,
+                days_to_complete: row.days_to_complete,
+                start_location_id: row.start_location_id,
+                end_location_id: row.end_location_id,
+                price: row.price,
+                buyout: row.buyout,
+                reward: row.reward,
+                collateral: row.collateral,
+                volume: row.volume,
+            },
+            status_changed_at: row.status_changed_at,
+            items_fetched: row.items_fetched,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ItemRow {
+    contract_id: i64,
+    record_id: i64,
+    type_id: i64,
+    quantity: i64,
+    raw_quantity: Option<i64>,
+    is_singleton: bool,
+    is_included: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct BidRow {
+    contract_id: i64,
+    bid_id: i64,
+    bidder_id: i64,
+    amount: Decimal,
+    date_bid: DateTime<Utc>,
+}
+
+fn summary_i64(summary: Option<&Value>, key: &str) -> Option<i64> {
+    summary
+        .and_then(|summary| summary.get(key))
+        .and_then(Value::as_i64)
+}
+
+#[async_trait]
+impl CharacterContractRepository for PgEsiRepository {
+    async fn workspace_contracts(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<StoredContract>, StoreError> {
+        let rows: Vec<ContractRow> = sqlx::query_as(
+            r#"SELECT k.connection_id, k.contract_id, k.contract_type, k.status, k.availability,
+                      k.for_corporation, k.title, k.issuer_id, k.issuer_corporation_id,
+                      k.assignee_id, k.acceptor_id, k.date_issued, k.date_expired,
+                      k.date_accepted, k.date_completed, k.days_to_complete,
+                      k.start_location_id, k.end_location_id, k.price, k.buyout, k.reward,
+                      k.collateral, k.volume, k.status_changed_at,
+                      k.items_fetched_at IS NOT NULL AS items_fetched
+               FROM character_contracts k
+               JOIN eve_connections c ON c.id = k.connection_id
+               WHERE k.workspace_id = $1 AND c.disconnected_at IS NULL
+               ORDER BY k.date_issued DESC, k.contract_id DESC, k.connection_id"#,
+        )
+        .bind(workspace_id.0)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(rows.into_iter().map(StoredContract::from).collect())
+    }
+
+    async fn contract_items(
+        &self,
+        workspace_id: WorkspaceId,
+        contract_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<ContractItem>>, StoreError> {
+        if contract_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<ItemRow> = sqlx::query_as(
+            "SELECT contract_id, record_id, type_id, quantity, raw_quantity, is_singleton,
+                    is_included
+             FROM character_contract_items
+             WHERE workspace_id = $1 AND contract_id = ANY($2)
+             ORDER BY contract_id, record_id",
+        )
+        .bind(workspace_id.0)
+        .bind(contract_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        let mut items: HashMap<i64, Vec<ContractItem>> = HashMap::new();
+        for row in rows {
+            items
+                .entry(row.contract_id)
+                .or_default()
+                .push(ContractItem {
+                    record_id: row.record_id,
+                    type_id: row.type_id,
+                    quantity: row.quantity,
+                    raw_quantity: row.raw_quantity,
+                    is_singleton: row.is_singleton,
+                    is_included: row.is_included,
+                });
+        }
+        Ok(items)
+    }
+
+    async fn contract_bids(
+        &self,
+        workspace_id: WorkspaceId,
+        contract_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<ContractBid>>, StoreError> {
+        if contract_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<BidRow> = sqlx::query_as(
+            "SELECT contract_id, bid_id, bidder_id, amount, date_bid
+             FROM character_contract_bids
+             WHERE workspace_id = $1 AND contract_id = ANY($2)
+             ORDER BY contract_id, amount DESC, date_bid DESC",
+        )
+        .bind(workspace_id.0)
+        .bind(contract_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        let mut bids: HashMap<i64, Vec<ContractBid>> = HashMap::new();
+        for row in rows {
+            bids.entry(row.contract_id).or_default().push(ContractBid {
+                bid_id: row.bid_id,
+                bidder_id: row.bidder_id,
+                amount: row.amount,
+                date_bid: row.date_bid,
+            });
+        }
+        Ok(bids)
+    }
+
+    async fn contract_characters(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<ContractCharacter>, StoreError> {
+        let mut characters = Vec::new();
+        for connection in self.list_connections(workspace_id).await? {
+            if connection.disconnected_at.is_some() {
+                continue;
+            }
+            let sources = self.character_source_state(connection.id).await?;
+            let source = |kind| sources.iter().find(|source| source.source_kind == kind);
+            let info = source(CharacterSourceKind::CharacterInfo)
+                .and_then(|source| source.summary.as_ref());
+            let contracts = source(CharacterSourceKind::Contracts);
+            characters.push(ContractCharacter {
+                connection_id: connection.id,
+                eve_character_id: connection.eve_character_id,
+                character_name: connection.character_name.clone(),
+                corporation_id: summary_i64(info, "corporation_id"),
+                alliance_id: summary_i64(info, "alliance_id"),
+                contracts_scope_missing: !connection
+                    .granted_scopes
+                    .iter()
+                    .any(|scope| scope == CONTRACTS_SCOPE),
+                contracts_synced_at: contracts.and_then(|source| source.observed_at),
+                contracts_sync_error: contracts
+                    .filter(|source| source.refresh_state == MarketRefreshState::Failed)
+                    .and_then(|source| source.last_error.clone()),
+            });
+        }
+        characters.sort_by(|a, b| a.character_name.cmp(&b.character_name));
+        Ok(characters)
     }
 }
 

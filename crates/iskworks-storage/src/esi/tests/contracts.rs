@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use iskworks_core::contracts::CharacterContractRepository;
 use iskworks_core::contracts::{
     CharacterContract, ContractAvailability, ContractBid, ContractItem, ContractStatus,
     ContractType, MAX_CONTRACT_ITEM_ATTEMPTS,
@@ -289,4 +290,75 @@ async fn bids_are_added_not_replaced(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(bids, 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+async fn workspace_reads_return_each_copy_with_items_bids_and_characters(pool: PgPool) {
+    let (workspace_id, owner_id) = fixture_workspace(&pool).await;
+    let alpha = fixture_connection(&pool, workspace_id, owner_id, "Alpha").await;
+    let beta = fixture_connection(&pool, workspace_id, owner_id, "Beta").await;
+    let (other_workspace, other_owner) = fixture_workspace(&pool).await;
+    let stranger = fixture_connection(&pool, other_workspace, other_owner, "Stranger").await;
+    let repository = PgEsiRepository::new(pool.clone());
+    let now = at("2026-12-16T10:00:00Z");
+    let shared = contract(1, ContractType::Auction, "2026-12-10T10:00:00Z");
+    repository
+        .store_contracts(alpha.id, std::slice::from_ref(&shared), now)
+        .await
+        .unwrap();
+    repository
+        .store_contracts(beta.id, std::slice::from_ref(&shared), now)
+        .await
+        .unwrap();
+    repository
+        .store_contracts(
+            stranger.id,
+            &[contract(
+                9,
+                ContractType::ItemExchange,
+                "2026-12-10T10:00:00Z",
+            )],
+            now,
+        )
+        .await
+        .unwrap();
+    repository
+        .store_contract_items(alpha.id, 1, &[item(10)], now)
+        .await
+        .unwrap();
+    let bid = |bid_id: i64, amount: &str| ContractBid {
+        bid_id,
+        bidder_id: 2_119_000_009,
+        amount: amount.parse().unwrap(),
+        date_bid: now,
+    };
+    repository
+        .store_contract_bids(alpha.id, 1, &[bid(1, "100"), bid(2, "150")])
+        .await
+        .unwrap();
+
+    let stored = repository.workspace_contracts(workspace_id).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|copy| copy.contract == shared));
+    assert!(stored.iter().all(|copy| copy.items_fetched));
+    let items = repository
+        .contract_items(workspace_id, &[1, 9])
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[&1], vec![item(10)]);
+    let bids = repository.contract_bids(workspace_id, &[1]).await.unwrap();
+    assert_eq!(
+        bids[&1].iter().map(|bid| bid.bid_id).collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    let characters = repository.contract_characters(workspace_id).await.unwrap();
+    assert_eq!(
+        characters
+            .iter()
+            .map(|character| character.character_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Alpha", "Beta"]
+    );
 }

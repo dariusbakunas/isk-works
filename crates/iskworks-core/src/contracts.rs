@@ -3,9 +3,14 @@
 //! source). ESI can't create, accept or change contracts, so these are
 //! read-only copies.
 
-use chrono::{DateTime, Utc};
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
+
+use crate::{ConnectedCharacterId, StoreError, WorkspaceId};
 
 /// ESI's contract `type`. A value ESI adds later reads as `Unknown` rather
 /// than failing the sync.
@@ -212,6 +217,99 @@ pub struct ContractBid {
 /// The most item fetches one contract gets before it's left without items.
 pub const MAX_CONTRACT_ITEM_ATTEMPTS: i32 = 5;
 
+/// One connection's stored copy of a contract.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct StoredContract {
+    pub connection_id: ConnectedCharacterId,
+    pub contract: CharacterContract,
+    /// When a sync first saw the contract with its current status; `None`
+    /// while it has been `outstanding` since first seen.
+    pub status_changed_at: Option<DateTime<Utc>>,
+    /// The items are stored (possibly none, as for couriers ESI answers
+    /// with an empty list).
+    pub items_fetched: bool,
+}
+
+/// A workspace character as the Contracts page needs it.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractCharacter {
+    pub connection_id: ConnectedCharacterId,
+    pub eve_character_id: i64,
+    pub character_name: String,
+    /// From the character info source; `None` until it has synced.
+    pub corporation_id: Option<i64>,
+    pub alliance_id: Option<i64>,
+    /// The connection hasn't granted the contracts scope.
+    pub contracts_scope_missing: bool,
+    pub contracts_synced_at: Option<DateTime<Utc>>,
+    pub contracts_sync_error: Option<String>,
+}
+
+/// Reads of the contracts the `contracts` character source stored.
+#[async_trait]
+pub trait CharacterContractRepository: Send + Sync {
+    /// Every stored copy of every contract of the workspace's connected
+    /// characters (an alt-to-alt contract appears once per connection).
+    async fn workspace_contracts(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<StoredContract>, StoreError>;
+    /// Stored items of the listed contracts, by contract.
+    async fn contract_items(
+        &self,
+        workspace_id: WorkspaceId,
+        contract_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<ContractItem>>, StoreError>;
+    /// Stored bids of the listed contracts, by contract, highest first.
+    async fn contract_bids(
+        &self,
+        workspace_id: WorkspaceId,
+        contract_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<ContractBid>>, StoreError>;
+    /// The workspace's connected characters, by name.
+    async fn contract_characters(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<ContractCharacter>, StoreError>;
+}
+
+/// A state the page derives from dates rather than one ESI reports.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DerivedState {
+    /// Outstanding past its expiry. The issuer still has to collect the
+    /// items.
+    Expired,
+    /// A courier still in progress past its deadline: the hauler failed it
+    /// and the issuer can claim the collateral.
+    Overdue,
+}
+
+/// When an accepted courier must be delivered by.
+#[must_use]
+pub fn deadline(contract: &CharacterContract) -> Option<DateTime<Utc>> {
+    if contract.contract_type != ContractType::Courier {
+        return None;
+    }
+    let accepted = contract.date_accepted?;
+    let days = contract.days_to_complete?;
+    Some(accepted + Duration::days(i64::from(days)))
+}
+
+/// Expired or overdue as of `now`; `None` for everything else. A contract
+/// exactly at its expiry or deadline isn't late yet.
+#[must_use]
+pub fn derived_state(contract: &CharacterContract, now: DateTime<Utc>) -> Option<DerivedState> {
+    match contract.status {
+        ContractStatus::Outstanding if contract.date_expired < now => Some(DerivedState::Expired),
+        ContractStatus::InProgress if deadline(contract).is_some_and(|due| due < now) => {
+            Some(DerivedState::Overdue)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +338,79 @@ mod tests {
         for value in ["public", "personal", "corporation", "alliance"] {
             assert_eq!(ContractAvailability::from_esi(value).as_db_str(), value);
         }
+    }
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().unwrap()
+    }
+
+    fn sample(contract_type: ContractType, status: ContractStatus) -> CharacterContract {
+        CharacterContract {
+            contract_id: 1,
+            contract_type,
+            status,
+            availability: ContractAvailability::Personal,
+            for_corporation: false,
+            title: None,
+            issuer_id: 1,
+            issuer_corporation_id: 2,
+            assignee_id: None,
+            acceptor_id: None,
+            date_issued: at("2026-12-10T00:00:00Z"),
+            date_expired: at("2026-12-20T00:00:00Z"),
+            date_accepted: None,
+            date_completed: None,
+            days_to_complete: None,
+            start_location_id: None,
+            end_location_id: None,
+            price: None,
+            buyout: None,
+            reward: None,
+            collateral: None,
+            volume: None,
+        }
+    }
+
+    fn accepted_courier() -> CharacterContract {
+        CharacterContract {
+            date_accepted: Some(at("2026-12-14T11:00:00Z")),
+            days_to_complete: Some(2),
+            ..sample(ContractType::Courier, ContractStatus::InProgress)
+        }
+    }
+
+    #[test]
+    fn an_outstanding_contract_past_its_expiry_is_expired() {
+        let contract = sample(ContractType::ItemExchange, ContractStatus::Outstanding);
+        assert_eq!(derived_state(&contract, at("2026-12-19T23:59:59Z")), None);
+        assert_eq!(derived_state(&contract, at("2026-12-20T00:00:00Z")), None);
+        assert_eq!(
+            derived_state(&contract, at("2026-12-20T00:00:01Z")),
+            Some(DerivedState::Expired)
+        );
+    }
+
+    #[test]
+    fn a_courier_in_progress_past_its_deadline_is_overdue() {
+        let courier = accepted_courier();
+        assert_eq!(deadline(&courier), Some(at("2026-12-16T11:00:00Z")));
+        assert_eq!(derived_state(&courier, at("2026-12-16T11:00:00Z")), None);
+        assert_eq!(
+            derived_state(&courier, at("2026-12-16T11:00:01Z")),
+            Some(DerivedState::Overdue)
+        );
+    }
+
+    #[test]
+    fn finished_contracts_have_no_derived_state() {
+        let finished = CharacterContract {
+            status: ContractStatus::Finished,
+            ..accepted_courier()
+        };
+        assert_eq!(derived_state(&finished, at("2027-01-30T00:00:00Z")), None);
+        let exchange = sample(ContractType::ItemExchange, ContractStatus::Finished);
+        assert_eq!(derived_state(&exchange, at("2027-01-30T00:00:00Z")), None);
+        assert_eq!(deadline(&exchange), None);
     }
 
     #[test]
