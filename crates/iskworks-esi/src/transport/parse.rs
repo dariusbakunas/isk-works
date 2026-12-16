@@ -28,9 +28,15 @@ pub(super) fn parse_adjusted_price(raw: Value) -> Result<AdjustedPrice, EsiError
         .map(Value::to_string)
         .and_then(|value| Decimal::from_str(&value).ok())
         .ok_or(EsiError::InvalidResponse)?;
+    let average_price = raw
+        .get("average_price")
+        .filter(|value| !value.is_null())
+        .map(Value::to_string)
+        .and_then(|value| Decimal::from_str(&value).ok());
     Ok(AdjustedPrice {
         type_id: required_i64(&raw, "type_id")?,
         adjusted_price,
+        average_price,
     })
 }
 

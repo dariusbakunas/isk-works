@@ -215,7 +215,7 @@ fn industry_system_without_a_reaction_cost_index_is_an_invalid_response() {
 }
 
 #[test]
-fn market_adjusted_price_is_parsed_without_using_average_price() {
+fn market_adjusted_price_keeps_average_price() {
     let raw = serde_json::json!({
         "type_id": 34,
         "adjusted_price": 3.689123456,
@@ -228,6 +228,17 @@ fn market_adjusted_price_is_parsed_without_using_average_price() {
         value.adjusted_price,
         Decimal::from_str("3.689123456").unwrap()
     );
+    assert_eq!(
+        value.average_price,
+        Some(Decimal::from_str("4.25").unwrap())
+    );
+}
+
+#[test]
+fn market_adjusted_price_without_average_price_has_none() {
+    let raw = serde_json::json!({ "type_id": 34, "adjusted_price": 3.5 });
+
+    assert_eq!(parse_adjusted_price(raw).unwrap().average_price, None);
 }
 
 #[test]
