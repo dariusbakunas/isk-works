@@ -168,6 +168,8 @@ pub struct CharacterPublicInfo {
     pub character_id: i64,
     pub name: String,
     pub corporation_id: i64,
+    /// Absent when the character's corporation is in no alliance.
+    pub alliance_id: Option<i64>,
     pub security_status: Option<Decimal>,
 }
 

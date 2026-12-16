@@ -76,6 +76,18 @@ fn market_orders_scope_is_requested_but_not_required() {
 }
 
 #[test]
+fn contracts_scope_is_requested_but_not_required() {
+    assert!(authorization_scopes().contains(&CONTRACTS_SCOPE.to_string()));
+    assert!(fixture_identity().scopes.contains(CONTRACTS_SCOPE));
+    let identity = Identity {
+        character_id: 1,
+        character_name: "No contracts".to_string(),
+        scopes: REQUESTED_SCOPES.iter().map(ToString::to_string).collect(),
+    };
+    assert!(require_requested_scopes(&identity).is_ok());
+}
+
+#[test]
 fn calendar_scope_is_requested_but_not_required() {
     assert!(authorization_scopes().contains(&CALENDAR_SCOPE.to_string()));
     assert!(fixture_identity().scopes.contains(CALENDAR_SCOPE));

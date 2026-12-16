@@ -619,6 +619,7 @@ impl iskworks_esi::EsiTransport for FakeCharacterTransport {
                 character_id,
                 name: "Worker Test Pilot".to_string(),
                 corporation_id: 98_000_001,
+                alliance_id: None,
                 security_status: None,
             }],
             not_modified: false,

@@ -389,6 +389,7 @@ impl EsiTransport for FakeTransport {
                 character_id,
                 name: "Aeva Stark".to_string(),
                 corporation_id: 98_000_001,
+                alliance_id: None,
                 security_status: Some("5.00000".parse().unwrap()),
             }],
             not_modified: false,

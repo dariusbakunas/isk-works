@@ -52,6 +52,9 @@ export interface CharacterRosterEntry {
   // The connection has not granted esi-markets.read_character_orders.v1, so
   // none of its market orders are synced.
   marketOrdersScopeMissing: boolean;
+  // The connection has not granted esi-contracts.read_character_contracts.v1,
+  // so none of its contracts are synced.
+  contractsScopeMissing: boolean;
   manufacturingActiveJobs: number | null;
   manufacturingMaxJobs: number | null;
   reactionActiveJobs: number | null;

@@ -960,10 +960,22 @@ fn parse_character_public_info_reads_identity_corp_and_security_status() {
     assert_eq!(info.character_id, 2_119_000_001);
     assert_eq!(info.name, "Aeva Stark");
     assert_eq!(info.corporation_id, 98_000_001);
+    assert_eq!(info.alliance_id, None);
     assert_eq!(
         info.security_status,
         Some(rust_decimal::Decimal::from_str("-0.28345").unwrap())
     );
+}
+
+#[test]
+fn parse_character_public_info_keeps_the_alliance() {
+    let raw = serde_json::json!({
+        "name": "Aeva Stark",
+        "corporation_id": 98_000_001,
+        "alliance_id": 99_000_001,
+    });
+    let info = parse_character_public_info(2_119_000_001, raw).unwrap();
+    assert_eq!(info.alliance_id, Some(99_000_001));
 }
 
 #[test]

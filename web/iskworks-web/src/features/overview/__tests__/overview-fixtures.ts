@@ -45,6 +45,7 @@ export function rosterEntry(overrides: Partial<CharacterRosterEntry> = {}): Char
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: 1,
     manufacturingMaxJobs: 12,
     reactionActiveJobs: 1,

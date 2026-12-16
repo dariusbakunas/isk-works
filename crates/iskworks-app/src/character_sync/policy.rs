@@ -25,6 +25,8 @@ pub(super) fn refresh_interval(kind: CharacterSourceKind) -> Duration {
         CharacterSourceKind::Calendar => Duration::minutes(30),
         // Matches ESI's 20-minute cache on a character's orders.
         CharacterSourceKind::MarketOrders => Duration::minutes(20),
+        // ESI caches contracts for 5 minutes; see `source_stale_after`.
+        CharacterSourceKind::Contracts => Duration::minutes(15),
     }
 }
 

@@ -12,7 +12,7 @@ use iskworks_core::{
     ADVANCED_MASS_REACTIONS_SKILL_ID, LABORATORY_OPERATION_SKILL_ID, MASS_PRODUCTION_SKILL_ID,
     MASS_REACTIONS_SKILL_ID,
 };
-use iskworks_esi::{CALENDAR_SCOPE, MARKET_ORDERS_SCOPE, SKILL_QUEUE_SCOPE};
+use iskworks_esi::{CALENDAR_SCOPE, CONTRACTS_SCOPE, MARKET_ORDERS_SCOPE, SKILL_QUEUE_SCOPE};
 use iskworks_sde::SdeReadRepository;
 use iskworks_storage::{FacilityLabel, PgEsiRepository};
 use rust_decimal::Decimal;
@@ -72,6 +72,10 @@ pub struct CharacterRosterEntry {
     /// The connection has not granted `esi-markets.read_character_orders.v1`,
     /// so none of its market orders are synced.
     pub market_orders_scope_missing: bool,
+    /// The connection has not granted
+    /// `esi-contracts.read_character_contracts.v1`, so none of its contracts
+    /// are synced.
+    pub contracts_scope_missing: bool,
     pub manufacturing_active_jobs: Option<u64>,
     pub manufacturing_max_jobs: Option<u64>,
     pub reaction_active_jobs: Option<u64>,
@@ -403,7 +407,8 @@ fn collect_entity_ids(sources: &[CharacterSourceSyncState], ids: &mut HashSet<i6
             | CharacterSourceKind::WalletTransactions
             | CharacterSourceKind::Planets
             | CharacterSourceKind::Calendar
-            | CharacterSourceKind::MarketOrders => {}
+            | CharacterSourceKind::MarketOrders
+            | CharacterSourceKind::Contracts => {}
         }
     }
 }
@@ -760,6 +765,10 @@ fn assemble_entry(
         .granted_scopes
         .iter()
         .any(|scope| scope == MARKET_ORDERS_SCOPE);
+    let contracts_scope_missing = !connection
+        .granted_scopes
+        .iter()
+        .any(|scope| scope == CONTRACTS_SCOPE);
     let training_queue = parse_training_queue(skills_summary, skill_names);
     let training_observed_at =
         find(sources, CharacterSourceKind::Skills).and_then(|s| s.observed_at);
@@ -786,6 +795,7 @@ fn assemble_entry(
         training_queue_scope_missing,
         calendar_scope_missing,
         market_orders_scope_missing,
+        contracts_scope_missing,
         manufacturing_active_jobs: job_counts.as_ref().map(|counts| counts.manufacturing),
         manufacturing_max_jobs: slot_max.as_ref().map(|max| max.manufacturing),
         reaction_active_jobs: job_counts.as_ref().map(|counts| counts.reaction),

@@ -76,6 +76,10 @@ pub enum CharacterSourceKind {
     /// The character's active market orders (`/characters/{id}/orders/`),
     /// stored in their own table. Optional scope, like `Planets`.
     MarketOrders,
+    /// Contracts the character issued, accepted or is assigned
+    /// (`/characters/{id}/contracts/`), with their items and auction bids,
+    /// stored in their own tables. Optional scope, like `Planets`.
+    Contracts,
 }
 
 impl CharacterSourceKind {
@@ -92,6 +96,7 @@ impl CharacterSourceKind {
             Self::Planets => "planets",
             Self::Calendar => "calendar",
             Self::MarketOrders => "market_orders",
+            Self::Contracts => "contracts",
         }
     }
 
@@ -108,12 +113,13 @@ impl CharacterSourceKind {
             "planets" => Some(Self::Planets),
             "calendar" => Some(Self::Calendar),
             "market_orders" => Some(Self::MarketOrders),
+            "contracts" => Some(Self::Contracts),
             _ => None,
         }
     }
 
     #[must_use]
-    pub fn all() -> [Self; 10] {
+    pub fn all() -> [Self; 11] {
         [
             Self::CharacterInfo,
             Self::Location,
@@ -125,6 +131,7 @@ impl CharacterSourceKind {
             Self::Planets,
             Self::Calendar,
             Self::MarketOrders,
+            Self::Contracts,
         ]
     }
 
@@ -134,7 +141,10 @@ impl CharacterSourceKind {
     /// character-health one.
     #[must_use]
     pub fn is_optional(self) -> bool {
-        matches!(self, Self::Planets | Self::Calendar | Self::MarketOrders)
+        matches!(
+            self,
+            Self::Planets | Self::Calendar | Self::MarketOrders | Self::Contracts
+        )
     }
 }
 
@@ -183,6 +193,9 @@ fn source_stale_after(kind: CharacterSourceKind) -> chrono::Duration {
         CharacterSourceKind::Calendar => chrono::Duration::minutes(30),
         // ESI caches a character's orders for 20 minutes.
         CharacterSourceKind::MarketOrders => chrono::Duration::minutes(20),
+        // ESI caches contracts for 5 minutes; 15 keeps accepted couriers
+        // and new bids reasonably fresh without spending the rate limit.
+        CharacterSourceKind::Contracts => chrono::Duration::minutes(15),
     };
     refresh_interval * 2
 }
@@ -556,6 +569,32 @@ mod tests {
             character_health(ConnectionStatus::Connected, &sources, now),
             CharacterHealth::Healthy
         );
+    }
+
+    #[test]
+    fn an_optional_contracts_source_never_degrades_health() {
+        let now = Utc::now();
+        let mut sources = all_fresh(now);
+        sources.retain(|source| source.source_kind != CharacterSourceKind::Contracts);
+        sources.push(source(
+            CharacterSourceKind::Contracts,
+            MarketRefreshState::Failed,
+            None,
+            Some("missing scope: esi-contracts.read_character_contracts.v1"),
+        ));
+        assert_eq!(
+            character_health(ConnectionStatus::Connected, &sources, now),
+            CharacterHealth::Healthy
+        );
+    }
+
+    #[test]
+    fn contracts_source_round_trips_its_db_name() {
+        let kind = CharacterSourceKind::Contracts;
+        assert_eq!(kind.as_db_str(), "contracts");
+        assert_eq!(CharacterSourceKind::from_db_str("contracts"), Some(kind));
+        assert!(CharacterSourceKind::all().contains(&kind));
+        assert!(kind.is_optional());
     }
 
     #[test]

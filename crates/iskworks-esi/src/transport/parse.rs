@@ -297,6 +297,7 @@ pub(super) fn parse_character_public_info(
         character_id,
         name: required_str(&raw, "name")?,
         corporation_id: required_i64(&raw, "corporation_id")?,
+        alliance_id: optional_i64(&raw, "alliance_id"),
         security_status,
     })
 }

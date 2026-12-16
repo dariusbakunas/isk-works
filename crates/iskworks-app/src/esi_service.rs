@@ -24,9 +24,9 @@ use iskworks_esi::{
     authorization_url, hash_state, new_pkce, AssetObservation, BlueprintAssetObservation,
     EncryptedSecret, EsiError, EsiResponse, EsiTransport, HttpEsiTransport, Identity,
     MarketOrderObservation, OAuthState, PkceVerifier, SecretCipher, StructureInformation,
-    ASSET_SCOPE, BLUEPRINT_SCOPE, CALENDAR_SCOPE, INDUSTRY_JOBS_SCOPE, LOCATION_SCOPE,
-    MARKET_ORDERS_SCOPE, MARKET_STRUCTURE_SCOPE, PLANETS_SCOPE, SKILLS_SCOPE, SKILL_QUEUE_SCOPE,
-    STRUCTURE_SCOPE, WALLET_SCOPE,
+    ASSET_SCOPE, BLUEPRINT_SCOPE, CALENDAR_SCOPE, CONTRACTS_SCOPE, INDUSTRY_JOBS_SCOPE,
+    LOCATION_SCOPE, MARKET_ORDERS_SCOPE, MARKET_STRUCTURE_SCOPE, PLANETS_SCOPE, SKILLS_SCOPE,
+    SKILL_QUEUE_SCOPE, STRUCTURE_SCOPE, WALLET_SCOPE,
 };
 // Wire types only the test helpers and the fixture transport build; they
 // reach them through `use super::*`.
@@ -86,8 +86,13 @@ const REQUESTED_SCOPES: [&str; 9] = [
 /// Requested on every connect but not required by `finish_authorization`:
 /// a character that declines one of these still connects, and only the
 /// feature that needs it (e.g. Planetary Interaction, calendar events,
-/// market orders) reports the missing scope.
-const OPTIONAL_SCOPES: [&str; 3] = [PLANETS_SCOPE, CALENDAR_SCOPE, MARKET_ORDERS_SCOPE];
+/// market orders, contracts) reports the missing scope.
+const OPTIONAL_SCOPES: [&str; 4] = [
+    PLANETS_SCOPE,
+    CALENDAR_SCOPE,
+    MARKET_ORDERS_SCOPE,
+    CONTRACTS_SCOPE,
+];
 const WALLET_PAGE_LIMIT: usize = 2_500;
 const MAX_WALLET_REQUESTS: usize = 20;
 /// ESI serves the journal 50 entries to a page over roughly 30 days; this is a

@@ -186,6 +186,7 @@ const characters: CharacterRosterEntry[] = [
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: null,
     manufacturingMaxJobs: null,
     reactionActiveJobs: null,

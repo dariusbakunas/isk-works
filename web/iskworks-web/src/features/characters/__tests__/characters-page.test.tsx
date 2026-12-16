@@ -56,6 +56,7 @@ function entry(overrides: Partial<CharacterRosterEntry> = {}): CharacterRosterEn
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: 0,
     manufacturingMaxJobs: null,
     reactionActiveJobs: 0,
