@@ -7,8 +7,8 @@ use iskworks_core::{
     CharacterSourceKind, CharacterSyncRepository, ConnectedCharacter, ConnectedCharacterId,
 };
 use iskworks_esi::{
-    EsiTransport, ASSET_SCOPE, CALENDAR_SCOPE, INDUSTRY_JOBS_SCOPE, LOCATION_SCOPE,
-    MARKET_ORDERS_SCOPE, PLANETS_SCOPE, SKILLS_SCOPE, WALLET_SCOPE,
+    EsiTransport, ASSET_SCOPE, CALENDAR_SCOPE, CONTRACTS_SCOPE, INDUSTRY_JOBS_SCOPE,
+    LOCATION_SCOPE, MARKET_ORDERS_SCOPE, PLANETS_SCOPE, SKILLS_SCOPE, WALLET_SCOPE,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -473,6 +473,34 @@ impl CharacterSyncService {
             None => CharacterSyncOutcome::Skipped,
         };
         outcomes.push((CharacterSourceKind::MarketOrders, outcome));
+
+        if cancel.is_cancelled() {
+            return pad_skipped(outcomes);
+        }
+        let outcome = match self
+            .claim_source(connection_id, CharacterSourceKind::Contracts, now)
+            .await
+        {
+            Some(claim) => {
+                let result = if granted(&connection, CONTRACTS_SCOPE) {
+                    self.sync_contracts(&access_token, &connection, now).await
+                } else {
+                    Err(SourceFailure::from(format!(
+                        "missing scope: {CONTRACTS_SCOPE}"
+                    )))
+                };
+                self.finish_source(
+                    connection_id,
+                    CharacterSourceKind::Contracts,
+                    claim,
+                    now,
+                    result,
+                )
+                .await
+            }
+            None => CharacterSyncOutcome::Skipped,
+        };
+        outcomes.push((CharacterSourceKind::Contracts, outcome));
 
         if !cancel.is_cancelled() {
             resolvable_ids.extend(self.previously_synced_resolvable_ids(connection_id).await);

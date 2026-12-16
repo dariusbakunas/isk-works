@@ -232,6 +232,7 @@ impl EsiTransport for FixtureEsiTransport {
                 character_id,
                 name: "Fixture Industrialist".to_string(),
                 corporation_id: 98_000_001,
+                alliance_id: None,
                 security_status: Some("5.00000".parse().expect("fixture security status")),
             }],
             not_modified: false,
@@ -610,6 +611,7 @@ pub(super) fn fixture_identity() -> Identity {
             PLANETS_SCOPE.to_string(),
             CALENDAR_SCOPE.to_string(),
             MARKET_ORDERS_SCOPE.to_string(),
+            CONTRACTS_SCOPE.to_string(),
         ]),
     }
 }

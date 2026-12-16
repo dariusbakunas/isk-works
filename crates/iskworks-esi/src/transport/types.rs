@@ -168,6 +168,8 @@ pub struct CharacterPublicInfo {
     pub character_id: i64,
     pub name: String,
     pub corporation_id: i64,
+    /// Absent when the character's corporation is in no alliance.
+    pub alliance_id: Option<i64>,
     pub security_status: Option<Decimal>,
 }
 
@@ -247,6 +249,59 @@ pub struct CharacterOrderObservation {
     pub issued_at: DateTime<Utc>,
     pub duration_days: u32,
     pub escrow: Option<Decimal>,
+}
+
+/// One row of `GET /characters/{id}/contracts/`: a contract the character
+/// issued, accepted or is assigned. `contract_type` and `status` keep ESI's
+/// spelling, so a value ESI adds later is stored rather than rejected.
+/// `assignee_id` and `acceptor_id` read `0` (none) as `None`; money fields
+/// stay lexical, like the wallet and orders parsers.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct CharacterContractObservation {
+    pub contract_id: i64,
+    pub contract_type: String,
+    pub status: String,
+    pub availability: String,
+    pub for_corporation: bool,
+    pub title: Option<String>,
+    pub issuer_id: i64,
+    pub issuer_corporation_id: i64,
+    pub assignee_id: Option<i64>,
+    pub acceptor_id: Option<i64>,
+    pub date_issued: DateTime<Utc>,
+    pub date_expired: DateTime<Utc>,
+    pub date_accepted: Option<DateTime<Utc>>,
+    pub date_completed: Option<DateTime<Utc>>,
+    pub days_to_complete: Option<i32>,
+    pub start_location_id: Option<i64>,
+    pub end_location_id: Option<i64>,
+    pub price: Option<Decimal>,
+    pub buyout: Option<Decimal>,
+    pub reward: Option<Decimal>,
+    pub collateral: Option<Decimal>,
+    pub volume: Option<Decimal>,
+}
+
+/// One item line of a character contract. `is_included = false` marks an
+/// item the issuer asks for in return. `raw_quantity` is `-1` for a
+/// singleton and `-2` for a blueprint copy; ESI omits it otherwise.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct CharacterContractItemObservation {
+    pub record_id: i64,
+    pub type_id: i64,
+    pub quantity: i64,
+    pub raw_quantity: Option<i64>,
+    pub is_singleton: bool,
+    pub is_included: bool,
+}
+
+/// One bid on an auction the character is party to.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct CharacterContractBidObservation {
+    pub bid_id: i64,
+    pub bidder_id: i64,
+    pub amount: Decimal,
+    pub date_bid: DateTime<Utc>,
 }
 
 /// A character's answer to an in-game calendar event.

@@ -191,6 +191,7 @@ export const sourceKindLabel: Record<CharacterSourceKind, string> = {
   planets: "Planetary Colonies",
   calendar: "Calendar Events",
   marketOrders: "Market Orders",
+  contracts: "Contracts",
 };
 
 export const sourceStateMeta: Record<SourceRefreshState, { label: string; tone: Tone }> = {

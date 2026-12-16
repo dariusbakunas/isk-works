@@ -48,6 +48,7 @@ fn detail(name: &str, connection: u128) -> CharacterDetail {
             training_queue_scope_missing: false,
             calendar_scope_missing: false,
             market_orders_scope_missing: false,
+            contracts_scope_missing: false,
             manufacturing_active_jobs: None,
             manufacturing_max_jobs: None,
             reaction_active_jobs: None,

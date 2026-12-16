@@ -8,6 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use iskworks_core::calendar_event::{CalendarEventResponse, CharacterCalendarEvent};
+use iskworks_core::contracts::{
+    CharacterContract, ContractBid, ContractItem, MAX_CONTRACT_ITEM_ATTEMPTS,
+};
 use iskworks_core::market_orders::{CharacterMarketOrder, OrderRange};
 use iskworks_core::{
     CharacterSourceSyncState, ConnectionStatus, EsiSyncKind, EsiSyncRun, EsiSyncRunId,
@@ -16,12 +19,14 @@ use iskworks_core::{
 use iskworks_esi::{
     AssetObservation, AuthenticatedToken, BlueprintAssetObservation,
     CalendarEventDetailObservation, CalendarEventObservation, CharacterAttributesObservation,
-    CharacterIndustryJobObservation, CharacterLocationObservation, CharacterOrderObservation,
-    CharacterPlanetDetailObservation, CharacterPlanetObservation, CharacterPublicInfo,
-    CharacterSkillEntry, CharacterSkillQueueEntry, CharacterSkillsObservation, EsiError,
-    EsiResponse, EsiResponseMetadata, EveEntityName, IndustrySystemCostIndex, PkceVerifier,
-    PlanetPinContentObservation, PlanetPinObservation, RefreshedToken, StructureInformation,
-    WalletBalanceObservation, WalletTransactionObservation, SKILL_QUEUE_SCOPE,
+    CharacterContractBidObservation, CharacterContractItemObservation,
+    CharacterContractObservation, CharacterIndustryJobObservation, CharacterLocationObservation,
+    CharacterOrderObservation, CharacterPlanetDetailObservation, CharacterPlanetObservation,
+    CharacterPublicInfo, CharacterSkillEntry, CharacterSkillQueueEntry, CharacterSkillsObservation,
+    EsiError, EsiResponse, EsiResponseMetadata, EveEntityName, IndustrySystemCostIndex,
+    PkceVerifier, PlanetPinContentObservation, PlanetPinObservation, RefreshedToken,
+    StructureInformation, WalletBalanceObservation, WalletTransactionObservation,
+    SKILL_QUEUE_SCOPE,
 };
 
 use super::policy::retry_interval;
@@ -58,6 +63,7 @@ fn all_scopes() -> Vec<String> {
         PLANETS_SCOPE.to_string(),
         CALENDAR_SCOPE.to_string(),
         MARKET_ORDERS_SCOPE.to_string(),
+        CONTRACTS_SCOPE.to_string(),
     ]
 }
 
@@ -78,6 +84,19 @@ struct RecordingRepository {
     stored_calendar: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterCalendarEvent>)>>,
     recorded_jobs: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterIndustryJobObservation>)>>,
     stored_market_orders: Mutex<Vec<(ConnectedCharacterId, Vec<CharacterMarketOrder>)>>,
+    /// Stored contracts by id, as the storage query sees them.
+    contracts: Mutex<HashMap<i64, FakeContract>>,
+    stored_contract_items: Mutex<Vec<(i64, Vec<ContractItem>)>>,
+    stored_contract_bids: Mutex<Vec<(i64, Vec<ContractBid>)>>,
+}
+
+/// One stored contract and its item-fetch bookkeeping.
+#[derive(Clone)]
+struct FakeContract {
+    contract: CharacterContract,
+    items_fetched: bool,
+    attempts: i32,
+    next_attempt_at: Option<DateTime<Utc>>,
 }
 
 #[async_trait]
@@ -240,6 +259,97 @@ impl CharacterSyncRepository for RecordingRepository {
             .push((connection_id, orders.to_vec()));
         Ok(())
     }
+
+    async fn store_contracts(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contracts: &[CharacterContract],
+        _observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let mut stored = self.contracts.lock().unwrap();
+        for contract in contracts {
+            stored
+                .entry(contract.contract_id)
+                .and_modify(|existing| existing.contract = contract.clone())
+                .or_insert_with(|| FakeContract {
+                    contract: contract.clone(),
+                    items_fetched: false,
+                    attempts: 0,
+                    next_attempt_at: None,
+                });
+        }
+        Ok(())
+    }
+
+    async fn contracts_needing_items(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<i64>, StoreError> {
+        let stored = self.contracts.lock().unwrap();
+        let mut due: Vec<&FakeContract> = stored
+            .values()
+            .filter(|row| {
+                row.contract.has_fetchable_items()
+                    && !row.items_fetched
+                    && row.attempts < MAX_CONTRACT_ITEM_ATTEMPTS
+                    && row.next_attempt_at.is_none_or(|at| at <= now)
+                    && (row.contract.status.is_active() || row.attempts == 0)
+            })
+            .collect();
+        due.sort_by_key(|row| {
+            std::cmp::Reverse((row.contract.date_issued, row.contract.contract_id))
+        });
+        Ok(due
+            .into_iter()
+            .take(usize::try_from(limit).unwrap_or(0))
+            .map(|row| row.contract.contract_id)
+            .collect())
+    }
+
+    async fn store_contract_items(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        items: &[ContractItem],
+        _observed_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        if let Some(row) = self.contracts.lock().unwrap().get_mut(&contract_id) {
+            row.items_fetched = true;
+        }
+        self.stored_contract_items
+            .lock()
+            .unwrap()
+            .push((contract_id, items.to_vec()));
+        Ok(())
+    }
+
+    async fn record_contract_items_failure(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        if let Some(row) = self.contracts.lock().unwrap().get_mut(&contract_id) {
+            row.attempts += 1;
+            row.next_attempt_at = Some(now + chrono::Duration::minutes(5));
+        }
+        Ok(())
+    }
+
+    async fn store_contract_bids(
+        &self,
+        _connection_id: ConnectedCharacterId,
+        contract_id: i64,
+        bids: &[ContractBid],
+    ) -> Result<(), StoreError> {
+        self.stored_contract_bids
+            .lock()
+            .unwrap()
+            .push((contract_id, bids.to_vec()));
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -254,6 +364,14 @@ struct FakeTransport {
     calendar_detail_calls: Mutex<Vec<i64>>,
     /// `None` serves one personal sell order.
     market_orders_override: Mutex<Option<Vec<CharacterOrderObservation>>>,
+    /// The contract list, one inner `Vec` per ESI page; empty serves one
+    /// empty page.
+    contract_pages: Vec<Vec<CharacterContractObservation>>,
+    contract_page_calls: Mutex<Vec<u32>>,
+    /// Contracts whose items fetch fails, and with what.
+    contract_item_failures: HashMap<i64, EsiError>,
+    contract_item_calls: Mutex<Vec<i64>>,
+    contract_bid_calls: Mutex<Vec<i64>>,
 }
 
 impl FakeTransport {
@@ -389,6 +507,7 @@ impl EsiTransport for FakeTransport {
                 character_id,
                 name: "Aeva Stark".to_string(),
                 corporation_id: 98_000_001,
+                alliance_id: None,
                 security_status: Some("5.00000".parse().unwrap()),
             }],
             not_modified: false,
@@ -601,6 +720,70 @@ impl EsiTransport for FakeTransport {
                 .unwrap()
                 .clone()
                 .unwrap_or_else(|| vec![esi_order(7, false, "region")]),
+            not_modified: false,
+            metadata: EsiResponseMetadata::default(),
+        })
+    }
+
+    async fn character_contracts(
+        &self,
+        _access_token: &str,
+        _character_id: i64,
+        page: u32,
+    ) -> Result<EsiResponse<CharacterContractObservation>, EsiError> {
+        self.check("character_contracts")?;
+        self.contract_page_calls.lock().unwrap().push(page);
+        let pages = self.contract_pages.len().max(1);
+        let index = usize::try_from(page).unwrap() - 1;
+        Ok(EsiResponse {
+            records: self.contract_pages.get(index).cloned().unwrap_or_default(),
+            not_modified: false,
+            metadata: EsiResponseMetadata {
+                pages: Some(u32::try_from(pages).unwrap()),
+                ..EsiResponseMetadata::default()
+            },
+        })
+    }
+
+    async fn character_contract_items(
+        &self,
+        _access_token: &str,
+        _character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractItemObservation>, EsiError> {
+        self.contract_item_calls.lock().unwrap().push(contract_id);
+        if let Some(error) = self.contract_item_failures.get(&contract_id) {
+            return Err(error.clone());
+        }
+        Ok(EsiResponse {
+            records: vec![CharacterContractItemObservation {
+                record_id: contract_id * 10,
+                type_id: 34,
+                quantity: 1_000,
+                raw_quantity: None,
+                is_singleton: false,
+                is_included: true,
+            }],
+            not_modified: false,
+            metadata: EsiResponseMetadata::default(),
+        })
+    }
+
+    async fn character_contract_bids(
+        &self,
+        _access_token: &str,
+        _character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractBidObservation>, EsiError> {
+        self.check("character_contract_bids")?;
+        self.contract_bid_calls.lock().unwrap().push(contract_id);
+        Ok(EsiResponse {
+            records: vec![CharacterContractBidObservation {
+                bid_id: contract_id * 100,
+                bidder_id: 2_119_000_009,
+                amount: "150000000".parse().unwrap(),
+                date_bid: "2026-12-15T10:00:00Z".parse().unwrap(),
+            }],
             not_modified: false,
             metadata: EsiResponseMetadata::default(),
         })
@@ -828,11 +1011,11 @@ async fn successful_sync_persists_a_summary_for_every_granted_source() {
         .sync_connection(ConnectedCharacterId::new(), no_cancel())
         .await;
 
-    assert_eq!(outcomes.len(), 10);
+    assert_eq!(outcomes.len(), 11);
     assert!(outcomes
         .iter()
         .all(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded));
-    assert_eq!(repository.completed.lock().unwrap().len(), 10);
+    assert_eq!(repository.completed.lock().unwrap().len(), 11);
     assert!(repository.failed.lock().unwrap().is_empty());
     assert_eq!(repository.registered.lock().unwrap().len(), 1);
 }
@@ -927,7 +1110,7 @@ async fn missing_asset_scope_fails_only_assets() {
         .iter()
         .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
         .count();
-    assert_eq!(succeeded, 9);
+    assert_eq!(succeeded, 10);
     let failed = repository.failed.lock().unwrap();
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].1, CharacterSourceKind::Assets);
@@ -994,7 +1177,7 @@ async fn missing_scope_fails_only_that_source_and_leaves_siblings_unaffected() {
         .iter()
         .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
         .count();
-    assert_eq!(succeeded, 9);
+    assert_eq!(succeeded, 10);
     let failed = repository.failed.lock().unwrap();
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].1, CharacterSourceKind::IndustryJobs);
@@ -1047,7 +1230,7 @@ async fn missing_planets_scope_fails_only_planets() {
             .iter()
             .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
             .count(),
-        9
+        10
     );
 }
 
@@ -1089,8 +1272,8 @@ async fn esi_failure_on_one_source_does_not_abort_the_others() {
         .iter()
         .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
         .count();
-    assert_eq!(succeeded, 9);
-    assert_eq!(repository.completed.lock().unwrap().len(), 9);
+    assert_eq!(succeeded, 10);
+    assert_eq!(repository.completed.lock().unwrap().len(), 10);
     assert_eq!(repository.failed.lock().unwrap().len(), 1);
 }
 
@@ -1128,7 +1311,7 @@ async fn esi_timeout_on_one_source_fails_it_and_reschedules_in_five_minutes() {
             .iter()
             .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
             .count(),
-        9
+        10
     );
     // Exactly one attempt was made for Location -- no in-pass retry.
     let location_failures = repository
@@ -1255,8 +1438,8 @@ async fn a_source_not_yet_due_is_skipped_but_others_still_sync() {
         .iter()
         .filter(|(_, outcome)| *outcome == CharacterSyncOutcome::Succeeded)
         .count();
-    assert_eq!(succeeded, 9);
-    assert_eq!(repository.completed.lock().unwrap().len(), 9);
+    assert_eq!(succeeded, 10);
+    assert_eq!(repository.completed.lock().unwrap().len(), 10);
     assert!(repository
         .failed
         .lock()
@@ -1707,10 +1890,10 @@ async fn every_source_refresh_is_recorded_by_kind_and_result() {
     assert_eq!(runs("location", "failed"), 1);
     assert_eq!(runs("skills", "success"), 1);
     assert_eq!(runs("assets", "success"), 1);
-    assert_eq!(recorded.counter("iskworks_esi_sync_runs_total", &[]), 10);
+    assert_eq!(recorded.counter("iskworks_esi_sync_runs_total", &[]), 11);
     assert_eq!(
         recorded.histogram_count("iskworks_esi_sync_duration_seconds", &[]),
-        10
+        11
     );
     let last_success = "iskworks_esi_sync_last_success_timestamp_seconds";
     assert!(recorded.has(last_success, &[("kind", "skills")]));
@@ -2024,4 +2207,187 @@ async fn an_unknown_order_range_fails_the_source_without_storing() {
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].1, CharacterSourceKind::MarketOrders);
     assert!(repository.stored_market_orders.lock().unwrap().is_empty());
+}
+
+fn esi_contract(
+    contract_id: i64,
+    contract_type: &str,
+    status: &str,
+) -> CharacterContractObservation {
+    CharacterContractObservation {
+        contract_id,
+        contract_type: contract_type.to_string(),
+        status: status.to_string(),
+        availability: "public".to_string(),
+        for_corporation: false,
+        title: None,
+        issuer_id: 2_119_000_001,
+        issuer_corporation_id: 98_000_001,
+        assignee_id: None,
+        acceptor_id: None,
+        date_issued: Utc::now() - chrono::Duration::days(contract_id),
+        date_expired: Utc::now() + chrono::Duration::days(14),
+        date_accepted: None,
+        date_completed: None,
+        days_to_complete: None,
+        start_location_id: Some(60_003_760),
+        end_location_id: Some(60_003_760),
+        price: Some("1000000".parse().unwrap()),
+        buyout: None,
+        reward: None,
+        collateral: None,
+        volume: Some("10".parse().unwrap()),
+    }
+}
+
+fn contracts_summary(repository: &RecordingRepository) -> Value {
+    repository
+        .completed
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, kind, _)| *kind == CharacterSourceKind::Contracts)
+        .map(|(_, _, summary)| summary.clone())
+        .expect("contracts source completed")
+}
+
+#[tokio::test]
+async fn contracts_sync_reads_every_page_then_items_and_auction_bids() {
+    let transport = FakeTransport {
+        contract_pages: vec![
+            vec![
+                esi_contract(1, "item_exchange", "outstanding"),
+                esi_contract(2, "courier", "in_progress"),
+            ],
+            vec![
+                esi_contract(3, "auction", "outstanding"),
+                esi_contract(4, "auction", "finished"),
+            ],
+        ],
+        ..FakeTransport::default()
+    };
+    let connection = connection(all_scopes());
+    let connection_id = connection.id;
+    let (repository, service) = service(RecordingRepository::default(), transport, connection);
+
+    service.sync_connection(connection_id, no_cancel()).await;
+
+    assert!(repository.failed.lock().unwrap().is_empty());
+    assert_eq!(repository.contracts.lock().unwrap().len(), 4);
+    // Bids only for the outstanding auction.
+    let bids = repository.stored_contract_bids.lock().unwrap();
+    assert_eq!(bids.len(), 1);
+    assert_eq!(bids[0].0, 3);
+    // Items for exchanges and auctions, newest first; never the courier.
+    let items: Vec<i64> = repository
+        .stored_contract_items
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(contract_id, _)| *contract_id)
+        .collect();
+    assert_eq!(items, vec![1, 3, 4]);
+    let summary = contracts_summary(&repository);
+    assert_eq!(summary["contracts"], 4);
+    assert_eq!(summary["outstanding"], 2);
+    assert_eq!(summary["inProgress"], 1);
+    assert_eq!(summary["itemsFetched"], 3);
+    assert_eq!(summary["itemsFailed"], 0);
+}
+
+#[tokio::test]
+async fn a_failed_items_fetch_backs_off_without_failing_the_source() {
+    let transport = FakeTransport {
+        contract_pages: vec![vec![
+            esi_contract(1, "item_exchange", "outstanding"),
+            esi_contract(2, "item_exchange", "outstanding"),
+        ]],
+        contract_item_failures: HashMap::from([(1, EsiError::TemporaryFailure)]),
+        ..FakeTransport::default()
+    };
+    let connection = connection(all_scopes());
+    let connection_id = connection.id;
+    let (repository, service) = service(RecordingRepository::default(), transport, connection);
+
+    service.sync_connection(connection_id, no_cancel()).await;
+
+    assert!(repository.failed.lock().unwrap().is_empty());
+    let stored = repository.contracts.lock().unwrap();
+    assert_eq!(stored[&1].attempts, 1);
+    assert!(!stored[&1].items_fetched);
+    assert!(stored[&2].items_fetched);
+    drop(stored);
+    let summary = contracts_summary(&repository);
+    assert_eq!(summary["itemsFetched"], 1);
+    assert_eq!(summary["itemsFailed"], 1);
+}
+
+#[tokio::test]
+async fn an_error_limit_stops_item_fetches_for_this_sync() {
+    let transport = FakeTransport {
+        contract_pages: vec![vec![
+            esi_contract(1, "item_exchange", "outstanding"),
+            esi_contract(2, "item_exchange", "outstanding"),
+        ]],
+        contract_item_failures: HashMap::from([(
+            1,
+            EsiError::EsiErrorLimit {
+                reset_seconds: Some(30),
+            },
+        )]),
+        ..FakeTransport::default()
+    };
+    let connection = connection(all_scopes());
+    let connection_id = connection.id;
+    let (repository, service) = service(RecordingRepository::default(), transport, connection);
+
+    service.sync_connection(connection_id, no_cancel()).await;
+
+    // Not the contract's fault: no attempt counted, and contract 2 waits.
+    let stored = repository.contracts.lock().unwrap();
+    assert_eq!(stored[&1].attempts, 0);
+    assert!(!stored[&2].items_fetched);
+    drop(stored);
+    assert!(repository.failed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_contract_list_fails_the_source_and_stores_nothing() {
+    let (repository, service) = service(
+        RecordingRepository::default(),
+        FakeTransport::failing("character_contracts", EsiError::TemporaryFailure),
+        connection(all_scopes()),
+    );
+
+    service
+        .sync_connection(ConnectedCharacterId::new(), no_cancel())
+        .await;
+
+    let failed = repository.failed.lock().unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].1, CharacterSourceKind::Contracts);
+    assert!(repository.contracts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn missing_contracts_scope_fails_only_contracts() {
+    let mut scopes = all_scopes();
+    scopes.retain(|scope| scope != CONTRACTS_SCOPE);
+    let (repository, service) = service(
+        RecordingRepository::default(),
+        FakeTransport::default(),
+        connection(scopes),
+    );
+
+    service
+        .sync_connection(ConnectedCharacterId::new(), no_cancel())
+        .await;
+
+    let failed = repository.failed.lock().unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].1, CharacterSourceKind::Contracts);
+    assert_eq!(
+        failed[0].2,
+        "missing scope: esi-contracts.read_character_contracts.v1"
+    );
 }

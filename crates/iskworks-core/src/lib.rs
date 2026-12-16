@@ -15,6 +15,7 @@ mod candidate;
 pub mod canonical_planner;
 mod character_sources;
 mod component_expansion;
+pub mod contracts;
 mod encrypted_secret;
 mod esi_asset_snapshot;
 mod esi_connection;

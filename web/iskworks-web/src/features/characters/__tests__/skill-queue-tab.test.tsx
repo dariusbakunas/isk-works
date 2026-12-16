@@ -54,6 +54,7 @@ function detail(overrides: Partial<CharacterDetail> = {}): CharacterDetail {
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: null,
     manufacturingMaxJobs: null,
     reactionActiveJobs: null,

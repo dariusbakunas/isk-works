@@ -18,3 +18,6 @@ pub const PLANETS_SCOPE: &str = "esi-planets.manage_planets.v1";
 pub const CALENDAR_SCOPE: &str = "esi-calendar.read_calendar_events.v1";
 /// Read access to the character's own active and historical market orders.
 pub const MARKET_ORDERS_SCOPE: &str = "esi-markets.read_character_orders.v1";
+/// Read access to the contracts the character issued, accepted or is
+/// assigned, with their items and bids (ESI has no contract writes).
+pub const CONTRACTS_SCOPE: &str = "esi-contracts.read_character_contracts.v1";

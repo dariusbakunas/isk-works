@@ -120,6 +120,7 @@ export function characterDetail(overrides: Partial<CharacterDetail> = {}): Chara
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: null,
     manufacturingMaxJobs: null,
     reactionActiveJobs: null,

@@ -57,6 +57,7 @@ function detailFixture(overrides: Partial<CharacterDetail> = {}): CharacterDetai
     trainingQueueScopeMissing: false,
     calendarScopeMissing: false,
     marketOrdersScopeMissing: false,
+    contractsScopeMissing: false,
     manufacturingActiveJobs: 8,
     manufacturingMaxJobs: 10,
     reactionActiveJobs: 0,

@@ -223,6 +223,37 @@ pub trait EsiTransport: Send + Sync {
         let _ = (access_token, character_id);
         Err(EsiError::PermanentFailure)
     }
+    /// One page of the character's contracts (1-based `page`): the last 30
+    /// days, plus any still in progress. `metadata.pages` gives the count.
+    async fn character_contracts(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        page: u32,
+    ) -> Result<EsiResponse<CharacterContractObservation>, EsiError> {
+        let _ = (access_token, character_id, page);
+        Err(EsiError::PermanentFailure)
+    }
+    /// The items of one contract the character is party to. Not paged.
+    async fn character_contract_items(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractItemObservation>, EsiError> {
+        let _ = (access_token, character_id, contract_id);
+        Err(EsiError::PermanentFailure)
+    }
+    /// The bids on one auction the character is party to. Not paged.
+    async fn character_contract_bids(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractBidObservation>, EsiError> {
+        let _ = (access_token, character_id, contract_id);
+        Err(EsiError::PermanentFailure)
+    }
 }
 
 #[cfg(test)]

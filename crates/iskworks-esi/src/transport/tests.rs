@@ -960,10 +960,22 @@ fn parse_character_public_info_reads_identity_corp_and_security_status() {
     assert_eq!(info.character_id, 2_119_000_001);
     assert_eq!(info.name, "Aeva Stark");
     assert_eq!(info.corporation_id, 98_000_001);
+    assert_eq!(info.alliance_id, None);
     assert_eq!(
         info.security_status,
         Some(rust_decimal::Decimal::from_str("-0.28345").unwrap())
     );
+}
+
+#[test]
+fn parse_character_public_info_keeps_the_alliance() {
+    let raw = serde_json::json!({
+        "name": "Aeva Stark",
+        "corporation_id": 98_000_001,
+        "alliance_id": 99_000_001,
+    });
+    let info = parse_character_public_info(2_119_000_001, raw).unwrap();
+    assert_eq!(info.alliance_id, Some(99_000_001));
 }
 
 #[test]
@@ -2144,4 +2156,179 @@ fn parse_character_attributes_rejects_a_missing_attribute() {
         parse_character_attributes(raw),
         Err(EsiError::InvalidResponse)
     ));
+}
+
+fn json_response(body: &str, extra_headers: &str) -> &'static str {
+    Box::leak(
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_boxed_str(),
+    )
+}
+
+#[test]
+fn parse_character_contract_reads_an_item_exchange() {
+    let contract = parse_character_contract(serde_json::json!({
+        "acceptor_id": 0, "assignee_id": 0, "availability": "public",
+        "buyout": 0.0, "collateral": 0.0, "contract_id": 803_052_961,
+        "date_expired": "2026-12-25T18:00:00Z", "date_issued": "2026-12-15T18:00:00Z",
+        "days_to_complete": 0, "end_location_id": 60_003_760, "for_corporation": false,
+        "issuer_corporation_id": 98_000_001, "issuer_id": 2_119_000_001_i64,
+        "price": 265_000_000.0, "reward": 0.0, "start_location_id": 60_003_760,
+        "status": "outstanding", "title": "", "type": "item_exchange", "volume": 10_000.0
+    }))
+    .unwrap();
+    assert_eq!(contract.contract_type, "item_exchange");
+    assert_eq!(contract.status, "outstanding");
+    assert_eq!(contract.assignee_id, None);
+    assert_eq!(contract.acceptor_id, None);
+    assert_eq!(contract.title, None);
+    assert_eq!(
+        contract.price,
+        Some(Decimal::from_str("265000000.0").unwrap())
+    );
+    assert_eq!(contract.date_accepted, None);
+}
+
+#[test]
+fn parse_character_contract_reads_an_accepted_courier() {
+    let contract = parse_character_contract(serde_json::json!({
+        "acceptor_id": 98_000_777, "assignee_id": 0, "availability": "public",
+        "collateral": 450_000_000.0, "contract_id": 803_084_917,
+        "date_accepted": "2026-12-15T09:09:00Z",
+        "date_expired": "2026-12-29T09:00:00Z", "date_issued": "2026-12-14T23:09:00Z",
+        "days_to_complete": 3, "end_location_id": 60_003_760, "for_corporation": false,
+        "issuer_corporation_id": 98_000_001, "issuer_id": 2_119_000_001_i64,
+        "reward": 18_000_000.0, "start_location_id": 1_035_466_617_946_i64,
+        "status": "in_progress", "title": " Components for Jita ", "type": "courier",
+        "volume": 12_500.0
+    }))
+    .unwrap();
+    assert_eq!(contract.acceptor_id, Some(98_000_777));
+    assert_eq!(contract.days_to_complete, Some(3));
+    assert_eq!(contract.title.as_deref(), Some("Components for Jita"));
+    assert_eq!(
+        contract.date_accepted,
+        Some("2026-12-15T09:09:00Z".parse().unwrap())
+    );
+    assert_eq!(contract.price, None);
+}
+
+#[test]
+fn parse_character_contract_keeps_an_unknown_type_and_status() {
+    let contract = parse_character_contract(serde_json::json!({
+        "availability": "personal", "contract_id": 1,
+        "date_expired": "2026-12-25T18:00:00Z", "date_issued": "2026-12-15T18:00:00Z",
+        "for_corporation": true, "issuer_corporation_id": 2, "issuer_id": 3,
+        "assignee_id": 4, "status": "brand_new_status", "type": "brand_new_type"
+    }))
+    .unwrap();
+    assert_eq!(contract.contract_type, "brand_new_type");
+    assert_eq!(contract.status, "brand_new_status");
+    assert!(contract.for_corporation);
+    assert_eq!(contract.assignee_id, Some(4));
+}
+
+#[test]
+fn parse_character_contract_auction_keeps_buyout() {
+    let contract = parse_character_contract(serde_json::json!({
+        "availability": "public", "buyout": 55_000_000.0, "contract_id": 803_078_410,
+        "date_expired": "2026-12-18T18:09:00Z", "date_issued": "2026-12-15T03:09:00Z",
+        "issuer_corporation_id": 2, "issuer_id": 3, "price": 39_000_000.0,
+        "status": "outstanding", "type": "auction"
+    }))
+    .unwrap();
+    assert_eq!(
+        contract.buyout,
+        Some(Decimal::from_str("55000000.0").unwrap())
+    );
+    assert!(!contract.for_corporation);
+}
+
+#[test]
+fn parse_character_contract_item_reads_a_bpc_and_an_asked_for_item() {
+    let bpc = parse_character_contract_item(serde_json::json!({
+        "is_included": true, "is_singleton": true, "quantity": 1,
+        "raw_quantity": -2, "record_id": 5_395_171_885_i64, "type_id": 1151
+    }))
+    .unwrap();
+    assert_eq!(bpc.raw_quantity, Some(-2));
+    assert!(bpc.is_included);
+    let wanted = parse_character_contract_item(serde_json::json!({
+        "is_included": false, "is_singleton": false, "quantity": 1,
+        "record_id": 7, "type_id": 626
+    }))
+    .unwrap();
+    assert!(!wanted.is_included);
+    assert_eq!(wanted.raw_quantity, None);
+}
+
+#[test]
+fn parse_character_contract_bid_reads_the_amount_lexically() {
+    let bid = parse_character_contract_bid(serde_json::json!({
+        "amount": 41_200_000.1, "bid_id": 9, "bidder_id": 2_119_000_009_i64,
+        "date_bid": "2026-12-16T13:57:00Z"
+    }))
+    .unwrap();
+    assert_eq!(bid.amount.to_string(), "41200000.1");
+    assert_eq!(bid.bidder_id, 2_119_000_009);
+}
+
+#[tokio::test]
+async fn character_contracts_reads_one_page_and_reports_the_page_count() {
+    let page = json_response(
+        r#"[{"availability":"public","contract_id":1,"date_expired":"2026-12-25T18:00:00Z","date_issued":"2026-12-15T18:00:00Z","issuer_corporation_id":2,"issuer_id":3,"status":"outstanding","type":"item_exchange"}]"#,
+        "x-pages: 3\r\n",
+    );
+    let (base_url, server) = spawn_scripted_esi(vec![page]).await;
+    let transport = HttpEsiTransport::public(base_url);
+
+    let response = transport
+        .character_contracts("contracts-token", 2_119_000_001, 2)
+        .await
+        .unwrap();
+    let seen = server.await.unwrap();
+
+    assert_eq!(
+        seen,
+        vec!["GET /latest/characters/2119000001/contracts/?page=2 HTTP/1.1"]
+    );
+    assert_eq!(response.records.len(), 1);
+    assert_eq!(response.metadata.pages, Some(3));
+}
+
+#[tokio::test]
+async fn character_contract_items_and_bids_use_their_routes() {
+    let items = json_response(
+        r#"[{"is_included":true,"is_singleton":false,"quantity":20,"record_id":1,"type_id":21009}]"#,
+        "",
+    );
+    let bids = json_response(
+        r#"[{"amount":41200000.0,"bid_id":9,"bidder_id":4,"date_bid":"2026-12-16T13:57:00Z"}]"#,
+        "",
+    );
+    let (base_url, server) = spawn_scripted_esi(vec![items, bids]).await;
+    let transport = HttpEsiTransport::public(base_url);
+
+    let items = transport
+        .character_contract_items("token", 2_119_000_001, 803_071_005)
+        .await
+        .unwrap();
+    let bids = transport
+        .character_contract_bids("token", 2_119_000_001, 803_078_410)
+        .await
+        .unwrap();
+    let seen = server.await.unwrap();
+
+    assert_eq!(
+        seen,
+        vec![
+            "GET /latest/characters/2119000001/contracts/803071005/items/ HTTP/1.1",
+            "GET /latest/characters/2119000001/contracts/803078410/bids/ HTTP/1.1",
+        ]
+    );
+    assert_eq!(items.records[0].quantity, 20);
+    assert_eq!(bids.records[0].bid_id, 9);
 }
