@@ -435,6 +435,79 @@ pub(super) fn parse_character_order(raw: Value) -> Result<CharacterOrderObservat
     })
 }
 
+/// `0` is ESI's "nobody" for a contract's assignee and acceptor.
+fn optional_party(raw: &Value, key: &'static str) -> Option<i64> {
+    optional_i64(raw, key).filter(|id| *id != 0)
+}
+
+pub(super) fn parse_character_contract(
+    raw: Value,
+) -> Result<CharacterContractObservation, EsiError> {
+    Ok(CharacterContractObservation {
+        contract_id: required_i64(&raw, "contract_id")?,
+        contract_type: required_str(&raw, "type")?,
+        status: required_str(&raw, "status")?,
+        availability: required_str(&raw, "availability")?,
+        for_corporation: raw
+            .get("for_corporation")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        title: raw
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_string),
+        issuer_id: required_i64(&raw, "issuer_id")?,
+        issuer_corporation_id: required_i64(&raw, "issuer_corporation_id")?,
+        assignee_id: optional_party(&raw, "assignee_id"),
+        acceptor_id: optional_party(&raw, "acceptor_id"),
+        date_issued: required_date(&raw, "date_issued")?,
+        date_expired: required_date(&raw, "date_expired")?,
+        date_accepted: optional_date(&raw, "date_accepted"),
+        date_completed: optional_date(&raw, "date_completed"),
+        days_to_complete: optional_i64(&raw, "days_to_complete")
+            .and_then(|days| i32::try_from(days).ok()),
+        start_location_id: optional_i64(&raw, "start_location_id"),
+        end_location_id: optional_i64(&raw, "end_location_id"),
+        price: optional_decimal(&raw, "price"),
+        buyout: optional_decimal(&raw, "buyout"),
+        reward: optional_decimal(&raw, "reward"),
+        collateral: optional_decimal(&raw, "collateral"),
+        volume: optional_decimal(&raw, "volume"),
+    })
+}
+
+pub(super) fn parse_character_contract_item(
+    raw: Value,
+) -> Result<CharacterContractItemObservation, EsiError> {
+    Ok(CharacterContractItemObservation {
+        record_id: required_i64(&raw, "record_id")?,
+        type_id: required_i64(&raw, "type_id")?,
+        quantity: required_i64(&raw, "quantity")?,
+        raw_quantity: optional_i64(&raw, "raw_quantity"),
+        is_singleton: raw
+            .get("is_singleton")
+            .and_then(Value::as_bool)
+            .ok_or(EsiError::InvalidResponse)?,
+        is_included: raw
+            .get("is_included")
+            .and_then(Value::as_bool)
+            .ok_or(EsiError::InvalidResponse)?,
+    })
+}
+
+pub(super) fn parse_character_contract_bid(
+    raw: Value,
+) -> Result<CharacterContractBidObservation, EsiError> {
+    Ok(CharacterContractBidObservation {
+        bid_id: required_i64(&raw, "bid_id")?,
+        bidder_id: required_i64(&raw, "bidder_id")?,
+        amount: optional_decimal(&raw, "amount").ok_or(EsiError::InvalidResponse)?,
+        date_bid: required_date(&raw, "date_bid")?,
+    })
+}
+
 pub(super) fn parse_calendar_event(raw: Value) -> Result<CalendarEventObservation, EsiError> {
     Ok(CalendarEventObservation {
         event_id: required_i64(&raw, "event_id")?,

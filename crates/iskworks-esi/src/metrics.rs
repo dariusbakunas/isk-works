@@ -62,6 +62,9 @@ pub(crate) enum EsiRoute {
     CharacterCalendar,
     CharacterCalendarEvent,
     CharacterOrders,
+    CharacterContracts,
+    CharacterContractItems,
+    CharacterContractBids,
     /// The downtime guard's `/status/` probe.
     Status,
     SsoToken,
@@ -71,7 +74,7 @@ pub(crate) enum EsiRoute {
 
 impl EsiRoute {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 29] = [
         Self::CharacterAssets,
         Self::CharacterBlueprints,
         Self::CharacterWalletTransactions,
@@ -94,6 +97,9 @@ impl EsiRoute {
         Self::CharacterCalendar,
         Self::CharacterCalendarEvent,
         Self::CharacterOrders,
+        Self::CharacterContracts,
+        Self::CharacterContractItems,
+        Self::CharacterContractBids,
         Self::Status,
         Self::SsoToken,
         Self::SsoRevoke,
@@ -125,6 +131,13 @@ impl EsiRoute {
             Self::CharacterCalendar => "/characters/{character_id}/calendar/",
             Self::CharacterCalendarEvent => "/characters/{character_id}/calendar/{event_id}/",
             Self::CharacterOrders => "/characters/{character_id}/orders/",
+            Self::CharacterContracts => "/characters/{character_id}/contracts/",
+            Self::CharacterContractItems => {
+                "/characters/{character_id}/contracts/{contract_id}/items/"
+            }
+            Self::CharacterContractBids => {
+                "/characters/{character_id}/contracts/{contract_id}/bids/"
+            }
             Self::Status => "/status/",
             Self::SsoToken => "sso:token",
             Self::SsoRevoke => "sso:revoke",
@@ -146,6 +159,7 @@ impl EsiRoute {
             Self::CharacterAssets
                 | Self::CharacterBlueprints
                 | Self::CharacterWalletJournal
+                | Self::CharacterContracts
                 | Self::RegionMarketOrders
                 | Self::StructureMarketOrders
         )

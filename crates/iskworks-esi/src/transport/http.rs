@@ -1270,6 +1270,101 @@ impl EsiTransport for HttpEsiTransport {
             metadata,
         })
     }
+    async fn character_contracts(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        page: u32,
+    ) -> Result<EsiResponse<CharacterContractObservation>, EsiError> {
+        let response = self
+            .get_json(
+                EsiRoute::CharacterContracts,
+                format!(
+                    "{}/latest/characters/{character_id}/contracts/?page={page}",
+                    self.esi_base_url
+                ),
+                access_token,
+                None,
+            )
+            .await?;
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_character_contract)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        })
+    }
+
+    async fn character_contract_items(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractItemObservation>, EsiError> {
+        let response = self
+            .get_json(
+                EsiRoute::CharacterContractItems,
+                format!(
+                    "{}/latest/characters/{character_id}/contracts/{contract_id}/items/",
+                    self.esi_base_url
+                ),
+                access_token,
+                None,
+            )
+            .await?;
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_character_contract_item)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        })
+    }
+
+    async fn character_contract_bids(
+        &self,
+        access_token: &str,
+        character_id: i64,
+        contract_id: i64,
+    ) -> Result<EsiResponse<CharacterContractBidObservation>, EsiError> {
+        let response = self
+            .get_json(
+                EsiRoute::CharacterContractBids,
+                format!(
+                    "{}/latest/characters/{character_id}/contracts/{contract_id}/bids/",
+                    self.esi_base_url
+                ),
+                access_token,
+                None,
+            )
+            .await?;
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_character_contract_bid)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        })
+    }
 }
 
 /// The part of ESI's `/status/` answer the downtime probe reads.
