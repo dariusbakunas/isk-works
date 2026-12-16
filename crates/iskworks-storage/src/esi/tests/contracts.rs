@@ -180,6 +180,20 @@ async fn items_are_fetched_once_per_workspace_newest_first(pool: PgPool) {
             .unwrap(),
         vec![2]
     );
+    // A character that first sees the contract after its items were stored
+    // gets its row marked fetched too.
+    let gamma = fixture_connection(&pool, workspace_id, owner_id, "Gamma").await;
+    repository
+        .store_contracts(gamma.id, &contracts[..1], now)
+        .await
+        .unwrap();
+    let unfetched: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM character_contracts WHERE contract_id = 1 AND items_fetched_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unfetched, 0);
     let items: i64 =
         sqlx::query_scalar("SELECT count(*) FROM character_contract_items WHERE contract_id = 1")
             .fetch_one(&pool)

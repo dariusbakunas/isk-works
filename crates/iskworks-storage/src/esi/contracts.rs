@@ -99,6 +99,22 @@ impl PgEsiRepository {
             .await
             .map_err(map_sqlx)?;
         }
+        // Items are stored once per workspace: a contract this character sees
+        // after another one fetched its items is already fetched.
+        sqlx::query(
+            r#"UPDATE character_contracts mine
+               SET items_fetched_at = other.items_fetched_at
+               FROM character_contracts other
+               WHERE mine.connection_id = $1
+                 AND mine.items_fetched_at IS NULL
+                 AND other.workspace_id = mine.workspace_id
+                 AND other.contract_id = mine.contract_id
+                 AND other.items_fetched_at IS NOT NULL"#,
+        )
+        .bind(connection_id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx)?;
         tx.commit().await.map_err(map_sqlx)
     }
 
