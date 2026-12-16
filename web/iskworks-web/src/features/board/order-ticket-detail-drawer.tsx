@@ -25,6 +25,7 @@ import { RecordOutcomeDialog } from "./recording/record-outcome-dialog";
 import { recordingTerms } from "./recording/recording-meta";
 import { RecordingSection } from "./recording/recording-section";
 import { TicketJobsSection } from "./ticket-jobs-section";
+import { InventionPlanSection } from "./invention-plan-section";
 import { TypeInfoButton } from "../../components/type-info/type-info-button";
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
@@ -461,7 +462,11 @@ export function OrderTicketDetailDrawer({
           </div>
         </div>
 
-        {ticket.kind !== "generic" ? (
+        {ticket.kind === "invention" && ticket.inventionSnapshot ? (
+          <InventionPlanSection attempts={ticket.quantity ?? 0} snapshot={ticket.inventionSnapshot} />
+        ) : null}
+
+        {ticket.kind !== "generic" && ticket.kind !== "invention" ? (
           <div className="space-y-1">
             <SectionHeading>Output</SectionHeading>
             <p className="text-sm font-semibold text-foreground">{ticket.capturedName}</p>
@@ -477,7 +482,7 @@ export function OrderTicketDetailDrawer({
           </div>
         ) : null}
 
-        {ticket.kind === "manufacturing" || ticket.kind === "reaction" ? (
+        {ticket.kind === "manufacturing" || ticket.kind === "reaction" || ticket.kind === "invention" ? (
           <TicketJobsSection jobs={jobs} nowMs={nowMs} onChanged={onChanged} ticket={ticket} />
         ) : null}
 
@@ -600,7 +605,7 @@ export function OrderTicketDetailDrawer({
           <dl className="space-y-1 text-xs">
             <SectionHeading>Economics</SectionHeading>
             {unitCost ? (
-              <Row label="Unit cost">
+              <Row label={ticket.kind === "invention" ? "Per attempt" : "Unit cost"}>
                 <MoneyAmount value={unitCost} />
               </Row>
             ) : null}

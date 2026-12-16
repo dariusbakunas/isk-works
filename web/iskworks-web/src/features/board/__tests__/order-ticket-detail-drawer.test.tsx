@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { IndustryJob } from "../../../api/characters";
+import type { TicketInventoryRecording } from "../../../api/industry";
 import { OrderTicketDetailDrawer } from "../order-ticket-detail-drawer";
 import { facilityProfile } from "../../industry/builds/graph/__tests__/fixtures";
-import { ticketFixture } from "./fixtures";
+import { inventionTicketFixture, ticketFixture } from "./fixtures";
 import { WithToolWindows } from "../../../test/tool-windows";
 
 const industryApi = vi.hoisted(() => ({
@@ -1051,4 +1052,99 @@ it("a ticket's item opens in Type Info; generic tickets have none", () => {
     wrapper: WithToolWindows,
   });
   expect(screen.queryByRole("button", { name: /^Show info: / })).not.toBeInTheDocument();
+});
+
+function inventionRecording(overrides: Partial<TicketInventoryRecording> = {}): TicketInventoryRecording {
+  return {
+    id: "recording-1",
+    ticketId: "ticket-104",
+    kind: "invention",
+    recordedQuantity: null,
+    runsCompleted: 12,
+    installationCost: "214000",
+    outputTypeId: null,
+    outputQuantity: null,
+    locationNote: "",
+    note: "",
+    recordedAt: "2026-12-15T10:00:00Z",
+    revertedAt: null,
+    status: "recorded",
+    effects: [],
+    invention: {
+      successfulAttempts: 5,
+      decryptorTypeId: 34_208,
+      otherCost: "0",
+      totalCost: "17902000",
+      writtenOffCost: "0",
+      copiesAttached: 3,
+    },
+    ...overrides,
+  };
+}
+
+describe("OrderTicketDetailDrawer for an invention ticket", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows the frozen plan instead of an output", () => {
+    render(<OrderTicketDetailDrawer onClose={() => {}} ticket={inventionTicketFixture()} />);
+
+    const plan = screen.getByRole("region", { name: "Plan" });
+    expect(within(plan).getByText("Hammerhead I Blueprint")).toBeInTheDocument();
+    expect(within(plan).getByText("Hammerhead II")).toBeInTheDocument();
+    expect(within(plan).getByText("69.7% chance")).toBeInTheDocument();
+    expect(within(plan).getByText("ME 3 · TE 2 · 13 runs")).toBeInTheDocument();
+    expect(within(plan).getByText("Tama · Raitaru")).toBeInTheDocument();
+    expect(within(plan).getByText("Datacore - Electronic Engineering × 2")).toBeInTheDocument();
+    expect(within(plan).getByText("Parity Decryptor")).toBeInTheDocument();
+    expect(within(plan).getByText("T1 copy, one run")).toBeInTheDocument();
+    expect(within(plan).getByText("Expected per copy")).toBeInTheDocument();
+    expect(screen.queryByText(/units/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Record invention" })).toBeInTheDocument();
+  });
+
+  it("lists its jobs with the copies each yielded", () => {
+    render(
+      <OrderTicketDetailDrawer
+        jobs={[
+          jobFixture({ jobId: 500, activity: "invention", runs: 10, status: "delivered", successfulRuns: 4 }),
+          jobFixture({ jobId: 501, activity: "invention", runs: 2, status: "delivered", successfulRuns: 1 }),
+        ]}
+        onClose={() => {}}
+        ticket={inventionTicketFixture()}
+      />,
+    );
+
+    expect(screen.getByText("4 of 10")).toBeInTheDocument();
+    expect(screen.getByText("12 attempts finished · 5 copies")).toBeInTheDocument();
+  });
+
+  it("names each recording's copies, cost and how many copies were found", () => {
+    render(
+      <OrderTicketDetailDrawer
+        onClose={() => {}}
+        ticket={inventionTicketFixture({
+          recordings: [
+            inventionRecording(),
+            inventionRecording({
+              id: "recording-2",
+              invention: {
+                successfulAttempts: 0,
+                decryptorTypeId: null,
+                otherCost: "0",
+                totalCost: "17902000",
+                writtenOffCost: "17902000",
+                copiesAttached: 0,
+              },
+            }),
+          ],
+        })}
+      />,
+    );
+
+    const history = screen.getByRole("region", { name: "Recording" });
+    expect(within(history).getByText("12 attempts · 5 copies")).toBeInTheDocument();
+    expect(within(history).getByText("3 of 5 copies found")).toBeInTheDocument();
+    expect(within(history).getByText("12 attempts · no copies")).toBeInTheDocument();
+    expect(within(history).getByText(/Written off/)).toBeInTheDocument();
+  });
 });
