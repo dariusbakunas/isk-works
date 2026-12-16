@@ -310,6 +310,202 @@ pub fn derived_state(contract: &CharacterContract, now: DateTime<Utc>) -> Option
     }
 }
 
+/// Where a contract sits on the page, from the workspace's point of view.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContractSection {
+    /// Issued by a workspace character to someone outside the workspace
+    /// (or public).
+    Issued,
+    /// Outstanding, offered to a workspace character (or their corporation
+    /// or alliance) by someone outside the workspace.
+    AssignedToMe,
+    /// A courier a workspace character accepted, still in progress.
+    Hauling,
+    /// Issuer and counterparty are both workspace characters.
+    BetweenMyCharacters,
+    /// Everything no longer outstanding or in progress.
+    History,
+}
+
+/// A workspace character's part in a contract.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContractRole {
+    Issuer,
+    /// Directly, or through their corporation or alliance.
+    Assignee,
+    Acceptor,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRole {
+    pub connection_id: ConnectedCharacterId,
+    pub eve_character_id: i64,
+    pub role: ContractRole,
+}
+
+/// One contract as the page shows it: deduplicated across the connections
+/// that see it, with every workspace character's role.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct ContractRow {
+    pub contract: CharacterContract,
+    pub section: ContractSection,
+    pub roles: Vec<WorkspaceRole>,
+    /// The connections that synced a copy.
+    pub seen_by: Vec<ConnectedCharacterId>,
+    pub status_changed_at: Option<DateTime<Utc>>,
+    pub items_fetched: bool,
+}
+
+impl ContractRow {
+    #[must_use]
+    pub fn has_role(&self, role: ContractRole) -> bool {
+        self.roles.iter().any(|entry| entry.role == role)
+    }
+}
+
+/// Who counts as "me" on the page.
+struct Workspace<'a> {
+    characters: HashMap<i64, &'a ContractCharacter>,
+}
+
+impl<'a> Workspace<'a> {
+    fn new(characters: &'a [ContractCharacter]) -> Self {
+        Self {
+            characters: characters
+                .iter()
+                .map(|character| (character.eve_character_id, character))
+                .collect(),
+        }
+    }
+
+    fn is_character(&self, id: Option<i64>) -> bool {
+        id.is_some_and(|id| self.characters.contains_key(&id))
+    }
+
+    /// The workspace characters an assignee or acceptor ID stands for: the
+    /// character itself, or every character in that corporation or
+    /// alliance.
+    fn standing_for(&self, id: i64) -> Vec<&'a ContractCharacter> {
+        if let Some(character) = self.characters.get(&id) {
+            return vec![*character];
+        }
+        let mut members: Vec<&ContractCharacter> = self
+            .characters
+            .values()
+            .filter(|character| {
+                character.corporation_id == Some(id) || character.alliance_id == Some(id)
+            })
+            .copied()
+            .collect();
+        members.sort_by_key(|character| character.eve_character_id);
+        members
+    }
+}
+
+fn roles_of(contract: &CharacterContract, workspace: &Workspace<'_>) -> Vec<WorkspaceRole> {
+    let mut roles = Vec::new();
+    let mut push = |character: &ContractCharacter, role| {
+        roles.push(WorkspaceRole {
+            connection_id: character.connection_id,
+            eve_character_id: character.eve_character_id,
+            role,
+        });
+    };
+    if let Some(issuer) = workspace.characters.get(&contract.issuer_id) {
+        push(issuer, ContractRole::Issuer);
+    }
+    for character in contract
+        .assignee_id
+        .map(|id| workspace.standing_for(id))
+        .unwrap_or_default()
+    {
+        push(character, ContractRole::Assignee);
+    }
+    for character in contract
+        .acceptor_id
+        .map(|id| workspace.standing_for(id))
+        .unwrap_or_default()
+    {
+        push(character, ContractRole::Acceptor);
+    }
+    roles
+}
+
+fn section_of(
+    contract: &CharacterContract,
+    roles: &[WorkspaceRole],
+    workspace: &Workspace<'_>,
+) -> ContractSection {
+    if !contract.status.is_active() {
+        return ContractSection::History;
+    }
+    let issued_by_me = roles.iter().any(|role| role.role == ContractRole::Issuer);
+    if issued_by_me {
+        // The other side is a workspace character in person: an accepted
+        // contract's acceptor, else the assignee.
+        let counterparty = contract.acceptor_id.or(contract.assignee_id);
+        return if counterparty != Some(contract.issuer_id) && workspace.is_character(counterparty) {
+            ContractSection::BetweenMyCharacters
+        } else {
+            ContractSection::Issued
+        };
+    }
+    if contract.status == ContractStatus::InProgress
+        && roles.iter().any(|role| role.role == ContractRole::Acceptor)
+    {
+        return ContractSection::Hauling;
+    }
+    ContractSection::AssignedToMe
+}
+
+/// Deduplicates the connections' copies by contract and assigns each
+/// contract its section (spec §5.1). When copies disagree (one connection
+/// synced later), the copy whose status changed most recently wins. Rows
+/// keep the first-seen order of `stored`.
+#[must_use]
+pub fn assign_sections(
+    stored: &[StoredContract],
+    characters: &[ContractCharacter],
+) -> Vec<ContractRow> {
+    let workspace = Workspace::new(characters);
+    let mut order: Vec<i64> = Vec::new();
+    let mut copies: HashMap<i64, Vec<&StoredContract>> = HashMap::new();
+    for copy in stored {
+        let entry = copies.entry(copy.contract.contract_id).or_default();
+        if entry.is_empty() {
+            order.push(copy.contract.contract_id);
+        }
+        entry.push(copy);
+    }
+    order
+        .into_iter()
+        .map(|contract_id| {
+            let copies = &copies[&contract_id];
+            let newest = copies
+                .iter()
+                .max_by_key(|copy| copy.status_changed_at)
+                .expect("a contract has at least one copy");
+            let contract = newest.contract.clone();
+            let roles = roles_of(&contract, &workspace);
+            let section = section_of(&contract, &roles, &workspace);
+            let mut seen_by: Vec<ConnectedCharacterId> =
+                copies.iter().map(|copy| copy.connection_id).collect();
+            seen_by.dedup();
+            ContractRow {
+                section,
+                roles,
+                seen_by,
+                status_changed_at: newest.status_changed_at,
+                items_fetched: copies.iter().any(|copy| copy.items_fetched),
+                contract,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +607,150 @@ mod tests {
         let exchange = sample(ContractType::ItemExchange, ContractStatus::Finished);
         assert_eq!(derived_state(&exchange, at("2027-01-30T00:00:00Z")), None);
         assert_eq!(deadline(&exchange), None);
+    }
+
+    fn character(id: i64, corporation: i64, alliance: Option<i64>) -> ContractCharacter {
+        ContractCharacter {
+            connection_id: ConnectedCharacterId(uuid::Uuid::from_u128(id as u128)),
+            eve_character_id: id,
+            character_name: format!("Pilot {id}"),
+            corporation_id: Some(corporation),
+            alliance_id: alliance,
+            contracts_scope_missing: false,
+            contracts_synced_at: None,
+            contracts_sync_error: None,
+        }
+    }
+
+    const ANA: i64 = 9_001;
+    const RHO: i64 = 9_002;
+    const MY_CORP: i64 = 98_100;
+    const MY_ALLIANCE: i64 = 99_100;
+    const OUTSIDER: i64 = 7_777;
+
+    fn mine() -> Vec<ContractCharacter> {
+        vec![
+            character(ANA, MY_CORP, Some(MY_ALLIANCE)),
+            character(RHO, 98_200, None),
+        ]
+    }
+
+    fn copy(seen_by: i64, contract: CharacterContract) -> StoredContract {
+        StoredContract {
+            connection_id: ConnectedCharacterId(uuid::Uuid::from_u128(seen_by as u128)),
+            contract,
+            status_changed_at: None,
+            items_fetched: true,
+        }
+    }
+
+    fn issued(issuer: i64, assignee: Option<i64>) -> CharacterContract {
+        CharacterContract {
+            issuer_id: issuer,
+            assignee_id: assignee,
+            ..sample(ContractType::ItemExchange, ContractStatus::Outstanding)
+        }
+    }
+
+    #[test]
+    fn an_alt_to_alt_contract_shows_once_between_my_characters() {
+        let contract = issued(ANA, Some(RHO));
+        let rows = assign_sections(&[copy(ANA, contract.clone()), copy(RHO, contract)], &mine());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].section, ContractSection::BetweenMyCharacters);
+        assert_eq!(rows[0].seen_by.len(), 2);
+        assert!(rows[0].has_role(ContractRole::Issuer));
+        assert!(rows[0].has_role(ContractRole::Assignee));
+    }
+
+    #[test]
+    fn a_contract_to_my_corporation_or_alliance_is_assigned_to_me() {
+        for assignee in [MY_CORP, MY_ALLIANCE, ANA] {
+            let rows = assign_sections(&[copy(ANA, issued(OUTSIDER, Some(assignee)))], &mine());
+            assert_eq!(rows[0].section, ContractSection::AssignedToMe, "{assignee}");
+            assert_eq!(rows[0].roles.len(), 1);
+            assert_eq!(rows[0].roles[0].eve_character_id, ANA);
+        }
+    }
+
+    #[test]
+    fn my_contract_to_an_outsider_or_the_public_is_issued() {
+        let rows = assign_sections(
+            &[
+                copy(ANA, issued(ANA, Some(OUTSIDER))),
+                copy(
+                    ANA,
+                    CharacterContract {
+                        contract_id: 2,
+                        ..issued(ANA, None)
+                    },
+                ),
+            ],
+            &mine(),
+        );
+        assert!(rows
+            .iter()
+            .all(|row| row.section == ContractSection::Issued));
+    }
+
+    #[test]
+    fn a_courier_i_accepted_is_hauling_unless_i_issued_it_too() {
+        let hauled = CharacterContract {
+            issuer_id: OUTSIDER,
+            acceptor_id: Some(RHO),
+            ..accepted_courier()
+        };
+        let rows = assign_sections(&[copy(RHO, hauled)], &mine());
+        assert_eq!(rows[0].section, ContractSection::Hauling);
+
+        let alt_haul = CharacterContract {
+            contract_id: 2,
+            issuer_id: ANA,
+            acceptor_id: Some(RHO),
+            ..accepted_courier()
+        };
+        let rows = assign_sections(&[copy(ANA, alt_haul.clone()), copy(RHO, alt_haul)], &mine());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].section, ContractSection::BetweenMyCharacters);
+        assert!(rows[0].has_role(ContractRole::Issuer));
+        assert!(rows[0].has_role(ContractRole::Acceptor));
+    }
+
+    #[test]
+    fn a_finished_contract_goes_to_history() {
+        let finished = CharacterContract {
+            status: ContractStatus::Finished,
+            ..issued(ANA, Some(RHO))
+        };
+        let rows = assign_sections(&[copy(ANA, finished)], &mine());
+        assert_eq!(rows[0].section, ContractSection::History);
+    }
+
+    #[test]
+    fn the_copy_with_the_newest_status_wins() {
+        let outstanding = issued(ANA, Some(RHO));
+        let finished = StoredContract {
+            status_changed_at: Some(at("2026-12-15T00:00:00Z")),
+            ..copy(
+                RHO,
+                CharacterContract {
+                    status: ContractStatus::Finished,
+                    ..outstanding.clone()
+                },
+            )
+        };
+        let rows = assign_sections(&[copy(ANA, outstanding), finished], &mine());
+        assert_eq!(rows[0].contract.status, ContractStatus::Finished);
+        assert_eq!(rows[0].section, ContractSection::History);
+    }
+
+    #[test]
+    fn a_character_without_synced_info_matches_by_character_id_only() {
+        let mut characters = mine();
+        characters[0].corporation_id = None;
+        characters[0].alliance_id = None;
+        let rows = assign_sections(&[copy(ANA, issued(OUTSIDER, Some(MY_CORP)))], &characters);
+        assert!(rows[0].roles.is_empty());
     }
 
     #[test]
