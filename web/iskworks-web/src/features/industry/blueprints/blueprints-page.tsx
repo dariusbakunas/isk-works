@@ -9,6 +9,7 @@ import type {
   BlueprintLibrarySort,
 } from "../../../api/industry";
 import { EveTypeImage } from "../../../components/eve-type-image";
+import { formatIskSummary, IskCompact } from "../../../components/money";
 import {
   OperationalTable,
   OperationalTableGroup,
@@ -45,13 +46,15 @@ import { TypeInfoButton } from "../../../components/type-info/type-info-button";
 import { ownedBlueprint } from "../../../components/type-info/type-info-state";
 import { useStableCallback } from "../../../hooks/use-stable-callback";
 
-const COLUMN_DEFS: Array<{ key: string; label: string; width: string; sort: BlueprintLibrarySort; numeric?: boolean; hideBelow?: "tablet" | "desktop" }> = [
+const COLUMN_DEFS: Array<{ key: string; label: string; width: string; sort?: BlueprintLibrarySort; numeric?: boolean; hideBelow?: "tablet" | "desktop" }> = [
   { key: "blueprint", label: "Blueprint", width: "minmax(240px,1fr)", sort: "blueprint" },
   { key: "product", label: "Product", width: "180px", sort: "product", hideBelow: "tablet" },
   { key: "kind", label: "Kind", width: "76px", sort: "kind" },
   { key: "me", label: "ME", width: "48px", sort: "me", numeric: true },
   { key: "te", label: "TE", width: "48px", sort: "te", numeric: true },
   { key: "runs", label: "Runs", width: "64px", sort: "runs", numeric: true },
+  // An invented copy's cost left on it; the library can't sort by it.
+  { key: "cost", label: "Cost", width: "72px", numeric: true, hideBelow: "desktop" },
   { key: "character", label: "Character", width: "140px", sort: "character", hideBelow: "desktop" },
   { key: "location", label: "Location", width: "220px", sort: "location", hideBelow: "desktop" },
 ];
@@ -111,7 +114,9 @@ export function BlueprintsPage() {
     align: column.numeric ? "right" : "left",
     numeric: column.numeric,
     hideBelow: column.hideBelow,
-    sort: { direction: view.sort === column.sort ? view.order : null, onToggle: () => toggleSort(column.sort) },
+    sort: column.sort
+      ? { direction: view.sort === column.sort ? view.order : null, onToggle: () => toggleSort(column.sort as BlueprintLibrarySort) }
+      : undefined,
   })), [view, toggleSort]);
   const groups = useMemo(() => groupBlueprints(library.rows, view.groupBy), [library.rows, view.groupBy]);
   const selected = library.rows.find((row) => row.observationId === selectedKey) ?? null;
@@ -278,6 +283,14 @@ function cells(row: BlueprintLibraryRow): Record<string, ReactNode> {
     me: formatEfficiency(row, row.materialEfficiency),
     te: formatEfficiency(row, row.timeEfficiency),
     runs: <span title={hasUnlimitedRuns(row) ? "Unlimited runs" : undefined}>{formatRuns(row)}</span>,
+    cost: row.cost ? (
+      <IskCompact
+        title={`${formatIskSummary(row.cost.originalCost)} when invented · ${formatIskSummary(row.cost.costPerRun)} per run · ${(row.licensedRuns ?? 0).toLocaleString()} of ${row.cost.originalRuns.toLocaleString()} runs left`}
+        value={row.cost.remainingValue}
+      />
+    ) : (
+      <span className="text-muted">—</span>
+    ),
     character: row.characterName ? <CharacterName className="block truncate" name={row.characterName} /> : "—",
     location: <span className="block truncate" title={row.locationName ?? undefined}>{row.locationName ?? `Location ${row.locationId}`}</span>,
   };

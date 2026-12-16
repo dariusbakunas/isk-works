@@ -240,6 +240,37 @@ describe("Blueprints page", () => {
     expect(within(inspector).getByRole("link", { name: "Rifter run" })).toHaveAttribute("href", "/builds/build-1");
   });
 
+  test("an invented copy shows the cost left on it, and where it came from", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listBlueprintLibrary).mockResolvedValue(page([
+      row({
+        observationId: "obs-invented",
+        blueprintName: "Hammerhead II Blueprint",
+        kind: "copy",
+        licensedRuns: 7,
+        cost: {
+          originalCost: "3580400",
+          originalRuns: 13,
+          costPerRun: "275415.38",
+          remainingValue: "1927907.69",
+          ticketId: "ticket-106",
+          ticketDisplayId: "ISK-106",
+        },
+      }),
+    ]));
+    renderPage("/builds/blueprints?groupBy=none");
+    const table = await screen.findByRole("table", { name: "Owned blueprints" });
+
+    const invented = within(table).getAllByRole("row").find((element) => element.textContent?.includes("Hammerhead II Blueprint"));
+    expect(within(invented!).getByText("1.9M")).toBeInTheDocument();
+    await user.click(invented!);
+
+    const cost = within(screen.getByRole("complementary", { name: "Selected blueprint" })).getByRole("region", { name: "Cost" });
+    expect(within(cost).getByText("3.6M")).toBeInTheDocument();
+    expect(within(cost).getByText("7 of 13 runs")).toBeInTheDocument();
+    expect(within(cost).getByRole("link", { name: "ISK-106" })).toHaveAttribute("href", "/board?ticket=ticket-106");
+  });
+
   test("reaction formulas get no Plan build link", async () => {
     const user = userEvent.setup();
     renderPage("/builds/blueprints?groupBy=none");

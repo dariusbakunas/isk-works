@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { BlueprintLibraryRow } from "../../../api/industry";
 import { EveTypeImage } from "../../../components/eve-type-image";
+import { IskCompact } from "../../../components/money";
 import { formatRuns, kindLabel, planBuildHref } from "./blueprint-format";
 import { TypeInfoButton } from "../../../components/type-info/type-info-button";
 import { ownedBlueprint } from "../../../components/type-info/type-info-state";
@@ -53,6 +54,29 @@ export function BlueprintInspector({ blueprint, onClose }: { blueprint: Blueprin
         <Value label="Runs" value={formatRuns(blueprint)} />
         <Value label="Activity" value={blueprint.activity === "reaction" ? "Reaction" : "Manufacturing"} />
       </Section>
+      {blueprint.cost ? (
+        <Section title="Cost">
+          <Money label="When invented" value={blueprint.cost.originalCost} />
+          <Money label="Per run" value={blueprint.cost.costPerRun} />
+          <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+            <dt className="text-muted">Left in copy</dt>
+            <dd className="text-right font-mono tabular-nums text-foreground">
+              <IskCompact className="font-semibold" value={blueprint.cost.remainingValue} />{" "}
+              <span className="text-muted">
+                {(blueprint.licensedRuns ?? 0).toLocaleString()} of {blueprint.cost.originalRuns.toLocaleString()} runs
+              </span>
+            </dd>
+          </div>
+          <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+            <dt className="text-muted">From</dt>
+            <dd className="text-right font-mono">
+              <Link className="text-primary hover:underline" to={`/board?ticket=${blueprint.cost.ticketId}`}>
+                {blueprint.cost.ticketDisplayId}
+              </Link>
+            </dd>
+          </div>
+        </Section>
+      ) : null}
       <Section title="Product">
         <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
           <dt className="text-muted">Item</dt>
@@ -95,9 +119,18 @@ export function BlueprintInspector({ blueprint, onClose }: { blueprint: Blueprin
   );
 }
 
+function Money({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+      <dt className="text-muted">{label}</dt>
+      <dd className="text-right text-foreground"><IskCompact value={value} /></dd>
+    </div>
+  );
+}
+
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <section className="border-t border-border px-3 py-3 text-xs">
+    <section aria-label={title} className="border-t border-border px-3 py-3 text-xs">
       <h3 className="mb-2 text-[0.625rem] font-semibold uppercase text-muted">{title}</h3>
       <dl className="space-y-1.5">{children}</dl>
     </section>
