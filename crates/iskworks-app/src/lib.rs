@@ -15,6 +15,7 @@ mod build_worksheet;
 mod calendar;
 mod character_roster;
 mod character_sync;
+mod contracts;
 mod descendant_production_configuration;
 mod esi_service;
 mod evidence_refresh;
@@ -45,6 +46,11 @@ pub use character_roster::{
     CharacterDetail, CharacterRosterEntry, CharacterRosterService, IndustryJobDto,
 };
 pub use character_sync::{AccessTokenProvider, CharacterSyncOutcome, CharacterSyncService};
+pub use contracts::{
+    ContractBidLine, ContractDetail, ContractItemLine, ContractListRow, ContractLocation,
+    ContractParty, ContractsError, ContractsOverview, ContractsService, EntityNameSource,
+    ItemsSummary, RouteSystem,
+};
 pub use descendant_production_configuration::{
     DescendantProductionConfigurationCoordinator, DescendantProductionConfigurationError,
 };
