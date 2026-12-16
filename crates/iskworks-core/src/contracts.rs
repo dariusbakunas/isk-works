@@ -12,6 +12,9 @@ use serde::Serialize;
 
 use crate::{ConnectedCharacterId, StoreError, WorkspaceId};
 
+mod figures;
+pub use figures::*;
+
 /// ESI's contract `type`. A value ESI adds later reads as `Unknown` rather
 /// than failing the sync.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize)]
@@ -99,6 +102,15 @@ impl ContractStatus {
             Self::Reversed => "reversed",
             Self::Unknown => "unknown",
         }
+    }
+
+    /// Completed for both sides.
+    #[must_use]
+    pub fn is_finished(self) -> bool {
+        matches!(
+            self,
+            Self::Finished | Self::FinishedIssuer | Self::FinishedContractor
+        )
     }
 
     /// Still open: waiting for someone, or a courier on its way.
