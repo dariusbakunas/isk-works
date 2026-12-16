@@ -50,6 +50,11 @@ describe("searchPalette", () => {
     expect(labels("orders")[0]).toBe("Market Orders");
   });
 
+  test("contracts finds the Contracts page first", () => {
+    expect(labels("contracts")[0]).toBe("Contracts");
+    expect(labels("courier")).toContain("Contracts");
+  });
+
   test("actions match too", () => {
     expect(labels("sign")).toEqual(["Sign out"]);
   });

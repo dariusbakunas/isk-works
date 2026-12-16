@@ -11,6 +11,7 @@ import {
   FlaskConical,
   GraduationCap,
   Hammer,
+  Handshake,
   Hourglass,
   Kanban,
   Landmark,
@@ -128,6 +129,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Market", path: "/market", icon: Store },
       { label: "Market Orders", path: "/market-orders", icon: ArrowLeftRight, keywords: ["orders"] },
+      { label: "Contracts", path: "/contracts", icon: Handshake, keywords: ["contracts", "courier", "auction"] },
       {
         label: "Price Overrides",
         path: "/prices",

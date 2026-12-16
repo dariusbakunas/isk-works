@@ -43,6 +43,7 @@ import { FacilityDefaultsPage } from "./features/industry/facilities/facility-de
 import { FinanceWorkspace } from "./features/finance/finance-workspace";
 import { JobsPage } from "./features/jobs/jobs-page";
 import { MarketOrdersPage } from "./features/market-orders/market-orders-page";
+import { ContractsPage } from "./features/contracts/contracts-page";
 import { PriceSourceDetailPage } from "./features/industry/prices/price-source-detail-page";
 import {
   NewPriceSourcePage,
@@ -356,6 +357,7 @@ function ProtectedShell({
         <Route path="/board" element={<BoardPage />} />
         <Route path="/jobs/*" element={<JobsPage />} />
         <Route path="/market-orders" element={<MarketOrdersPage />} />
+        <Route path="/contracts" element={<ContractsPage />} />
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/inventory" element={<InventoryPage />} />
         <Route path="/inventory/runway" element={<RunwayPage />} />
