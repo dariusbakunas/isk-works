@@ -119,6 +119,9 @@ export interface IndustryJob {
   pauseDate?: string | null;
   // What installing the job cost (installation fee plus facility tax).
   cost?: string | null;
+  // On a finished invention job linked to a ticket: the copies that came
+  // out, once the Jobs history has them.
+  successfulRuns?: number | null;
 }
 
 export interface CharacterDetail extends CharacterRosterEntry {

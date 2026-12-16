@@ -21,7 +21,9 @@ import { formatDuration } from "../../lib/formatting";
 import { requirementKindMeta } from "./order-meta";
 import { PlannerInspectorShell } from "../../components/planner-inspector-shell";
 
-type EditorKind = TicketKind;
+// Invention tickets are created from the Invention page, which freezes the
+// quote; the editor never offers the kind.
+type EditorKind = Exclude<TicketKind, "invention">;
 
 const kindOptions: { value: EditorKind; label: string }[] = [
   { value: "generic", label: "Generic" },
@@ -159,7 +161,7 @@ export function TicketEditor({
    * recalculation per dropdown row; the backend still validates the
    * kind/recipe match independently at creation time. */
   builds: Build[];
-  initialKind?: TicketKind;
+  initialKind?: EditorKind;
   initialEpicId?: string | null;
   onClose: () => void;
   onCreated: (ticket: Ticket) => void;

@@ -35,6 +35,7 @@ export const orderTicketKindMeta: Record<TicketKind, { label: string; tone: Tone
   manufacturing: { label: "BUILD", tone: "warning" },
   reaction: { label: "RXN", tone: "reaction" },
   generic: { label: "GENERIC", tone: "muted" },
+  invention: { label: "INV", tone: "batch" },
 };
 
 export const requirementKindMeta: Record<RequirementKind, { label: string; tone: Tone }> = {

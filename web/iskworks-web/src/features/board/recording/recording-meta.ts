@@ -29,6 +29,15 @@ export interface RecordingTerms {
 // the canonical unit for the latter, so the summary rows read "Planned
 // runs" / "Recorded runs" rather than a bare count.
 export function recordingTerms(kind: TicketKind): RecordingTerms {
+  if (kind === "invention") {
+    return {
+      requested: "Planned attempts",
+      recorded: "Recorded attempts",
+      remaining: "Remaining attempts",
+      surplus: "Surplus attempts",
+      action: "Record invention",
+    };
+  }
   if (kind === "acquisition") {
     return {
       requested: "Requested",

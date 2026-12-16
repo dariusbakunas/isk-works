@@ -107,6 +107,10 @@ describe("parseBoardFiltersFromParams / withBoardFilterParam / withoutBoardFilte
     expect(params.get("ticket")).toBe("ticket-9");
   });
 
+  it("keeps an Invention type filter", () => {
+    expect(parseBoardFiltersFromParams(new URLSearchParams("typeFilter=invention")).typeFilter).toBe("invention");
+  });
+
   it("sanitizes an unrecognized typeFilter value to All types rather than passing it through", () => {
     const params = new URLSearchParams("typeFilter=bogus");
     expect(parseBoardFiltersFromParams(params).typeFilter).toBe("");
