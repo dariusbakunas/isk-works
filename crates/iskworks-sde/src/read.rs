@@ -606,6 +606,13 @@ pub trait SdeReadRepository: Send + Sync {
         &self,
         type_ids: &[i64],
     ) -> Result<std::collections::BTreeMap<i64, SdeTypeClassification>, SdeError>;
+    /// Every published type in any of `group_ids` or of `category_ids`
+    /// (e.g. all Heavy Assault Cruisers), by type ID.
+    async fn published_type_ids_in(
+        &self,
+        group_ids: &[i64],
+        category_ids: &[i64],
+    ) -> Result<Vec<i64>, SdeError>;
     /// Bulk type_id -> the type's own `name_en` (e.g. a skill or item
     /// name), unlike `type_group_names` which returns the *group's* name.
     async fn type_names(

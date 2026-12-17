@@ -100,6 +100,13 @@ impl SdeReadRepository for UnavailableSdeRepository {
         let _ = type_ids;
         Ok(std::collections::BTreeMap::new())
     }
+    async fn published_type_ids_in(
+        &self,
+        _group_ids: &[i64],
+        _category_ids: &[i64],
+    ) -> Result<Vec<i64>, SdeError> {
+        Ok(Vec::new())
+    }
     async fn type_names(
         &self,
         type_ids: &[i64],

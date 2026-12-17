@@ -336,3 +336,26 @@ async fn usages_page_through_the_recipes_that_consume_a_type(pool: PgPool) {
         (Vec::new(), 0)
     );
 }
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn published_types_by_group_or_category(pool: PgPool) {
+    let repository = PgSdeRepository::new(pool);
+    import_active(&repository, &lists_fixture("checksum-lists-groups")).await;
+
+    let group = repository
+        .published_type_ids_in(&[DISRUPTOR_GROUP], &[])
+        .await
+        .unwrap();
+    // The retired disruptor is unpublished.
+    assert!(group.contains(&GD_I) && group.contains(&GD_II));
+    assert!(!group.contains(&GD_RETIRED) && !group.contains(&SCRIPT));
+    let category = repository.published_type_ids_in(&[], &[6]).await.unwrap();
+    assert!(category.contains(&GD_I) && category.contains(&SCRIPT));
+    assert!(category.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(repository
+        .published_type_ids_in(&[], &[])
+        .await
+        .unwrap()
+        .is_empty());
+}

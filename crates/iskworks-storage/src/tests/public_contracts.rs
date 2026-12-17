@@ -561,3 +561,505 @@ async fn covered_regions_count_live_contracts_and_skip_dormant_ones(pool: PgPool
         }]
     );
 }
+
+// ---- search --------------------------------------------------------------
+
+mod search {
+    use iskworks_core::public_contract::{
+        BlueprintFilter, BlueprintKind, ContractSearch, PublicContractSearchRepository,
+        SearchCursor, SearchSort, TypeMatch,
+    };
+
+    use super::*;
+
+    const ISHTAR: i64 = 12_005;
+    const ISHTAR_BLUEPRINT: i64 = 12_006;
+    const TRITANIUM: i64 = 34;
+    const PLEX: i64 = 44_992;
+
+    fn query(region_ids: &[i64]) -> ContractSearch {
+        ContractSearch {
+            region_ids: region_ids.to_vec(),
+            contract_type: ContractType::ItemExchange,
+            type_ids: None,
+            type_match: TypeMatch::Exact,
+            blueprint: None,
+            min_price: None,
+            max_price: None,
+            exclude_wanted: true,
+            location_id: None,
+            system_ids: None,
+            sort: SearchSort::Price,
+            after: None,
+            limit: 50,
+        }
+    }
+
+    fn priced(contract_id: i64, price: i64, now: DateTime<Utc>) -> PublicContract {
+        PublicContract {
+            price: Some(Decimal::from(price)),
+            ..exchange(contract_id, now)
+        }
+    }
+
+    fn wanted(record_id: i64, type_id: i64, quantity: i64) -> PublicContractItem {
+        PublicContractItem {
+            is_included: false,
+            ..item(record_id, type_id, quantity)
+        }
+    }
+
+    fn blueprint(
+        record_id: i64,
+        copy: bool,
+        me: i32,
+        te: i32,
+        runs: Option<i32>,
+    ) -> PublicContractItem {
+        PublicContractItem {
+            blueprint: Some(ItemBlueprint {
+                copy,
+                material_efficiency: me,
+                time_efficiency: te,
+                runs,
+            }),
+            ..item(record_id, ISHTAR_BLUEPRINT, 1)
+        }
+    }
+
+    /// Lists `contracts` in a complete run and stores each one's items.
+    async fn seed(
+        repository: &PgPublicContractRepository,
+        contracts: Vec<(PublicContract, Vec<PublicContractItem>)>,
+        now: DateTime<Utc>,
+    ) {
+        repository.register_region_demand(FORGE, now).await.unwrap();
+        let listed: Vec<PublicContract> = contracts.iter().map(|(c, _)| c.clone()).collect();
+        complete_run(repository, &listed, now).await;
+        for (contract, items) in contracts {
+            if contract.has_items() {
+                repository
+                    .store_items(contract.contract_id, &items, now)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+
+    async fn prices(pool: &PgPool, prices: &[(i64, Option<i64>)], now: DateTime<Utc>) {
+        for (type_id, average) in prices {
+            sqlx::query(
+                "INSERT INTO industry_adjusted_price_observations \
+                 (id, type_id, adjusted_price, average_price, observed_at, source_checksum, source_url) \
+                 VALUES (gen_random_uuid(), $1, 1, $2, $3, 'test', 'test')",
+            )
+            .bind(type_id)
+            .bind(average.map(Decimal::from))
+            .bind(now)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    fn ids(hits: &[iskworks_core::public_contract::SearchHit]) -> Vec<i64> {
+        hits.iter().map(|hit| hit.contract.contract_id).collect()
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn exact_matches_single_type_contracts_and_contains_any_offering(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        seed(
+            &repository,
+            vec![
+                (priced(1, 300, now), vec![item(1, ISHTAR, 1)]),
+                (
+                    priced(2, 200, now),
+                    vec![item(1, ISHTAR, 1), item(2, TRITANIUM, 100)],
+                ),
+                (priced(3, 100, now), vec![item(1, TRITANIUM, 100)]),
+                // A swap: offers an Ishtar, wants PLEX.
+                (
+                    priced(4, 0, now),
+                    vec![item(1, ISHTAR, 1), wanted(2, PLEX, 500)],
+                ),
+            ],
+            now,
+        )
+        .await;
+
+        let exact = ContractSearch {
+            type_ids: Some(vec![ISHTAR]),
+            ..query(&[FORGE])
+        };
+        assert_eq!(ids(&repository.search(&exact, now).await.unwrap()), [1]);
+        let contains = ContractSearch {
+            type_match: TypeMatch::Contains,
+            ..exact.clone()
+        };
+        assert_eq!(
+            ids(&repository.search(&contains, now).await.unwrap()),
+            [2, 1]
+        );
+        let with_swaps = ContractSearch {
+            exclude_wanted: false,
+            ..contains
+        };
+        assert_eq!(
+            ids(&repository.search(&with_swaps, now).await.unwrap()),
+            [4, 2, 1]
+        );
+        // Another region sees nothing.
+        assert!(repository
+            .search(&query(&[DOMAIN]), now)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn blueprint_filters_apply_to_the_matching_item(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        seed(
+            &repository,
+            vec![
+                (
+                    priced(1, 100, now),
+                    vec![blueprint(1, true, 10, 20, Some(5))],
+                ),
+                (
+                    priced(2, 200, now),
+                    vec![blueprint(1, true, 8, 16, Some(10))],
+                ),
+                (priced(3, 300, now), vec![blueprint(1, false, 10, 20, None)]),
+                (
+                    priced(4, 400, now),
+                    vec![blueprint(1, true, 10, 20, Some(1))],
+                ),
+            ],
+            now,
+        )
+        .await;
+        let search = |blueprint| ContractSearch {
+            type_ids: Some(vec![ISHTAR_BLUEPRINT]),
+            blueprint: Some(blueprint),
+            ..query(&[FORGE])
+        };
+
+        let copies_me10_runs5 = search(BlueprintFilter {
+            kind: BlueprintKind::Copy,
+            min_material_efficiency: Some(10),
+            min_runs: Some(5),
+            ..BlueprintFilter::default()
+        });
+        assert_eq!(
+            ids(&repository.search(&copies_me10_runs5, now).await.unwrap()),
+            [1]
+        );
+        let originals = search(BlueprintFilter {
+            kind: BlueprintKind::Original,
+            ..BlueprintFilter::default()
+        });
+        assert_eq!(ids(&repository.search(&originals, now).await.unwrap()), [3]);
+        // Originals pass a runs minimum: their runs are unlimited.
+        let any_te20_runs5 = search(BlueprintFilter {
+            min_time_efficiency: Some(20),
+            min_runs: Some(5),
+            ..BlueprintFilter::default()
+        });
+        assert_eq!(
+            ids(&repository.search(&any_te20_runs5, now).await.unwrap()),
+            [1, 3]
+        );
+        // No type: any offered blueprint.
+        let any_copy = ContractSearch {
+            type_ids: None,
+            ..search(BlueprintFilter {
+                kind: BlueprintKind::Copy,
+                ..BlueprintFilter::default()
+            })
+        };
+        assert_eq!(
+            ids(&repository.search(&any_copy, now).await.unwrap()),
+            [1, 2, 4]
+        );
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn pending_gone_and_expired_contracts_are_not_found(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        seed(
+            &repository,
+            vec![
+                (priced(1, 100, now), vec![item(1, ISHTAR, 1)]),
+                (priced(2, 100, now), vec![item(1, ISHTAR, 1)]),
+                (
+                    PublicContract {
+                        date_expired: now - Duration::minutes(1),
+                        ..priced(3, 100, now)
+                    },
+                    vec![item(1, ISHTAR, 1)],
+                ),
+            ],
+            now,
+        )
+        .await;
+        repository.mark_items_gone(2, now).await.unwrap();
+        // Listed, items not fetched yet.
+        repository
+            .store_list_page(&[priced(5, 100, now)], now)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            ids(&repository.search(&query(&[FORGE]), now).await.unwrap()),
+            [1]
+        );
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn values_by_average_price_and_sorts_by_the_deal(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        prices(
+            &pool,
+            &[
+                (ISHTAR, Some(200)),
+                (TRITANIUM, Some(5)),
+                (PLEX, Some(3)),
+                (99, None),
+            ],
+            now,
+        )
+        .await;
+        seed(
+            &repository,
+            vec![
+                // 200 → +50%.
+                (priced(1, 300, now), vec![item(1, ISHTAR, 1)]),
+                // 200 + 100×5 = 700 → -50%.
+                (
+                    priced(2, 350, now),
+                    vec![item(1, ISHTAR, 1), item(2, TRITANIUM, 100)],
+                ),
+                // A BPC: unvalued, last.
+                (
+                    priced(3, 10, now),
+                    vec![blueprint(1, true, 10, 20, Some(5))],
+                ),
+                // 200 - 10×3 = 170 → 0%; type 99 unpriced but counted.
+                (
+                    priced(4, 170, now),
+                    vec![item(1, ISHTAR, 1), item(2, 99, 1), wanted(3, PLEX, 10)],
+                ),
+            ],
+            now,
+        )
+        .await;
+        let search = ContractSearch {
+            exclude_wanted: false,
+            sort: SearchSort::VsMarket,
+            ..query(&[FORGE])
+        };
+
+        let hits = repository.search(&search, now).await.unwrap();
+        assert_eq!(ids(&hits), [2, 4, 1, 3]);
+        let by_id = |id: i64| {
+            hits.iter()
+                .find(|hit| hit.contract.contract_id == id)
+                .unwrap()
+        };
+        assert_eq!(by_id(2).estimated_value, Some(Decimal::from(700)));
+        assert_eq!(by_id(2).offered_lines, 2);
+        assert_eq!(by_id(2).first_offered_type_id, Some(ISHTAR));
+        assert_eq!(by_id(4).estimated_value, Some(Decimal::from(170)));
+        assert_eq!(by_id(4).unpriced_type_ids, [99]);
+        assert_eq!(by_id(4).wanted_lines, 1);
+        assert_eq!(by_id(3).estimated_value, None);
+        assert!(by_id(3).offers_blueprint_copy);
+        assert_eq!(
+            by_id(3).first_offered_blueprint.map(|b| b.runs),
+            Some(Some(5))
+        );
+        assert_eq!(by_id(1).sort_key, Some(Decimal::new(5, 1)));
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn keyset_pages_neither_repeat_nor_skip(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        // Ties on price and some single-type, some not, so both the tie
+        // breaker and the missing per-unit keys are paged across.
+        let contracts: Vec<_> = (1..=23)
+            .map(|id| {
+                let items = if id % 3 == 0 {
+                    vec![item(1, ISHTAR, id), item(2, TRITANIUM, 1)]
+                } else {
+                    vec![item(1, ISHTAR, id)]
+                };
+                (priced(id, 100 * (id % 4), now), items)
+            })
+            .collect();
+        seed(&repository, contracts, now).await;
+
+        for sort in [
+            SearchSort::Price,
+            SearchSort::PricePerUnit,
+            SearchSort::VsMarket,
+            SearchSort::Issued,
+            SearchSort::Expires,
+        ] {
+            let mut seen = Vec::new();
+            let mut after = None;
+            loop {
+                let search = ContractSearch {
+                    type_ids: Some(vec![ISHTAR]),
+                    type_match: TypeMatch::Contains,
+                    sort,
+                    after,
+                    limit: 5,
+                    ..query(&[FORGE])
+                };
+                let hits = repository.search(&search, now).await.unwrap();
+                let Some(last) = hits.last() else { break };
+                after = Some(SearchCursor {
+                    sort,
+                    key: last.sort_key,
+                    contract_id: last.contract.contract_id,
+                });
+                seen.extend(ids(&hits));
+            }
+            let mut sorted = seen.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, (1..=23).collect::<Vec<_>>(), "{sort:?}: {seen:?}");
+        }
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn couriers_filter_and_sort_by_reward(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        let courier = |id: i64, reward: i64| PublicContract {
+            reward: Some(Decimal::from(reward)),
+            price: None,
+            ..contract(id, ContractType::Courier, now)
+        };
+        seed(
+            &repository,
+            vec![
+                (courier(1, 5_000_000), vec![]),
+                (courier(2, 20_000_000), vec![]),
+                (courier(3, 1_000_000), vec![]),
+            ],
+            now,
+        )
+        .await;
+        let search = ContractSearch {
+            contract_type: ContractType::Courier,
+            min_price: Some(Decimal::from(2_000_000)),
+            ..query(&[FORGE])
+        };
+
+        assert_eq!(ids(&repository.search(&search, now).await.unwrap()), [2, 1]);
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_complete_run_fills_start_systems_and_search_filters_by_them(pool: PgPool) {
+        let sde = crate::PgSdeRepository::new(pool.clone());
+        let dataset = crate::tests::fixture_sde("checksum", "1");
+        let import_id = sde
+            .begin_import(iskworks_sde::NewImport {
+                source_version: "1".into(),
+                source_label: "test".into(),
+                source_checksum: "checksum".into(),
+                started_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        sde.write_dataset(import_id, &dataset, &iskworks_sde::NoopProgressReporter)
+            .await
+            .unwrap();
+        sde.activate_import(import_id, dataset.counts(), Utc::now())
+            .await
+            .unwrap();
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        let at = |id: i64, location: i64| PublicContract {
+            start_location_id: Some(location),
+            ..priced(id, 100, now)
+        };
+        // The fixture's station is in system 30_000_772; the structure is
+        // unknown everywhere.
+        seed(
+            &repository,
+            vec![
+                (at(1, 60_000_001), vec![item(1, ISHTAR, 1)]),
+                (at(2, 1_035_466_617_946), vec![item(1, ISHTAR, 1)]),
+            ],
+            now,
+        )
+        .await;
+
+        let near = ContractSearch {
+            system_ids: Some(vec![30_000_772]),
+            ..query(&[FORGE])
+        };
+        let hits = repository.search(&near, now).await.unwrap();
+        assert_eq!(ids(&hits), [1]);
+        assert_eq!(hits[0].start_system_id, Some(30_000_772));
+        let at_structure = ContractSearch {
+            location_id: Some(1_035_466_617_946),
+            ..query(&[FORGE])
+        };
+        let hits = repository.search(&at_structure, now).await.unwrap();
+        assert_eq!(ids(&hits), [2]);
+        assert_eq!(hits[0].start_system_id, None);
+    }
+
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_contract_and_its_items_read_back_until_pruned(pool: PgPool) {
+        let repository = PgPublicContractRepository::new(pool.clone());
+        let now = Utc::now();
+        seed(
+            &repository,
+            vec![(
+                priced(1, 100, now),
+                vec![wanted(2, PLEX, 5), item(1, ISHTAR, 1)],
+            )],
+            now,
+        )
+        .await;
+        prices(&pool, &[(ISHTAR, Some(200)), (PLEX, None)], now).await;
+
+        let stored = repository.contract(1).await.unwrap().unwrap();
+        assert_eq!(
+            (stored.contract.contract_type, stored.contract.price),
+            (ContractType::ItemExchange, Some(Decimal::from(100)))
+        );
+        assert_eq!(
+            stored.items_state,
+            iskworks_core::public_contract::ItemsState::Fetched
+        );
+        assert_eq!(stored.gone_at, None);
+        let items = repository.contract_items(1).await.unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.record_id).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        let averages = repository.average_prices(&[ISHTAR, PLEX]).await.unwrap();
+        assert_eq!(averages.len(), 1);
+        assert_eq!(averages[&ISHTAR], Decimal::from(200));
+        assert!(repository.contract(2).await.unwrap().is_none());
+    }
+}
