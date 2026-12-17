@@ -1394,16 +1394,25 @@ impl EsiTransport for HttpEsiTransport {
             )
             .await?;
         match response.status() {
-            StatusCode::NO_CONTENT => return Ok(PublicContractItems::Gone),
+            // Gone: 204 for a contract taken, cancelled or deleted, and 404
+            // ("Contract not found") for one gone since the list was cached.
+            // A 404 costs error budget, so it must not be retried either.
+            StatusCode::NO_CONTENT | StatusCode::NOT_FOUND => return Ok(PublicContractItems::Gone),
             StatusCode::BAD_REQUEST => return Ok(PublicContractItems::NotItemContract),
             status if !status.is_success() => return Err(classify_status(status, &response)),
             _ => {}
         }
         let metadata = metadata(&response);
-        let values: Vec<Value> = response
-            .json()
+        let body = response
+            .bytes()
             .await
             .map_err(|error| decode_body_error(&error))?;
+        // ESI's cache can answer a gone contract with an empty 200.
+        if body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(PublicContractItems::Gone);
+        }
+        let values: Vec<Value> =
+            serde_json::from_slice(&body).map_err(|_| EsiError::InvalidResponse)?;
         Ok(PublicContractItems::Items(EsiResponse {
             records: values
                 .into_iter()

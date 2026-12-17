@@ -2573,3 +2573,27 @@ async fn public_contract_bids_read_bids_and_an_empty_auction() {
     server.await.unwrap();
     assert!(none.records.is_empty());
 }
+
+#[tokio::test]
+async fn a_contract_not_found_is_gone_rather_than_retried() {
+    let body = serde_json::json!({ "error": "Contract not found" }).to_string();
+    let (base, server) =
+        serve_once("404 Not Found", "x-esi-error-limit-remain: 99\r\n", body).await;
+    let items = HttpEsiTransport::public(base)
+        .public_contract_items(239_185_769, 1)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(items, PublicContractItems::Gone);
+}
+
+#[tokio::test]
+async fn an_empty_cached_200_is_gone() {
+    let (base, server) = serve_once("200 OK", "x-esi-cache-status: HIT\r\n", String::new()).await;
+    let items = HttpEsiTransport::public(base)
+        .public_contract_items(239_261_439, 1)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(items, PublicContractItems::Gone);
+}
