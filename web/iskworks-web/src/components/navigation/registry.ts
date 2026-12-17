@@ -129,7 +129,13 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Market", path: "/market", icon: Store },
       { label: "Market Orders", path: "/market-orders", icon: ArrowLeftRight, keywords: ["orders"] },
-      { label: "Contracts", path: "/contracts", icon: Handshake, keywords: ["contracts", "courier", "auction"] },
+      {
+        label: "Contracts",
+        path: "/contracts",
+        icon: Handshake,
+        keywords: ["contracts", "courier", "auction"],
+        children: [{ label: "Search", path: "/contracts/search", keywords: ["contract search", "public contracts"] }],
+      },
       {
         label: "Price Overrides",
         path: "/prices",

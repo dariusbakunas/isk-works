@@ -21,6 +21,10 @@ describe("pageEntries", () => {
 });
 
 describe("searchPalette", () => {
+  test("contract search finds the Contracts Search tab", () => {
+    expect(labels("contract search")[0]).toBe("Contracts › Search");
+  });
+
   test("an empty query matches nothing", () => {
     expect(searchPalette(entries, "  ")).toEqual([]);
   });
