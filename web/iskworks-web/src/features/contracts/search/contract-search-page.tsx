@@ -2,12 +2,14 @@ import { AlertTriangle, Clock3, RefreshCw, X } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 
-import { getContractRegions, type RegionCoverage, type SearchSort } from "../../../api/contract-search";
+import { getContractRegions, getPublicContract, type RegionCoverage, type SearchSort } from "../../../api/contract-search";
 import { listMarketRegions } from "../../../api/industry/market";
+import { ApiError } from "../../../api/workspace";
 import { InlineAlert, PageHeader } from "../../../components/primitives";
 import { useLoad } from "../../../hooks/use-load";
 import { ContractsTabs } from "../contracts-tabs";
 import { useNow } from "../use-contracts";
+import { PublicContractInspector } from "./public-contract-inspector";
 import { QueryBar } from "./query-bar";
 import { ResultsTable } from "./results-table";
 import { count, indexStatus, isKnownSpace, resultCount, sortLabel, sortsFor, type RegionOption } from "./search-format";
@@ -108,6 +110,12 @@ export function ContractSearchPage() {
   const regions = useRegionOptions();
   const search = useContractSearch(query);
   const selectedId = params.has("contract") ? Number(params.get("contract")) || null : null;
+  const detail = useLoad(selectedId === null ? null : (signal) => getPublicContract(selectedId, signal), `public-contract:${selectedId}`);
+  const detailCurrent = detail.loading ? null : detail.data?.contractId === selectedId ? detail.data : null;
+  // ESI no longer lists it: the API answers 404 once it's deleted.
+  const detailGone = detail.error instanceof ApiError && detail.error.status === 404;
+  // The detail is the fresher copy; the listed row shows while it loads.
+  const selectedRow = detailCurrent ?? search.rows.find((row) => row.contractId === selectedId) ?? null;
 
   const courier = state.contractType === "courier";
   const sort = state.sort ?? search.page?.sort ?? defaultSort(state);
@@ -240,6 +248,20 @@ export function ContractSearchPage() {
       </div>
       {!search.loading && !search.errorMessage ? <IndexBanners name={coverageName} regions={coverage} /> : null}
       {results}
+      {selectedRow ? (
+        <PublicContractInspector
+          detail={detailCurrent}
+          detailError={detailGone ? null : detail.errorMessage}
+          gone={detailGone || detailCurrent?.goneAt != null}
+          onClose={() => select(null)}
+          row={selectedRow}
+          scopeName={
+            detailCurrent?.priceScope.locationId != null
+              ? "lowest sell at your market location"
+              : `lowest sell in ${regionName(detailCurrent?.priceScope.regionId ?? selectedRow.regionId)}`
+          }
+        />
+      ) : null}
     </>
   );
 }
