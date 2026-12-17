@@ -6,6 +6,7 @@ use iskworks_core::{
     ConnectedCharacterId, InventoryBalance, InventoryEventId, InventoryHistory, InventoryItemKey,
     InventoryPosting, MarketOrderView, Money, PriceSourceId,
 };
+use iskworks_core::{MarketCoverageRegistration, MarketLocationClassification, MarketOrderSide};
 use iskworks_sde::{ActiveSde, ImportCounts, NpcStationSearchResult, SdeTypeClassification};
 use uuid::Uuid;
 

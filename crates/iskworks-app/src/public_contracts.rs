@@ -20,6 +20,14 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+mod bids;
+mod search;
+
+pub use search::{
+    OfferedSummary, PublicContractRow, PublicContractSearchPage, PublicContractsError,
+    PublicContractsService, PublicCourier, RegionCoverage, SearchRequest,
+};
+
 #[cfg(test)]
 mod tests;
 

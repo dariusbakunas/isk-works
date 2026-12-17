@@ -15,8 +15,7 @@ use iskworks_core::contracts::{
 };
 use iskworks_core::market_orders::Route;
 use iskworks_core::{
-    InventoryError, InventoryRepository, MarketCoverageRegistration, MarketError,
-    MarketLocationClassification, MarketOrderSide, MarketRepository, MarketScope, OwnerId,
+    InventoryError, InventoryRepository, MarketError, MarketRepository, MarketScope, OwnerId,
     StoreError, WorkspaceId,
 };
 use iskworks_sde::{SdeError, SdeReadRepository};
@@ -26,6 +25,8 @@ use thiserror::Error;
 
 use crate::market_orders::StructureLocationResolver;
 use crate::universe_graph::UniverseJumpGraph;
+
+pub(crate) mod shared;
 
 /// Structure IDs are far above every NPC station ID.
 const MIN_STRUCTURE_ID: i64 = 1_000_000_000_000;
@@ -502,8 +503,6 @@ impl ContractsService {
         })
     }
 
-    /// Registers the types the worker should keep priced: the public book
-    /// of the scope's region, or the structure's own book.
     async fn register_demand(
         &self,
         workspace_id: WorkspaceId,
@@ -512,145 +511,39 @@ impl ContractsService {
         type_names: &HashMap<i64, String>,
         now: DateTime<Utc>,
     ) -> Result<(), ContractsError> {
-        if type_ids.is_empty() {
-            return Ok(());
-        }
-        let items: Vec<MarketCoverageRegistration> = type_ids
-            .iter()
-            .map(|type_id| MarketCoverageRegistration {
-                type_id: *type_id,
-                type_name: type_names.get(type_id).cloned().unwrap_or_default(),
-            })
-            .collect();
-        if scope.location_id.is_some_and(|id| id >= MIN_STRUCTURE_ID) {
-            let source_id = self
-                .market
-                .ensure_esi_price_source_for_scope(workspace_id, scope)
-                .await?;
-            self.market
-                .upsert_market_coverage(workspace_id, source_id, items)
-                .await?;
-        } else {
-            self.market
-                .register_public_market_demand(scope.region_id, items, false, now)
-                .await?;
-        }
-        Ok(())
+        shared::register_price_demand(
+            &*self.market,
+            workspace_id,
+            scope,
+            type_ids,
+            type_names,
+            now,
+        )
+        .await
     }
 
-    /// The lowest sell price of each type in `scope`.
     async fn lowest_sells(
         &self,
         workspace_id: WorkspaceId,
         scope: MarketScope,
         type_ids: &[i64],
     ) -> Result<HashMap<i64, Decimal>, ContractsError> {
-        if type_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let books = self
-            .market
-            .scoped_order_books(workspace_id, scope, type_ids)
-            .await?;
-        Ok(books
-            .into_iter()
-            .filter_map(|(type_id, orders)| {
-                orders
-                    .iter()
-                    .filter(|order| order.side == MarketOrderSide::Sell)
-                    .map(|order| order.price.0)
-                    .min()
-                    .map(|price| (type_id, price))
-            })
-            .collect())
+        shared::lowest_sells(&*self.market, workspace_id, scope, type_ids).await
     }
 
-    /// Names and systems for contract locations. Stations come from the
-    /// SDE; structures from what ISK Works knows, after asking ESI about
-    /// unknown ones. A structure nobody can resolve stays nameless.
     async fn locations(
         &self,
         workspace_id: WorkspaceId,
         location_ids: &BTreeSet<i64>,
     ) -> Result<HashMap<i64, ContractLocation>, ContractsError> {
-        let mut locations: HashMap<i64, ContractLocation> = HashMap::new();
-        if location_ids.is_empty() {
-            return Ok(locations);
-        }
-        let (structures, stations): (Vec<i64>, Vec<i64>) =
-            location_ids.iter().partition(|id| **id >= MIN_STRUCTURE_ID);
-        for station in self.sde.resolve_npc_stations(&stations).await? {
-            locations.insert(
-                station.station_id,
-                ContractLocation {
-                    location_id: station.station_id,
-                    name: Some(station.station_name),
-                    solar_system_id: Some(station.solar_system_id),
-                    solar_system_name: Some(station.solar_system_name),
-                    security: None,
-                },
-            );
-        }
-        let mut structure_systems: HashMap<i64, i64> = HashMap::new();
-        let mut unknown: Vec<i64> = Vec::new();
-        for structure in &structures {
-            match self
-                .market
-                .classify_location(workspace_id, *structure)
-                .await?
-            {
-                MarketLocationClassification::Structure { solar_system_id } => {
-                    structure_systems.insert(*structure, solar_system_id);
-                }
-                _ => unknown.push(*structure),
-            }
-        }
-        if let (Some(resolver), false) = (&self.structures, unknown.is_empty()) {
-            resolver
-                .resolve_structure_locations(workspace_id, &unknown)
-                .await;
-            for structure in unknown {
-                if let MarketLocationClassification::Structure { solar_system_id } = self
-                    .market
-                    .classify_location(workspace_id, structure)
-                    .await?
-                {
-                    structure_systems.insert(structure, solar_system_id);
-                }
-            }
-        }
-        let structure_names = if structures.is_empty() {
-            Default::default()
-        } else {
-            self.market
-                .resolve_order_location_names(workspace_id, &structures)
-                .await?
-        };
-        for structure in structures {
-            locations.insert(
-                structure,
-                ContractLocation {
-                    location_id: structure,
-                    name: structure_names.get(&structure).cloned(),
-                    solar_system_id: structure_systems.get(&structure).copied(),
-                    solar_system_name: None,
-                    security: None,
-                },
-            );
-        }
-        // A station missing from the SDE still gets a row.
-        for location_id in location_ids {
-            locations
-                .entry(*location_id)
-                .or_insert_with(|| ContractLocation {
-                    location_id: *location_id,
-                    name: None,
-                    solar_system_id: None,
-                    solar_system_name: None,
-                    security: None,
-                });
-        }
-        Ok(locations)
+        shared::locations(
+            &*self.sde,
+            &*self.market,
+            self.structures.as_deref(),
+            workspace_id,
+            location_ids,
+        )
+        .await
     }
 
     /// Shortest routes for couriers whose both ends have a known system.

@@ -100,7 +100,9 @@ pub use planetary::{
     PlanetaryCharacter, PlanetaryCharacterSource, PlanetaryOverview, PlanetaryService,
 };
 pub use public_contracts::{
-    ContractIngestSettings, ContractPassReport, ListRunReport, PublicContractIngest,
+    ContractIngestSettings, ContractPassReport, ListRunReport, OfferedSummary,
+    PublicContractIngest, PublicContractRow, PublicContractSearchPage, PublicContractsError,
+    PublicContractsService, PublicCourier, RegionCoverage, SearchRequest,
 };
 pub use public_market::PublicMarketService;
 pub use skill_plans::{
