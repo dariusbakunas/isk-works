@@ -83,6 +83,30 @@ pub struct ReactionFormulaRecipe {
     pub products: Vec<RecipeLine>,
 }
 
+/// What a [`TypeFilterSearchResult`] names.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TypeFilterKind {
+    Type,
+    Group,
+    Category,
+    MarketGroup,
+}
+
+/// A type, group, category or market group whose name matches a search,
+/// for pickers that filter by any of them (public contract search).
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeFilterSearchResult {
+    pub kind: TypeFilterKind,
+    pub id: i64,
+    pub name: String,
+    /// A type's group, a group's category, a market group's parent.
+    pub detail: Option<String>,
+    /// A blueprint type, a group of blueprints, or the Blueprint category.
+    pub blueprint: bool,
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SolarSystemSearchResult {
@@ -606,6 +630,14 @@ pub trait SdeReadRepository: Send + Sync {
         &self,
         type_ids: &[i64],
     ) -> Result<std::collections::BTreeMap<i64, SdeTypeClassification>, SdeError>;
+    /// Published types, groups and categories, and market groups, whose
+    /// names contain `query` (at least 2 characters): exact names first,
+    /// then prefixes; categories, groups, market groups, then types.
+    async fn search_type_filters(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<TypeFilterSearchResult>, SdeError>;
     /// Every published type in any of `group_ids` or of `category_ids`
     /// (e.g. all Heavy Assault Cruisers), by type ID.
     async fn published_type_ids_in(

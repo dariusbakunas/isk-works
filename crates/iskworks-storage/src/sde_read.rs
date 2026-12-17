@@ -42,6 +42,9 @@ pub(crate) const SECURITY_CLASS_CASE_SQL: &str = "CASE
 pub(crate) const MARKET_RELEVANT_REGION_FILTER_SQL: &str =
     "r.region_id BETWEEN 10000001 AND 10000069";
 
+/// `invCategories` ID of blueprints and reaction formulas.
+const BLUEPRINT_CATEGORY: i64 = 9;
+
 #[async_trait]
 impl SdeReadRepository for PgSdeRepository {
     async fn active_sde(&self) -> Result<Option<ActiveSde>, SdeError> {
@@ -583,6 +586,76 @@ impl SdeReadRepository for PgSdeRepository {
         .await
         .map(|rows| rows.into_iter().map(TypeSearchRow::into_result).collect())
         .map_err(map_sde_sqlx_error)
+    }
+
+    async fn search_type_filters(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<iskworks_sde::TypeFilterSearchResult>, SdeError> {
+        let query = query.trim();
+        if query.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query_as::<_, (String, i64, String, Option<String>, bool)>(&format!(
+            r#"
+            WITH active AS (SELECT id FROM sde_imports WHERE active = true),
+            hits AS (
+              SELECT 'category' AS kind, 0 AS rank, c.category_id AS id, c.name_en AS name,
+                     NULL::text AS detail, c.category_id = {BLUEPRINT_CATEGORY} AS blueprint
+              FROM sde_categories c JOIN active ON active.id = c.import_id
+              WHERE c.published AND lower(c.name_en) LIKE lower($1)
+              UNION ALL
+              SELECT 'group', 1, g.group_id, g.name_en, c.name_en,
+                     coalesce(g.category_id = {BLUEPRINT_CATEGORY}, false)
+              FROM sde_groups g JOIN active ON active.id = g.import_id
+              LEFT JOIN sde_categories c
+                ON c.import_id = g.import_id AND c.category_id = g.category_id
+              WHERE g.published AND lower(g.name_en) LIKE lower($1)
+              UNION ALL
+              SELECT 'marketGroup', 2, m.market_group_id, m.name_en, parent.name_en, false
+              FROM sde_market_groups m JOIN active ON active.id = m.import_id
+              LEFT JOIN sde_market_groups parent
+                ON parent.import_id = m.import_id AND parent.market_group_id = m.parent_group_id
+              WHERE lower(m.name_en) LIKE lower($1)
+              UNION ALL
+              SELECT 'type', 3, t.type_id, t.name_en, coalesce(g.name_en, t.group_name_en),
+                     coalesce(g.category_id = {BLUEPRINT_CATEGORY}, false)
+              FROM sde_types t JOIN active ON active.id = t.import_id
+              LEFT JOIN sde_groups g ON g.import_id = t.import_id AND g.group_id = t.group_id
+              WHERE t.published AND lower(t.name_en) LIKE lower($1)
+            )
+            SELECT kind, id, name, detail, blueprint FROM hits
+            ORDER BY CASE WHEN lower(name) = lower($2) THEN 0
+                          WHEN lower(name) LIKE lower($3) THEN 1 ELSE 2 END,
+                     rank, name, id
+            LIMIT $4
+            "#
+        ))
+        .bind(like_contains(query))
+        .bind(query)
+        .bind(like_prefix(query))
+        .bind(i64::from(limit.clamp(1, 50)))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sde_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(kind, id, name, detail, blueprint)| iskworks_sde::TypeFilterSearchResult {
+                    kind: match kind.as_str() {
+                        "category" => iskworks_sde::TypeFilterKind::Category,
+                        "group" => iskworks_sde::TypeFilterKind::Group,
+                        "marketGroup" => iskworks_sde::TypeFilterKind::MarketGroup,
+                        _ => iskworks_sde::TypeFilterKind::Type,
+                    },
+                    id,
+                    name,
+                    detail,
+                    blueprint,
+                },
+            )
+            .collect())
     }
 
     async fn type_group_names(

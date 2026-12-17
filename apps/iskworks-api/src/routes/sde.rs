@@ -23,6 +23,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/types/search", get(search_types))
         .route("/api/types/resolve", post(resolve_types))
+        .route("/api/types/filters/search", get(search_type_filters))
         .route("/api/structure-types/search", get(search_structure_types))
         .route("/api/structure-rigs/search", get(search_structure_rigs))
         .route(
@@ -113,6 +114,20 @@ async fn search_reaction_formulas(
         state
             .sde_repository
             .search_reaction_formulas(&query.q, crate::routes::clamp_search_limit(query.limit, 20))
+            .await?,
+    ))
+}
+
+/// Types, groups, categories and market groups by name, for the public
+/// contract search picker.
+async fn search_type_filters(
+    State(state): State<AppState>,
+    Query(query): Query<BlueprintSearchQuery>,
+) -> Result<Json<Vec<iskworks_sde::TypeFilterSearchResult>>, ApiError> {
+    Ok(Json(
+        state
+            .sde_repository
+            .search_type_filters(&query.q, crate::routes::clamp_search_limit(query.limit, 20))
             .await?,
     ))
 }

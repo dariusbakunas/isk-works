@@ -100,6 +100,13 @@ impl SdeReadRepository for UnavailableSdeRepository {
         let _ = type_ids;
         Ok(std::collections::BTreeMap::new())
     }
+    async fn search_type_filters(
+        &self,
+        _query: &str,
+        _limit: u32,
+    ) -> Result<Vec<iskworks_sde::TypeFilterSearchResult>, SdeError> {
+        Ok(Vec::new())
+    }
     async fn published_type_ids_in(
         &self,
         _group_ids: &[i64],
