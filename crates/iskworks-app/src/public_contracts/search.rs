@@ -387,11 +387,13 @@ impl PublicContractsService {
             return Ok(None);
         }
         let mut types: BTreeSet<i64> = request.type_ids.iter().copied().collect();
-        types.extend(
-            self.sde
-                .published_type_ids_in(&request.group_ids, &request.category_ids)
-                .await?,
-        );
+        if !request.group_ids.is_empty() || !request.category_ids.is_empty() {
+            types.extend(
+                self.sde
+                    .published_type_ids_in(&request.group_ids, &request.category_ids)
+                    .await?,
+            );
+        }
         for market_group in &request.market_group_ids {
             types.extend(
                 self.sde
@@ -519,7 +521,7 @@ pub(super) fn row(hit: &SearchHit, context: &RowContext) -> PublicContractRow {
             contract
                 .reward
                 .zip(divisor.filter(|divisor| *divisor > Decimal::ZERO))
-                .map(|(reward, divisor)| (reward / divisor).round_dp(2))
+                .map(|(reward, divisor)| (reward / divisor).round_dp(2).normalize())
         };
         PublicCourier {
             route_jumps,
@@ -541,11 +543,11 @@ pub(super) fn row(hit: &SearchHit, context: &RowContext) -> PublicContractRow {
     let price_per_unit = contract
         .price
         .zip(hit.offered_quantity.filter(|quantity| *quantity > 0))
-        .map(|(price, quantity)| (price / Decimal::from(quantity)).round_dp(2));
+        .map(|(price, quantity)| (price / Decimal::from(quantity)).round_dp(2).normalize());
     let vs_market = contract
         .price
         .zip(hit.estimated_value.filter(|value| *value > Decimal::ZERO))
-        .map(|(price, value)| (price / value - Decimal::ONE).round_dp(4));
+        .map(|(price, value)| (price / value - Decimal::ONE).round_dp(4).normalize());
     PublicContractRow {
         contract_id: contract.contract_id,
         contract_type: contract.contract_type,

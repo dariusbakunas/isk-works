@@ -257,6 +257,20 @@ impl From<iskworks_app::ContractsError> for ApiError {
     }
 }
 
+impl From<iskworks_app::PublicContractsError> for ApiError {
+    fn from(value: iskworks_app::PublicContractsError) -> Self {
+        match value {
+            iskworks_app::PublicContractsError::Store(error) => Self::Store(error),
+            iskworks_app::PublicContractsError::Sde(error) => error.into(),
+            iskworks_app::PublicContractsError::Contracts(error) => error.into(),
+            iskworks_app::PublicContractsError::Invalid(message) => {
+                Self::Store(iskworks_core::StoreError::Validation(message))
+            }
+            iskworks_app::PublicContractsError::NotFound(_) => Self::NotFound,
+        }
+    }
+}
+
 impl From<iskworks_app::MarketOrdersError> for ApiError {
     fn from(value: iskworks_app::MarketOrdersError) -> Self {
         match value {

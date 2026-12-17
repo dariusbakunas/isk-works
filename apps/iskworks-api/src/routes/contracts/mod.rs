@@ -1,5 +1,8 @@
 //! The Contracts page: every contract the workspace's characters are part
-//! of, valued at the workspace's default market scope.
+//! of, valued at the workspace's default market scope; and public contract
+//! search (`search.rs`).
+
+mod search;
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -16,6 +19,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/contracts", get(get_contracts))
         .route("/api/contracts/refresh", post(refresh_contracts))
         .route("/api/contracts/:contract_id", get(get_contract))
+        .merge(search::router())
 }
 
 async fn get_contracts(State(state): State<AppState>) -> Result<Json<ContractsOverview>, ApiError> {
