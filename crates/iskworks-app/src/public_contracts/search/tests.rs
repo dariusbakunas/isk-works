@@ -18,30 +18,30 @@ use uuid::Uuid;
 
 use super::*;
 
-pub(super) const FORGE: i64 = 10_000_002;
-pub(super) const DOMAIN: i64 = 10_000_043;
-pub(super) const JITA: i64 = 30_000_142;
-pub(super) const PERIMETER: i64 = 30_000_144;
-pub(super) const NEW_CALDARI: i64 = 30_000_145;
-pub(super) const AMARR: i64 = 30_002_187;
-pub(super) const JITA_4_4: i64 = 60_003_760;
-pub(super) const PERIMETER_STATION: i64 = 60_000_001;
-pub(super) const AMARR_STATION: i64 = 60_008_494;
-pub(super) const CITADEL: i64 = 1_040_000_000_001;
-pub(super) const ISHTAR: i64 = 12_005;
-pub(super) const ISHTAR_BLUEPRINT: i64 = 12_006;
-pub(super) const HAC_GROUP: i64 = 358;
-pub(super) const SHIPS_MARKET_GROUP: i64 = 4;
-pub(super) const ANA: i64 = 2_119_000_001;
-pub(super) const ANA_CORP: i64 = 98_000_001;
+pub(crate) const FORGE: i64 = 10_000_002;
+pub(crate) const DOMAIN: i64 = 10_000_043;
+pub(crate) const JITA: i64 = 30_000_142;
+pub(crate) const PERIMETER: i64 = 30_000_144;
+pub(crate) const NEW_CALDARI: i64 = 30_000_145;
+pub(crate) const AMARR: i64 = 30_002_187;
+pub(crate) const JITA_4_4: i64 = 60_003_760;
+pub(crate) const PERIMETER_STATION: i64 = 60_000_001;
+pub(crate) const AMARR_STATION: i64 = 60_008_494;
+pub(crate) const CITADEL: i64 = 1_040_000_000_001;
+pub(crate) const ISHTAR: i64 = 12_005;
+pub(crate) const ISHTAR_BLUEPRINT: i64 = 12_006;
+pub(crate) const HAC_GROUP: i64 = 358;
+pub(crate) const SHIPS_MARKET_GROUP: i64 = 4;
+pub(crate) const ANA: i64 = 2_119_000_001;
+pub(crate) const ANA_CORP: i64 = 98_000_001;
 
-pub(super) fn now() -> DateTime<Utc> {
+pub(crate) fn now() -> DateTime<Utc> {
     DateTime::parse_from_rfc3339("2026-12-17T12:00:00Z")
         .unwrap()
         .with_timezone(&Utc)
 }
 
-pub(super) fn d(value: &str) -> Decimal {
+pub(crate) fn d(value: &str) -> Decimal {
     value.parse().unwrap()
 }
 
@@ -49,7 +49,7 @@ fn workspace() -> WorkspaceId {
     WorkspaceId(Uuid::from_u128(1))
 }
 
-pub(super) fn contract(contract_id: i64) -> PublicContract {
+pub(crate) fn contract(contract_id: i64) -> PublicContract {
     PublicContract {
         contract_id,
         region_id: FORGE,
@@ -71,7 +71,7 @@ pub(super) fn contract(contract_id: i64) -> PublicContract {
     }
 }
 
-pub(super) fn hit(contract: PublicContract) -> SearchHit {
+pub(crate) fn hit(contract: PublicContract) -> SearchHit {
     SearchHit {
         start_system_id: Some(JITA),
         single_type_id: Some(ISHTAR),
@@ -91,14 +91,14 @@ pub(super) fn hit(contract: PublicContract) -> SearchHit {
 // ---- fakes ---------------------------------------------------------------
 
 #[derive(Default)]
-pub(super) struct FakeContracts {
-    pub(super) demand: StdMutex<Vec<i64>>,
-    pub(super) covered: Vec<CoveredRegion>,
-    pub(super) hits: Vec<SearchHit>,
-    pub(super) searches: StdMutex<Vec<ContractSearch>>,
-    pub(super) stored: HashMap<i64, StoredPublicContract>,
-    pub(super) items: HashMap<i64, Vec<PublicContractItem>>,
-    pub(super) averages: HashMap<i64, Decimal>,
+pub(crate) struct FakeContracts {
+    pub(crate) demand: StdMutex<Vec<i64>>,
+    pub(crate) covered: Vec<CoveredRegion>,
+    pub(crate) hits: Vec<SearchHit>,
+    pub(crate) searches: StdMutex<Vec<ContractSearch>>,
+    pub(crate) stored: HashMap<i64, StoredPublicContract>,
+    pub(crate) items: HashMap<i64, Vec<PublicContractItem>>,
+    pub(crate) averages: HashMap<i64, Decimal>,
 }
 
 #[async_trait]
@@ -201,9 +201,9 @@ impl PublicContractSearchRepository for FakeContracts {
 }
 
 #[derive(Default)]
-pub(super) struct FakeMarket {
-    pub(super) sells: HashMap<i64, Decimal>,
-    pub(super) public_demand: StdMutex<Vec<Vec<i64>>>,
+pub(crate) struct FakeMarket {
+    pub(crate) sells: HashMap<i64, Decimal>,
+    pub(crate) public_demand: StdMutex<Vec<Vec<i64>>>,
 }
 
 #[async_trait]
@@ -276,7 +276,7 @@ impl iskworks_core::FakeMarketRepository for FakeMarket {
     }
 }
 
-pub(super) struct FakeSde;
+pub(crate) struct FakeSde;
 
 #[async_trait]
 impl iskworks_sde::FakeSdeRead for FakeSde {
@@ -358,7 +358,7 @@ impl iskworks_sde::FakeSdeRead for FakeSde {
 }
 
 #[derive(Default)]
-pub(super) struct RecordingNames(pub(super) StdMutex<Vec<Vec<i64>>>);
+pub(crate) struct RecordingNames(pub(super) StdMutex<Vec<Vec<i64>>>);
 
 #[async_trait]
 impl EntityNameSource for RecordingNames {
@@ -369,9 +369,9 @@ impl EntityNameSource for RecordingNames {
 }
 
 #[derive(Default)]
-pub(super) struct BidsTransport {
-    pub(super) bids: Vec<PublicContractBidObservation>,
-    pub(super) calls: StdMutex<Vec<i64>>,
+pub(crate) struct BidsTransport {
+    pub(crate) bids: Vec<PublicContractBidObservation>,
+    pub(crate) calls: StdMutex<Vec<i64>>,
 }
 
 #[async_trait]
@@ -423,19 +423,19 @@ impl EsiTransport for BidsTransport {
     }
 }
 
-pub(super) struct Harness {
-    pub(super) service: PublicContractsService,
-    pub(super) contracts: Arc<FakeContracts>,
-    pub(super) market: Arc<FakeMarket>,
-    pub(super) names: Arc<RecordingNames>,
-    pub(super) transport: Arc<BidsTransport>,
+pub(crate) struct Harness {
+    pub(crate) service: PublicContractsService,
+    pub(crate) contracts: Arc<FakeContracts>,
+    pub(crate) market: Arc<FakeMarket>,
+    pub(crate) names: Arc<RecordingNames>,
+    pub(crate) transport: Arc<BidsTransport>,
 }
 
-pub(super) fn harness(contracts: FakeContracts) -> Harness {
+pub(crate) fn harness(contracts: FakeContracts) -> Harness {
     harness_with(contracts, FakeMarket::default(), BidsTransport::default())
 }
 
-pub(super) fn harness_with(
+pub(crate) fn harness_with(
     contracts: FakeContracts,
     market: FakeMarket,
     transport: BidsTransport,
@@ -887,4 +887,29 @@ async fn the_regions_list_names_each_covered_region() {
     let regions = harness.service.regions(now()).await.unwrap();
 
     assert_eq!(regions[0].region_name, Some(format!("Entity {FORGE}")));
+}
+
+#[tokio::test]
+async fn an_unresolved_structure_shows_by_id_without_a_system() {
+    let mut at_citadel = hit(PublicContract {
+        start_location_id: Some(CITADEL),
+        ..contract(1)
+    });
+    at_citadel.start_system_id = None;
+    let harness = harness(FakeContracts {
+        hits: vec![at_citadel],
+        ..FakeContracts::default()
+    });
+
+    let page = search(&harness, request()).await;
+
+    let location = page.rows[0].start_location.as_ref().unwrap();
+    assert_eq!(
+        (
+            location.location_id,
+            location.name.as_ref(),
+            location.solar_system_id
+        ),
+        (CITADEL, None, None)
+    );
 }

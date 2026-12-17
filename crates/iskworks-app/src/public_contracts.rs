@@ -21,7 +21,10 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 mod bids;
+mod detail;
 mod search;
+
+pub use detail::{PublicContractBid, PublicContractDetail, PublicContractItemLine};
 
 pub use search::{
     OfferedSummary, PublicContractRow, PublicContractSearchPage, PublicContractsError,

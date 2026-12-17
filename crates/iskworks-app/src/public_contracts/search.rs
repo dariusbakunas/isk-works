@@ -575,4 +575,4 @@ pub(super) fn row(hit: &SearchHit, context: &RowContext) -> PublicContractRow {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
