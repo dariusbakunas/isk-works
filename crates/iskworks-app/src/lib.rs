@@ -29,6 +29,7 @@ mod operation_metrics;
 mod order_plan;
 mod pi_planner;
 mod planetary;
+mod public_contracts;
 mod public_market;
 mod skill_plans;
 mod skills_catalogue;
@@ -97,6 +98,9 @@ pub use pi_planner::{
 pub use planetary::FakePlanetaryCharacters;
 pub use planetary::{
     PlanetaryCharacter, PlanetaryCharacterSource, PlanetaryOverview, PlanetaryService,
+};
+pub use public_contracts::{
+    ContractIngestSettings, ContractPassReport, ListRunReport, PublicContractIngest,
 };
 pub use public_market::PublicMarketService;
 pub use skill_plans::{

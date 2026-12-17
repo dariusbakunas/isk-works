@@ -524,3 +524,40 @@ async fn pruning_removes_old_gone_contracts_and_dormant_regions(pool: PgPool) {
         .unwrap();
     assert_eq!(items, 0);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+async fn covered_regions_count_live_contracts_and_skip_dormant_ones(pool: PgPool) {
+    let repository = PgPublicContractRepository::new(pool.clone());
+    let now = crate::db_now();
+    repository.register_region_demand(FORGE, now).await.unwrap();
+    repository
+        .register_region_demand(DOMAIN, now - Duration::days(8))
+        .await
+        .unwrap();
+    complete_run(
+        &repository,
+        &[
+            exchange(1, now),
+            exchange(2, now),
+            contract(3, ContractType::Courier, now),
+        ],
+        now,
+    )
+    .await;
+    repository
+        .store_items(1, &[item(1, 34, 1)], now)
+        .await
+        .unwrap();
+    repository.mark_items_gone(2, now).await.unwrap();
+
+    assert_eq!(
+        repository.covered_regions(now).await.unwrap(),
+        [iskworks_core::public_contract::CoveredRegion {
+            region_id: FORGE,
+            listed_at: Some(now),
+            contracts: 2,
+            items_pending: 0,
+        }]
+    );
+}
