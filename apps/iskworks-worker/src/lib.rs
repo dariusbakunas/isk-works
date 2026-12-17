@@ -44,7 +44,7 @@ impl PassResult {
 }
 
 /// Every loop's `poll_loop` name. `init_loop_metrics` creates their series.
-const LOOP_NAMES: [&str; 7] = [
+const LOOP_NAMES: [&str; 8] = [
     "market",
     "auth_gc",
     "market_gc",
@@ -52,6 +52,7 @@ const LOOP_NAMES: [&str; 7] = [
     "adjusted_price",
     "system_index",
     "character_sync",
+    "contracts",
 ];
 
 /// Creates every `iskworks_worker_loop_runs_total` series at 0, so a loop's
@@ -230,6 +231,20 @@ async fn esi_gc_loop(worker: Arc<EvidenceWorker>, interval: Duration, cancel: Ca
         move |_cancel| {
             let worker = Arc::clone(&worker);
             async move {
+                match worker.prune_public_contracts(Utc::now()).await {
+                    Ok(outcome) if outcome.gone_contracts + outcome.dormant_contracts > 0 => {
+                        tracing::info!(
+                            gone = outcome.gone_contracts,
+                            dormant = outcome.dormant_contracts,
+                            "pruned public contracts"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "public contract prune failed");
+                        return PassResult::Failed;
+                    }
+                }
                 match worker.sweep_superseded_esi_observations().await {
                     Ok((assets, prices))
                         if assets.rows_deleted == 0 && prices.rows_deleted == 0 =>
@@ -351,6 +366,46 @@ async fn character_sync_loop(
     .await
 }
 
+async fn contract_loop(worker: Arc<EvidenceWorker>, interval: Duration, cancel: CancellationToken) {
+    poll_loop(
+        "contracts",
+        interval,
+        cancel,
+        PassMode::Cooperative,
+        move |cancel| {
+            let worker = Arc::clone(&worker);
+            async move {
+                match worker.refresh_public_contracts(Utc::now(), &cancel).await {
+                    Ok(None) => {}
+                    Ok(Some(report)) => {
+                        if !report.lists.is_empty() || report.items_fetched + report.items_gone > 0 {
+                            tracing::info!(
+                                lists = report.lists.len(),
+                                items_fetched = report.items_fetched,
+                                items_gone = report.items_gone,
+                                items_failed = report.items_failed,
+                                paused = report.paused.as_deref().unwrap_or(""),
+                                "public contract pass completed"
+                            );
+                        }
+                        for (region_id, list) in &report.lists {
+                            if let iskworks_app::ListRunReport::Failed(error) = list {
+                                tracing::warn!(region_id, %error, "public contract list read failed");
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "public contract pass failed");
+                        return PassResult::Failed;
+                    }
+                }
+                PassResult::Ok
+            }
+        },
+    )
+    .await
+}
+
 /// Outcome of the post-shutdown drain, surfaced for logging and tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrainResult {
@@ -411,8 +466,13 @@ where
         cancel.clone(),
     ));
     let character_sync = tokio::spawn(character_sync_loop(
-        worker,
+        Arc::clone(&worker),
         config.character_sync_poll_interval,
+        cancel.clone(),
+    ));
+    let contracts = tokio::spawn(contract_loop(
+        worker,
+        config.contract_poll_interval,
         cancel.clone(),
     ));
 
@@ -428,7 +488,8 @@ where
             auth_gc,
             adjusted_price,
             system_index,
-            character_sync
+            character_sync,
+            contracts
         );
     };
     match drain_with_timeout(drain, config.shutdown_timeout).await {
@@ -467,6 +528,14 @@ pub struct WorkerConfig {
     pub character_sync_poll_interval: Duration,
     pub character_sync_batch_size: i64,
     pub character_sync_concurrency: usize,
+    /// How often the public contract pass runs (list reads when due, then
+    /// due items).
+    pub contract_poll_interval: Duration,
+    /// Public contract requests in flight at once, separate from market and
+    /// character sync.
+    pub contract_concurrency: usize,
+    /// Items calls per covered region per pass.
+    pub contract_items_batch_size: i64,
     pub shutdown_timeout: Duration,
     /// Where the Prometheus `/metrics` listener binds
     /// (`ISKWORKS_METRICS_ADDR`). `None` keeps metrics off entirely.
@@ -496,6 +565,9 @@ impl Default for WorkerConfig {
             character_sync_poll_interval: Duration::from_secs(30),
             character_sync_batch_size: 50,
             character_sync_concurrency: 4,
+            contract_poll_interval: Duration::from_secs(60),
+            contract_concurrency: 4,
+            contract_items_batch_size: 500,
             shutdown_timeout: Duration::from_secs(30),
             metrics_addr: None,
             db_pool: DbPoolConfig::default(),
@@ -607,6 +679,23 @@ impl WorkerConfig {
         )?
         .try_into()
         .map_err(|_| "ISKWORKS_WORKER_CHARACTER_SYNC_CONCURRENCY must fit in usize".to_string())?;
+        config.contract_poll_interval = duration_setting(
+            &mut lookup,
+            "ISKWORKS_WORKER_CONTRACT_POLL_SECONDS",
+            config.contract_poll_interval,
+        )?;
+        config.contract_concurrency = positive_i64_setting(
+            &mut lookup,
+            "ISKWORKS_WORKER_CONTRACT_CONCURRENCY",
+            config.contract_concurrency as i64,
+        )?
+        .try_into()
+        .map_err(|_| "ISKWORKS_WORKER_CONTRACT_CONCURRENCY must fit in usize".to_string())?;
+        config.contract_items_batch_size = positive_i64_setting(
+            &mut lookup,
+            "ISKWORKS_WORKER_CONTRACT_ITEMS_BATCH_SIZE",
+            config.contract_items_batch_size,
+        )?;
         config.metrics_addr = metrics_exporter::metrics_addr(lookup("ISKWORKS_METRICS_ADDR"))?;
         config.db_pool = DbPoolConfig::from_lookup(&mut lookup)?;
         Ok(config)

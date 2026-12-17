@@ -1056,3 +1056,120 @@ fn db_pool_settings_come_from_the_worker_lookup() {
     })
     .is_err());
 }
+
+#[test]
+fn contract_settings_default_to_a_minute_four_permits_and_500_items() {
+    let defaults = WorkerConfig::default();
+    assert_eq!(defaults.contract_poll_interval, Duration::from_secs(60));
+    assert_eq!(defaults.contract_concurrency, 4);
+    assert_eq!(defaults.contract_items_batch_size, 500);
+
+    let config = WorkerConfig::from_lookup(|name| match name {
+        "ISKWORKS_WORKER_CONTRACT_POLL_SECONDS" => Some("30".to_string()),
+        "ISKWORKS_WORKER_CONTRACT_CONCURRENCY" => Some("2".to_string()),
+        "ISKWORKS_WORKER_CONTRACT_ITEMS_BATCH_SIZE" => Some("100".to_string()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(config.contract_poll_interval, Duration::from_secs(30));
+    assert_eq!(config.contract_concurrency, 2);
+    assert_eq!(config.contract_items_batch_size, 100);
+    assert!(WorkerConfig::from_lookup(|name| {
+        (name == "ISKWORKS_WORKER_CONTRACT_CONCURRENCY").then(|| "0".to_string())
+    })
+    .is_err());
+}
+
+#[test]
+fn a_contract_pass_records_region_gauges_gone_and_item_counters() {
+    use iskworks_app::{ContractPassReport, ListRunReport};
+    use iskworks_core::public_contract::{CoveredRegion, ListRunOutcome};
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    let report = ContractPassReport {
+        lists: vec![
+            (
+                10_000_002,
+                ListRunReport::Completed(ListRunOutcome {
+                    gone: 7,
+                    contracts: 32_000,
+                    items_pending: 120,
+                }),
+            ),
+            (
+                10_000_043,
+                ListRunReport::Failed("page 2: boom".to_string()),
+            ),
+        ],
+        items_fetched: 480,
+        items_gone: 20,
+        items_not_applicable: 0,
+        items_failed: 3,
+        paused: None,
+        regions: vec![CoveredRegion {
+            region_id: 10_000_002,
+            listed_at: None,
+            contracts: 32_000,
+            items_pending: 120,
+        }],
+    };
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || {
+        super::runtime::record_contract_metrics(&report)
+    });
+    let snapshot = snapshotter.snapshot().into_vec();
+    let value = |name: &str, label: (&str, &str)| {
+        snapshot
+            .iter()
+            .find(|(key, ..)| {
+                let key = key.key();
+                key.name() == name
+                    && key
+                        .labels()
+                        .any(|l| l.key() == label.0 && l.value() == label.1)
+            })
+            .map(|(.., value)| value)
+    };
+    let gauge = |name: &str, label| match value(name, label) {
+        Some(DebugValue::Gauge(value)) => value.into_inner(),
+        other => panic!("{name}: {other:?}"),
+    };
+    let counter = |name: &str, label| match value(name, label) {
+        Some(DebugValue::Counter(value)) => *value,
+        other => panic!("{name}: {other:?}"),
+    };
+
+    assert_eq!(
+        gauge("iskworks_public_contracts", ("region", "10000002")),
+        32_000.0
+    );
+    assert_eq!(
+        gauge(
+            "iskworks_public_contract_items_pending",
+            ("region", "10000002")
+        ),
+        120.0
+    );
+    assert_eq!(
+        counter(
+            "iskworks_public_contracts_gone_total",
+            ("region", "10000002")
+        ),
+        7
+    );
+    assert_eq!(
+        counter(
+            "iskworks_public_contract_list_runs_total",
+            ("result", "failed")
+        ),
+        1
+    );
+    assert_eq!(
+        counter(
+            "iskworks_public_contract_items_total",
+            ("result", "fetched")
+        ),
+        480
+    );
+}

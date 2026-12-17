@@ -211,6 +211,19 @@ pub struct ListRunOutcome {
     pub items_pending: i64,
 }
 
+/// A region someone searched within [`REGION_DORMANT_AFTER`], with live
+/// counts: what the items pass works through and what the page shows.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct CoveredRegion {
+    pub region_id: i64,
+    /// The last list read that got every page; `None` before the first.
+    pub listed_at: Option<DateTime<Utc>>,
+    /// Contracts not gone.
+    pub contracts: i64,
+    /// Of those, contracts whose items are still to fetch.
+    pub items_pending: i64,
+}
+
 /// Rows the retention sweep deleted.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 pub struct PruneOutcome {
@@ -270,6 +283,9 @@ pub trait PublicContractRepository: Send + Sync {
         not_before: DateTime<Utc>,
         now: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
+
+    /// Every region that isn't dormant, by region ID.
+    async fn covered_regions(&self, now: DateTime<Utc>) -> Result<Vec<CoveredRegion>, StoreError>;
 
     /// Up to `limit` contracts in the region whose items are due, newest
     /// first. Couriers are never returned.

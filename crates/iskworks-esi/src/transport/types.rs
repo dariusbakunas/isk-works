@@ -353,7 +353,8 @@ pub struct PublicContractBidObservation {
 }
 
 /// The answer for one public contract's items. A contract that is gone
-/// answers `204`, which costs no error budget. A courier answers `400`
+/// answers `204` (free), `404` "Contract not found" (costs error budget) or,
+/// from ESI's cache, an empty `200`. A courier answers `400`
 /// ("not an item exchange or auction"), which does: callers must never
 /// ask again, so it is a result, not an error that retry logic could see.
 #[derive(Debug, Clone, Eq, PartialEq)]

@@ -5,9 +5,10 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use iskworks_core::contracts::ContractType;
 use iskworks_core::public_contract::{
-    derive_single_type, ListRunOutcome, PruneOutcome, PublicContract, PublicContractItem,
-    PublicContractRepository, RegionClaim, DORMANT_REGION_RETENTION, GONE_AFTER_MISSES,
-    GONE_CONTRACT_RETENTION, ITEMS_RETRY, LIST_RETRY, MAX_ITEMS_ATTEMPTS, REGION_DORMANT_AFTER,
+    derive_single_type, CoveredRegion, ListRunOutcome, PruneOutcome, PublicContract,
+    PublicContractItem, PublicContractRepository, RegionClaim, DORMANT_REGION_RETENTION,
+    GONE_AFTER_MISSES, GONE_CONTRACT_RETENTION, ITEMS_RETRY, LIST_RETRY, MAX_ITEMS_ATTEMPTS,
+    REGION_DORMANT_AFTER,
 };
 use iskworks_core::StoreError;
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
@@ -278,6 +279,35 @@ impl PublicContractRepository for PgPublicContractRepository {
         .map_err(persistence)?;
         tx.commit().await.map_err(persistence)?;
         Ok(true)
+    }
+
+    async fn covered_regions(&self, now: DateTime<Utc>) -> Result<Vec<CoveredRegion>, StoreError> {
+        let rows: Vec<(i64, Option<DateTime<Utc>>, i64, i64)> = sqlx::query_as(
+            r#"SELECT region.region_id, region.last_completed_at,
+                      count(contract.contract_id),
+                      count(contract.contract_id) FILTER (WHERE contract.items_state = 'pending')
+               FROM public_contract_regions region
+               LEFT JOIN public_contracts contract
+                 ON contract.region_id = region.region_id AND contract.gone_at IS NULL
+               WHERE region.last_needed_at > $1
+               GROUP BY region.region_id, region.last_completed_at
+               ORDER BY region.region_id"#,
+        )
+        .bind(now - REGION_DORMANT_AFTER)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(persistence)?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(region_id, listed_at, contracts, items_pending)| CoveredRegion {
+                    region_id,
+                    listed_at,
+                    contracts,
+                    items_pending,
+                },
+            )
+            .collect())
     }
 
     async fn due_items(

@@ -6,7 +6,7 @@ use iskworks_app::{
 use iskworks_esi::HttpEsiTransport;
 use iskworks_storage::{
     PgAuthMaintenance, PgEsiRepository, PgMarketRepository, PgOrderRepository,
-    PgWorkspaceRepository,
+    PgPublicContractRepository, PgWorkspaceRepository,
 };
 use iskworks_worker::{EvidenceWorker, WorkerConfig};
 use sqlx::migrate::Migrator;
@@ -83,6 +83,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_character_sync(character_sync_service)
             .with_market_access(market_access_resolver)
             .with_auth_maintenance(Some(PgAuthMaintenance::new(
+                workspace_repository.pool().clone(),
+            )))
+            .with_public_contracts(Arc::new(PgPublicContractRepository::new(
                 workspace_repository.pool().clone(),
             ))),
     );

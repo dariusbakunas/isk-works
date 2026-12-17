@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use iskworks_app::{
-    CharacterSyncService, EvidenceRefreshSchedule, EvidenceRefreshService, MarketAccessResolver,
+    CharacterSyncService, ContractIngestSettings, ContractPassReport, EvidenceRefreshSchedule,
+    EvidenceRefreshService, ListRunReport, MarketAccessResolver, PublicContractIngest,
     PublicMarketService,
 };
+use iskworks_core::public_contract::{PruneOutcome, PublicContractRepository};
 use iskworks_core::CharacterSourceRefreshRepository;
 use iskworks_esi::EsiTransport;
 use iskworks_storage::{
@@ -26,6 +28,9 @@ pub struct EvidenceWorker {
     evidence: EvidenceRefreshService,
     character_sync: Option<CharacterSyncService>,
     auth_maintenance: Option<PgAuthMaintenance>,
+    /// The public (no token) transport, kept for services wired later.
+    transport: Arc<dyn EsiTransport>,
+    public_contracts: Option<(PublicContractIngest, Arc<dyn PublicContractRepository>)>,
 }
 
 impl EvidenceWorker {
@@ -57,6 +62,51 @@ impl EvidenceWorker {
             market,
             character_sync: None,
             auth_maintenance: None,
+            transport,
+            public_contracts: None,
+        }
+    }
+
+    /// Public contract ingest and retention. Without it (the default) the
+    /// contract pass and its prune are no-ops.
+    #[must_use]
+    pub fn with_public_contracts(mut self, repository: Arc<dyn PublicContractRepository>) -> Self {
+        let ingest = PublicContractIngest::new(
+            Arc::clone(&repository),
+            Arc::clone(&self.transport),
+            ContractIngestSettings {
+                concurrency: self.config.contract_concurrency,
+                items_batch_size: self.config.contract_items_batch_size,
+                ..ContractIngestSettings::default()
+            },
+        );
+        self.public_contracts = Some((ingest, repository));
+        self
+    }
+
+    /// One public contract pass, recording its metrics. `None` when public
+    /// contracts aren't wired in.
+    pub async fn refresh_public_contracts(
+        &self,
+        now: DateTime<Utc>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<ContractPassReport>, String> {
+        let Some((ingest, _)) = &self.public_contracts else {
+            return Ok(None);
+        };
+        let report = ingest.run_pass(now, cancel).await?;
+        record_contract_metrics(&report);
+        Ok(Some(report))
+    }
+
+    /// Deletes gone contracts and dormant regions' contracts past retention.
+    pub async fn prune_public_contracts(&self, now: DateTime<Utc>) -> Result<PruneOutcome, String> {
+        match &self.public_contracts {
+            Some((_, repository)) => repository
+                .prune(now)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(PruneOutcome::default()),
         }
     }
 
@@ -256,5 +306,43 @@ impl EvidenceWorker {
             }
         }
         Ok(dispatched)
+    }
+}
+
+/// Per covered region: contracts and pending items as gauges; contracts the
+/// pass marked gone and items outcomes as counters. Region IDs are a bounded
+/// label: only regions someone searched.
+pub(crate) fn record_contract_metrics(report: &ContractPassReport) {
+    for region in &report.regions {
+        let region_id = region.region_id.to_string();
+        metrics::gauge!("iskworks_public_contracts", "region" => region_id.clone())
+            .set(region.contracts as f64);
+        metrics::gauge!("iskworks_public_contract_items_pending", "region" => region_id)
+            .set(region.items_pending as f64);
+    }
+    for (region_id, list) in &report.lists {
+        let result = match list {
+            ListRunReport::Completed(outcome) => {
+                metrics::counter!(
+                    "iskworks_public_contracts_gone_total",
+                    "region" => region_id.to_string()
+                )
+                .increment(outcome.gone);
+                "completed"
+            }
+            ListRunReport::Failed(_) => "failed",
+            ListRunReport::ClaimLost => "claim_lost",
+        };
+        metrics::counter!("iskworks_public_contract_list_runs_total", "result" => result)
+            .increment(1);
+    }
+    for (result, count) in [
+        ("fetched", report.items_fetched),
+        ("gone", report.items_gone),
+        ("not_applicable", report.items_not_applicable),
+        ("failed", report.items_failed),
+    ] {
+        metrics::counter!("iskworks_public_contract_items_total", "result" => result)
+            .increment(count);
     }
 }
