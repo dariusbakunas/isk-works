@@ -72,7 +72,24 @@ describe("PublicContractInspector", () => {
     expect(screen.getByRole("table", { name: "Items asked for" })).toHaveTextContent("Tritanium");
     // 280m offered at lowest sell, less 5,000 asked for.
     expect(screen.getByText("lowest sell in The Forge")).toBeInTheDocument();
+    // A blueprint copy has no market, so it doesn't make the total partial.
+    expect(screen.getByText("279,995,000 ISK")).toBeInTheDocument();
+    expect(screen.queryByText("PARTIAL")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy contract ID" })).toBeInTheDocument();
+  });
+
+  test("lowest sell is partial when an item has no sell order", async () => {
+    const base = detail();
+    mockApi(() =>
+      Response.json(
+        detail({
+          offeredItems: [base.offeredItems[0], { ...base.offeredItems[0], recordId: 9, typeId: 31_055, typeName: "Large Trimark Armor Pump II", lowestSell: null, lineLowestSell: null }],
+        }),
+      ),
+    );
+    renderPage("/contracts/search?contract=1");
+
+    expect(await screen.findByText("PARTIAL")).toBeInTheDocument();
   });
 
   test("an auction lists its bids, highest first", async () => {

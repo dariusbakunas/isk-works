@@ -23,30 +23,30 @@ const SKELETON_ROWS = 8;
 
 function columns(courier: boolean, blueprints: boolean, sort: SearchSort, onSort: (sort: SearchSort) => void): OperationalColumn[] {
   const sorted = (key: SearchSort) => ({ direction: sort === key ? sortDirection(key, courier) : null, onToggle: () => onSort(key) });
-  const expires: OperationalColumn = { key: "expires", label: "Expires", width: "minmax(4.5rem,0.6fr)", align: "right", sort: sorted("expires") };
-  const issuer: OperationalColumn = { key: "issuer", label: "Issuer", width: "minmax(8rem,1fr)", hideBelow: "desktop" };
+  const expires: OperationalColumn = { key: "expires", label: "Expires", width: "5rem", align: "right", sort: sorted("expires") };
+  const issuer: OperationalColumn = { key: "issuer", label: "Issuer", width: "9rem", hideBelow: "desktop" };
   if (courier) {
     return [
-      { key: "route", label: "Route", width: "minmax(12rem,1.8fr)" },
-      { key: "reward", label: "Reward", width: "minmax(5rem,0.7fr)", align: "right", sort: sorted("price") },
-      { key: "perJump", label: "Reward / jump", width: "minmax(6rem,0.7fr)", align: "right", hideBelow: "tablet" },
-      { key: "perM3", label: "Reward / m³", width: "minmax(5.5rem,0.7fr)", align: "right", hideBelow: "tablet" },
-      { key: "collateral", label: "Collateral", width: "minmax(5.5rem,0.7fr)", align: "right" },
-      { key: "volume", label: "Volume", width: "minmax(6rem,0.8fr)", align: "right", hideBelow: "desktop" },
-      { key: "days", label: "Days to complete", width: "minmax(5rem,0.6fr)", align: "right", hideBelow: "desktop" },
+      { key: "route", label: "Route", width: "minmax(12rem, 1fr)" },
+      { key: "reward", label: "Reward", width: "6.5rem", align: "right", sort: sorted("price") },
+      { key: "perJump", label: "Reward / jump", width: "7rem", align: "right", hideBelow: "tablet" },
+      { key: "perM3", label: "Reward / m³", width: "6.5rem", align: "right", hideBelow: "tablet" },
+      { key: "collateral", label: "Collateral", width: "6.5rem", align: "right" },
+      { key: "volume", label: "Volume", width: "6.5rem", align: "right", hideBelow: "desktop" },
+      { key: "days", label: "Days to complete", width: "5.5rem", align: "right", hideBelow: "desktop" },
       issuer,
       expires,
     ];
   }
   return [
-    { key: "item", label: "Item", width: "minmax(12rem,2fr)" },
-    { key: "qty", label: "Qty", width: "minmax(3.5rem,0.4fr)", align: "right", hideBelow: "tablet" },
-    { key: "price", label: "Price", width: "minmax(5.5rem,0.8fr)", align: "right", sort: sorted("price") },
-    { key: "perUnit", label: "Per unit", width: "minmax(5.5rem,0.7fr)", align: "right", hideBelow: "tablet", sort: sorted("pricePerUnit") },
-    { key: "estimate", label: "Est. value", width: "minmax(5.5rem,0.7fr)", align: "right", hideBelow: "desktop" },
-    { key: "vsMarket", label: "vs market", width: "minmax(5rem,0.6fr)", align: "right", sort: sorted("vsMarket") },
-    ...(blueprints ? [{ key: "blueprint", label: "Blueprint", width: "minmax(11rem,1.3fr)", hideBelow: "desktop" as const }] : []),
-    { key: "location", label: "Location", width: "minmax(10rem,1.6fr)", hideBelow: "tablet" },
+    { key: "item", label: "Item", width: "minmax(12rem, 1fr)" },
+    { key: "qty", label: "Qty", width: "3.5rem", align: "right", hideBelow: "tablet" },
+    { key: "price", label: "Price", width: "7rem", align: "right", sort: sorted("price") },
+    { key: "perUnit", label: "Per unit", width: "6.5rem", align: "right", hideBelow: "tablet", sort: sorted("pricePerUnit") },
+    { key: "estimate", label: "Est. value", width: "6.5rem", align: "right", hideBelow: "desktop" },
+    { key: "vsMarket", label: "vs market", width: "5.5rem", align: "right", sort: sorted("vsMarket") },
+    ...(blueprints ? [{ key: "blueprint", label: "Blueprint", width: "11rem", hideBelow: "desktop" as const }] : []),
+    { key: "location", label: "Location", width: "minmax(10rem, 0.8fr)", hideBelow: "tablet" },
     issuer,
     expires,
   ];

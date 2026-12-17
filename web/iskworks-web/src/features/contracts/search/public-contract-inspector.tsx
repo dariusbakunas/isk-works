@@ -25,7 +25,7 @@ function ItemTable({ items, label }: { items: PublicContractItemLine[]; label: s
         <col />
         <col className="w-14" />
         <col className="w-16" />
-        <col className="w-16" />
+        <col className="w-20" />
       </colgroup>
       <thead className="text-[0.625rem] uppercase tracking-wider text-muted">
         <tr className="border-b border-border">
@@ -70,9 +70,12 @@ function ItemTable({ items, label }: { items: PublicContractItemLine[]; label: s
   );
 }
 
-function sum(items: PublicContractItemLine[], key: "lineLowestSell"): number | null {
-  const values = items.map((item) => item[key]).filter((value): value is string => value !== null);
-  return values.length ? values.reduce((total, value) => total + Number(value), 0) : null;
+/** The lines' lowest-sell total; `partial` when a line (other than a
+ * blueprint copy, which has no market) has no sell order. */
+function lowestSellTotal(items: PublicContractItemLine[]): { total: number | null; partial: boolean } {
+  const values = items.map((item) => item.lineLowestSell).filter((value): value is string => value !== null);
+  const partial = items.some((item) => item.lineLowestSell === null && !item.blueprint?.copy);
+  return { total: values.length ? values.reduce((total, value) => total + Number(value), 0) : null, partial };
 }
 
 /** Bids come highest first; ESI doesn't say who bid on someone else's auction. */
@@ -109,9 +112,9 @@ function Bids({ bids }: { bids: PublicContractBid[] | null }) {
 
 function PriceSection({ row, detail, scopeName }: { row: PublicContractRow; detail: PublicContractDetail | null; scopeName: string }) {
   const auction = row.contractType === "auction";
-  const lowest = detail ? sum(detail.offeredItems, "lineLowestSell") : null;
-  const wantedLowest = detail ? sum(detail.wantedItems, "lineLowestSell") : null;
-  const lowestNet = lowest === null ? null : lowest - (wantedLowest ?? 0);
+  const offered = lowestSellTotal(detail?.offeredItems ?? []);
+  const wanted = lowestSellTotal(detail?.wantedItems ?? []);
+  const lowestNet = offered.total === null ? null : offered.total - (wanted.total ?? 0);
   const tone = marketTone(row.vsMarket);
   return (
     <section>
@@ -144,7 +147,18 @@ function PriceSection({ row, detail, scopeName }: { row: PublicContractRow; deta
       </Line>
       {detail ? (
         <Line label="At lowest sell" note={scopeName}>
-          {lowestNet === null ? dash : <Money value={lowestNet.toFixed(2)} />}
+          {lowestNet === null ? (
+            dash
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              {offered.partial || wanted.partial ? (
+                <span title="Some items have no sell order">
+                  <Badge square tone="muted">PARTIAL</Badge>
+                </span>
+              ) : null}
+              <Money value={lowestNet.toFixed(2)} />
+            </span>
+          )}
         </Line>
       ) : null}
     </section>
