@@ -25,7 +25,7 @@ import {
 } from "./contracts-format";
 import { PartyName, SecurityDot, Signed, Skeleton, SystemLabel, TimeCell } from "./contract-cells";
 
-function Line({ label, children, note, strong = false, tone = "" }: { label: string; children: ReactNode; note?: string; strong?: boolean; tone?: string }) {
+export function Line({ label, children, note, strong = false, tone = "" }: { label: string; children: ReactNode; note?: string; strong?: boolean; tone?: string }) {
   return (
     <div className={`flex items-start justify-between gap-3 py-1 text-xs ${strong ? "font-semibold" : ""}`} data-testid="ledger-line">
       <span className="flex flex-col">

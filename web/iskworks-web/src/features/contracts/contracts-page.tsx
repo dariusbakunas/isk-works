@@ -6,10 +6,11 @@ import { beginAuthorization } from "../../api/esi";
 import type { ContractCharacter, ContractRow, ContractsOverview, ContractSection } from "../../api/contracts";
 import { formatIskCompact, formatIskSummary } from "../../components/money";
 import { OperationalTable, OperationalTableGroup, OperationalTableRow, type OperationalColumn } from "../../components/operational-table";
-import { Badge, EmptyState, InlineAlert, PageHeader, Panel } from "../../components/primitives";
+import { EmptyState, InlineAlert, PageHeader, Panel } from "../../components/primitives";
 import { CharacterName } from "../../observability/private";
 import { CharacterCell, ContractCell, CounterpartyCell, MarginCell, PriceCell, RouteCell, StatusCell, TimeCell, ValueCell } from "./contract-cells";
 import { ContractInspector } from "./contract-inspector";
+import { ContractsTabs } from "./contracts-tabs";
 import {
   duration,
   involvesCharacter,
@@ -213,16 +214,7 @@ export function ContractsPage() {
       Your characters' contracts: what's for sale and what it earns over cost, what waits for you, and what you're hauling.
     </PageHeader>
   );
-  const tabs = (
-    <div aria-label="Contracts views" className="mb-3 flex items-stretch gap-2 border-b border-border" role="tablist">
-      <button aria-selected="true" className="border-b-2 border-primary px-2 py-1.5 text-sm font-semibold text-foreground" role="tab" type="button">
-        My contracts
-      </button>
-      <button aria-disabled="true" aria-selected="false" className="flex items-center gap-1.5 px-2 py-1.5 text-sm text-muted" disabled role="tab" type="button">
-        Search <Badge square tone="muted">SOON</Badge>
-      </button>
-    </div>
-  );
+  const tabs = <ContractsTabs />;
 
   if (loading && !data) return <>{header}{tabs}<PageSkeleton /></>;
   if (errorMessage && !data) {

@@ -153,6 +153,17 @@ pub trait FakeSdeRead: Send + Sync {
             std::any::type_name::<Self>()
         )
     }
+    async fn search_type_filters(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<TypeFilterSearchResult>, SdeError> {
+        let _ = (query, limit);
+        unimplemented!(
+            "{} does not stub FakeSdeRead::search_type_filters",
+            std::any::type_name::<Self>()
+        )
+    }
     async fn published_type_ids_in(
         &self,
         group_ids: &[i64],
@@ -676,6 +687,13 @@ impl<T: FakeSdeRead> SdeReadRepository for T {
         type_ids: &[i64],
     ) -> Result<std::collections::BTreeMap<i64, SdeTypeClassification>, SdeError> {
         FakeSdeRead::type_classifications(self, type_ids).await
+    }
+    async fn search_type_filters(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<TypeFilterSearchResult>, SdeError> {
+        FakeSdeRead::search_type_filters(self, query, limit).await
     }
     async fn published_type_ids_in(
         &self,

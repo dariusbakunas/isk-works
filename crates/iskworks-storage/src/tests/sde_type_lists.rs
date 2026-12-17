@@ -1,7 +1,7 @@
 use super::*;
 use iskworks_sde::{
     CandidateRecipeKind, ImportDogmaAttribute, ImportTypeAttribute, ImportTypeDetails,
-    TypeListEntry, TypeUsage, UsedWithKind,
+    TypeFilterKind, TypeFilterSearchResult, TypeListEntry, TypeUsage, UsedWithKind,
 };
 use rust_decimal::Decimal;
 
@@ -355,6 +355,137 @@ async fn published_types_by_group_or_category(pool: PgPool) {
     assert!(category.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(repository
         .published_type_ids_in(&[], &[])
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+const BLUEPRINT_CATEGORY: i64 = 9;
+const DISRUPTOR_BLUEPRINT_GROUP: i64 = 1_570;
+const GD_BLUEPRINT: i64 = 37_544;
+
+fn filter(
+    kind: TypeFilterKind,
+    id: i64,
+    name: &str,
+    detail: Option<&str>,
+    blueprint: bool,
+) -> TypeFilterSearchResult {
+    TypeFilterSearchResult {
+        kind,
+        id,
+        name: name.into(),
+        detail: detail.map(Into::into),
+        blueprint,
+    }
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn filter_search_finds_types_groups_categories_and_market_groups(pool: PgPool) {
+    let repository = PgSdeRepository::new(pool);
+    let mut dataset = lists_fixture("checksum-lists-filters");
+    dataset.categories.push(ImportCategory {
+        category_id: BLUEPRINT_CATEGORY,
+        name: "Blueprint".into(),
+        published: true,
+    });
+    dataset.groups.push(ImportGroup {
+        group_id: DISRUPTOR_BLUEPRINT_GROUP,
+        name: "Weapon Disruptor Blueprint".into(),
+        category_id: Some(BLUEPRINT_CATEGORY),
+        published: true,
+    });
+    dataset.types.push(item(
+        GD_BLUEPRINT,
+        "Guidance Disruptor I Blueprint",
+        DISRUPTOR_BLUEPRINT_GROUP,
+        Some(1),
+    ));
+    dataset.market_groups.extend([
+        ImportMarketGroup {
+            market_group_id: 9_000,
+            name: "Ship Equipment".into(),
+            parent_group_id: None,
+        },
+        ImportMarketGroup {
+            market_group_id: 9_001,
+            name: "Weapon Disruptors".into(),
+            parent_group_id: Some(9_000),
+        },
+    ]);
+    import_active(&repository, &dataset).await;
+
+    assert_eq!(
+        repository
+            .search_type_filters("weapon disruptor", 20)
+            .await
+            .unwrap(),
+        vec![
+            // Exact name first, then prefixes; groups before market
+            // groups before types.
+            filter(
+                TypeFilterKind::Group,
+                DISRUPTOR_GROUP,
+                "Weapon Disruptor",
+                Some("Ship"),
+                false
+            ),
+            filter(
+                TypeFilterKind::Group,
+                DISRUPTOR_BLUEPRINT_GROUP,
+                "Weapon Disruptor Blueprint",
+                Some("Blueprint"),
+                true
+            ),
+            filter(
+                TypeFilterKind::MarketGroup,
+                9_001,
+                "Weapon Disruptors",
+                Some("Ship Equipment"),
+                false
+            ),
+        ]
+    );
+    let disruptors = repository
+        .search_type_filters("guidance disruptor i", 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        disruptors[0],
+        filter(
+            TypeFilterKind::Type,
+            GD_I,
+            "Guidance Disruptor I",
+            Some("Weapon Disruptor"),
+            false
+        )
+    );
+    assert!(disruptors.contains(&filter(
+        TypeFilterKind::Type,
+        GD_BLUEPRINT,
+        "Guidance Disruptor I Blueprint",
+        Some("Weapon Disruptor Blueprint"),
+        true
+    )));
+    // Unpublished types never show.
+    assert!(repository
+        .search_type_filters("old guidance", 20)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        repository.search_type_filters("bluep", 1).await.unwrap(),
+        vec![filter(
+            TypeFilterKind::Category,
+            BLUEPRINT_CATEGORY,
+            "Blueprint",
+            None,
+            true
+        )]
+    );
+    assert!(repository
+        .search_type_filters("s", 20)
         .await
         .unwrap()
         .is_empty());

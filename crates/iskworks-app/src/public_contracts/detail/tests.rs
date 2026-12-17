@@ -90,7 +90,7 @@ async fn offered_and_wanted_lines_are_split_and_priced_both_ways() {
 
     assert_eq!(
         detail
-            .offered
+            .offered_items
             .iter()
             .map(|l| l.record_id)
             .collect::<Vec<_>>(),
@@ -98,18 +98,18 @@ async fn offered_and_wanted_lines_are_split_and_priced_both_ways() {
     );
     assert_eq!(
         detail
-            .wanted
+            .wanted_items
             .iter()
             .map(|l| l.record_id)
             .collect::<Vec<_>>(),
         [2]
     );
-    let ishtar = &detail.offered[0];
+    let ishtar = &detail.offered_items[0];
     assert_eq!(ishtar.line_average, Some(d("500000000")));
     assert_eq!(ishtar.line_lowest_sell, Some(d("556000000")));
-    assert_eq!(detail.offered[2].lowest_sell, Some(d("4.5")));
-    assert_eq!(detail.offered[2].average_price, None);
-    assert_eq!(detail.offered[1].lowest_sell, None);
+    assert_eq!(detail.offered_items[2].lowest_sell, Some(d("4.5")));
+    assert_eq!(detail.offered_items[2].average_price, None);
+    assert_eq!(detail.offered_items[1].lowest_sell, None);
     // A BPC is offered: no estimate, as in search.
     assert_eq!(detail.row.estimated_value, None);
     assert!(detail.row.asks_for_items);
@@ -121,6 +121,32 @@ async fn offered_and_wanted_lines_are_split_and_priced_both_ways() {
     );
     assert_eq!(detail.bids, None);
     assert!(harness.transport.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn detail_json_keeps_the_summary_apart_from_the_item_lists() {
+    let harness = harness_with(
+        FakeContracts {
+            stored: HashMap::from([(1, stored(ContractType::ItemExchange))]),
+            items: HashMap::from([(1, vec![item(1, ISHTAR, 1, true)])]),
+            ..FakeContracts::default()
+        },
+        FakeMarket::default(),
+        BidsTransport::default(),
+    );
+
+    let detail = harness
+        .service
+        .detail(workspace(), SCOPE, 1, now())
+        .await
+        .unwrap();
+    let json = serde_json::to_string(&detail).unwrap();
+
+    assert_eq!(json.matches("\"offered\":").count(), 1, "{json}");
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["offered"]["typeId"], ISHTAR);
+    assert_eq!(value["offeredItems"][0]["recordId"], 1);
+    assert_eq!(value["wantedItems"], serde_json::json!([]));
 }
 
 #[tokio::test]
