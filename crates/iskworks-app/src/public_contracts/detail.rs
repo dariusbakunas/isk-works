@@ -50,9 +50,9 @@ pub struct PublicContractDetail {
     pub gone_at: Option<DateTime<Utc>>,
     /// Where `lowest_sell` comes from.
     pub price_scope: MarketScope,
-    pub offered: Vec<PublicContractItemLine>,
+    pub offered_items: Vec<PublicContractItemLine>,
     /// What the issuer asks for in return.
-    pub wanted: Vec<PublicContractItemLine>,
+    pub wanted_items: Vec<PublicContractItemLine>,
     /// An auction's bids, highest first; `None` for other contracts or
     /// when ESI couldn't be read.
     pub bids: Option<Vec<PublicContractBid>>,
@@ -197,12 +197,12 @@ impl PublicContractsService {
             row: row(&hit, &context),
             gone_at: stored.gone_at,
             price_scope,
-            offered: items
+            offered_items: items
                 .iter()
                 .filter(|item| item.is_included)
                 .map(line)
                 .collect(),
-            wanted: items
+            wanted_items: items
                 .iter()
                 .filter(|item| !item.is_included)
                 .map(line)
