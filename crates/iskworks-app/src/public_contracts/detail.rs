@@ -14,7 +14,7 @@ use iskworks_esi::PublicContractBidObservation;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::search::{row, PublicContractRow, PublicContractsError, PublicContractsService};
+use super::search::{isk, row, PublicContractRow, PublicContractsError, PublicContractsService};
 use crate::contracts::shared;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -159,7 +159,7 @@ impl PublicContractsService {
             .await?;
         let line = |item: &PublicContractItem| {
             let quantity = Decimal::from(item.quantity);
-            let average_price = averages.get(&item.type_id).copied();
+            let average_price = averages.get(&item.type_id).copied().map(isk);
             let lowest_sell = item
                 .blueprint
                 .is_none()
@@ -172,9 +172,9 @@ impl PublicContractsService {
                 quantity: item.quantity,
                 blueprint: item.blueprint,
                 average_price,
-                line_average: average_price.map(|price| price * quantity),
+                line_average: average_price.map(|price| isk(price * quantity)),
                 lowest_sell,
-                line_lowest_sell: lowest_sell.map(|price| price * quantity),
+                line_lowest_sell: lowest_sell.map(|price| isk(price * quantity)),
             }
         };
         let bids = if stored.contract.contract_type == ContractType::Auction {

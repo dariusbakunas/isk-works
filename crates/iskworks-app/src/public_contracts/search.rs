@@ -492,6 +492,11 @@ impl PublicContractsService {
     }
 }
 
+/// ISK to the cent, without trailing zeros.
+pub(super) fn isk(value: Decimal) -> Decimal {
+    value.round_dp(2).normalize()
+}
+
 fn party(id: i64, context: &RowContext) -> ContractParty {
     ContractParty {
         id,
@@ -567,7 +572,7 @@ pub(super) fn row(hit: &SearchHit, context: &RowContext) -> PublicContractRow {
         offered,
         asks_for_items: hit.wanted_lines > 0,
         price_per_unit,
-        estimated_value: hit.estimated_value,
+        estimated_value: hit.estimated_value.map(isk),
         vs_market,
         offers_blueprint_copy: hit.offers_blueprint_copy,
         unpriced_type_ids: hit.unpriced_type_ids.clone(),

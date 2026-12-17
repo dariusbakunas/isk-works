@@ -913,3 +913,21 @@ async fn an_unresolved_structure_shows_by_id_without_a_system() {
         (CITADEL, None, None)
     );
 }
+
+#[tokio::test]
+async fn estimates_are_to_the_cent() {
+    let harness = harness(FakeContracts {
+        hits: vec![SearchHit {
+            estimated_value: Some(d("238938452.3612345678")),
+            ..hit(contract(1))
+        }],
+        ..FakeContracts::default()
+    });
+
+    let page = search(&harness, request()).await;
+
+    assert_eq!(
+        page.rows[0].estimated_value.map(|value| value.to_string()),
+        Some("238938452.36".to_string())
+    );
+}
