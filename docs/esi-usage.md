@@ -17,6 +17,8 @@ This page explains how.
 | Adjusted prices | `/markets/prices/` | Every 6 h |
 | Industry cost indices | `/industry/systems/` | Every 1 h |
 | Names | `/universe/names/` | Once per new ID; results are cached |
+| Public contracts | `/contracts/public/{region}/` | Every 30 min per region someone searched; a region goes dormant 7 days after its last search |
+| Public contract items | `/contracts/public/items/{contract_id}/` | Once per contract, never for couriers; at most 4 public contract requests at a time |
 
 **Character data** is read only for characters you connect, and only with the scopes you grant:
 
@@ -52,6 +54,18 @@ first, with failed fetches retried after a growing delay and given up after 5
 tries. Courier contracts' items are never requested. A rate-limit or error-limit
 response stops the sync's remaining contract requests until the next sync. ISK
 Works never creates, accepts or changes contracts.
+
+Public contract search copies a region's outstanding public contracts, since
+ESI has no search endpoint. A region is covered only while someone searches it.
+Every 30 minutes (ESI's cache time) the worker reads all of the region's list
+pages, then fetches the items of new item exchanges and auctions, newest first,
+at most 500 per region per minute. Each contract's items are read once: they
+never change. A contract that has gone answers `204`, which costs no error
+budget. Courier contracts are never asked for items, because ESI answers them
+with a `400` that does. Failed items fetches are retried after a growing delay
+and given up after 5 tries. A rate-limit, error-limit or downtime response
+stops the pass until the next one. Contracts that are gone are deleted after 7
+days.
 
 Each skills refresh reads `/characters/{id}/skills/`, plus
 `/characters/{id}/attributes/` (same scope, used for training times) and, when
