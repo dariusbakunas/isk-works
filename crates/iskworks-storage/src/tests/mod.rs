@@ -13,6 +13,7 @@ mod auth_sessions;
 mod fits;
 mod pi_planner;
 mod pi_saved_plans;
+mod public_contracts;
 mod sde_blueprint_activities;
 mod sde_geography;
 mod sde_invention;

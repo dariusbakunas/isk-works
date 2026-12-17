@@ -515,6 +515,69 @@ pub(super) fn parse_character_contract_bid(
     })
 }
 
+pub(super) fn parse_public_contract(raw: Value) -> Result<PublicContractObservation, EsiError> {
+    Ok(PublicContractObservation {
+        contract_id: required_i64(&raw, "contract_id")?,
+        contract_type: required_str(&raw, "type")?,
+        issuer_id: required_i64(&raw, "issuer_id")?,
+        issuer_corporation_id: required_i64(&raw, "issuer_corporation_id")?,
+        for_corporation: raw
+            .get("for_corporation")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        title: raw
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_string),
+        date_issued: required_date(&raw, "date_issued")?,
+        date_expired: required_date(&raw, "date_expired")?,
+        days_to_complete: optional_i64(&raw, "days_to_complete")
+            .and_then(|days| i32::try_from(days).ok()),
+        start_location_id: optional_i64(&raw, "start_location_id"),
+        end_location_id: optional_i64(&raw, "end_location_id"),
+        price: optional_decimal(&raw, "price"),
+        buyout: optional_decimal(&raw, "buyout"),
+        reward: optional_decimal(&raw, "reward"),
+        collateral: optional_decimal(&raw, "collateral"),
+        volume: optional_decimal(&raw, "volume"),
+    })
+}
+
+fn optional_i32(raw: &Value, key: &'static str) -> Option<i32> {
+    optional_i64(raw, key).and_then(|value| i32::try_from(value).ok())
+}
+
+pub(super) fn parse_public_contract_item(
+    raw: Value,
+) -> Result<PublicContractItemObservation, EsiError> {
+    Ok(PublicContractItemObservation {
+        record_id: required_i64(&raw, "record_id")?,
+        type_id: required_i64(&raw, "type_id")?,
+        quantity: required_i64(&raw, "quantity")?,
+        is_included: raw
+            .get("is_included")
+            .and_then(Value::as_bool)
+            .ok_or(EsiError::InvalidResponse)?,
+        item_id: optional_i64(&raw, "item_id"),
+        is_blueprint_copy: raw.get("is_blueprint_copy").and_then(Value::as_bool),
+        material_efficiency: optional_i32(&raw, "material_efficiency"),
+        time_efficiency: optional_i32(&raw, "time_efficiency"),
+        runs: optional_i32(&raw, "runs"),
+    })
+}
+
+pub(super) fn parse_public_contract_bid(
+    raw: Value,
+) -> Result<PublicContractBidObservation, EsiError> {
+    Ok(PublicContractBidObservation {
+        bid_id: required_i64(&raw, "bid_id")?,
+        amount: optional_decimal(&raw, "amount").ok_or(EsiError::InvalidResponse)?,
+        date_bid: required_date(&raw, "date_bid")?,
+    })
+}
+
 pub(super) fn parse_calendar_event(raw: Value) -> Result<CalendarEventObservation, EsiError> {
     Ok(CalendarEventObservation {
         event_id: required_i64(&raw, "event_id")?,

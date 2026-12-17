@@ -304,6 +304,65 @@ pub struct CharacterContractBidObservation {
     pub date_bid: DateTime<Utc>,
 }
 
+/// One outstanding public contract from `/contracts/public/{region_id}/`.
+/// Everything listed there is outstanding and public, so there is no status
+/// or availability. `contract_type` keeps ESI's spelling (`unknown` and
+/// `loan` included); money stays lexical.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct PublicContractObservation {
+    pub contract_id: i64,
+    pub contract_type: String,
+    pub issuer_id: i64,
+    pub issuer_corporation_id: i64,
+    pub for_corporation: bool,
+    pub title: Option<String>,
+    pub date_issued: DateTime<Utc>,
+    pub date_expired: DateTime<Utc>,
+    pub days_to_complete: Option<i32>,
+    pub start_location_id: Option<i64>,
+    pub end_location_id: Option<i64>,
+    pub price: Option<Decimal>,
+    pub buyout: Option<Decimal>,
+    pub reward: Option<Decimal>,
+    pub collateral: Option<Decimal>,
+    pub volume: Option<Decimal>,
+}
+
+/// One item line of a public contract. `is_included = false` marks an item
+/// the issuer asks for. Blueprint lines carry `is_blueprint_copy`, ME, TE
+/// and `runs` (`-1` for an original); other items have none of them.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct PublicContractItemObservation {
+    pub record_id: i64,
+    pub type_id: i64,
+    pub quantity: i64,
+    pub is_included: bool,
+    pub item_id: Option<i64>,
+    pub is_blueprint_copy: Option<bool>,
+    pub material_efficiency: Option<i32>,
+    pub time_efficiency: Option<i32>,
+    pub runs: Option<i32>,
+}
+
+/// One bid on a public auction. Public bids don't name the bidder.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct PublicContractBidObservation {
+    pub bid_id: i64,
+    pub amount: Decimal,
+    pub date_bid: DateTime<Utc>,
+}
+
+/// The answer for one public contract's items. A contract that is gone
+/// answers `204`, which costs no error budget. A courier answers `400`
+/// ("not an item exchange or auction"), which does: callers must never
+/// ask again, so it is a result, not an error that retry logic could see.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum PublicContractItems {
+    Items(EsiResponse<PublicContractItemObservation>),
+    Gone,
+    NotItemContract,
+}
+
 /// A character's answer to an in-game calendar event.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

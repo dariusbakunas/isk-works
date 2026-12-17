@@ -65,6 +65,9 @@ pub(crate) enum EsiRoute {
     CharacterContracts,
     CharacterContractItems,
     CharacterContractBids,
+    PublicContracts,
+    PublicContractItems,
+    PublicContractBids,
     /// The downtime guard's `/status/` probe.
     Status,
     SsoToken,
@@ -74,7 +77,7 @@ pub(crate) enum EsiRoute {
 
 impl EsiRoute {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 29] = [
+    pub(crate) const ALL: [Self; 32] = [
         Self::CharacterAssets,
         Self::CharacterBlueprints,
         Self::CharacterWalletTransactions,
@@ -100,6 +103,9 @@ impl EsiRoute {
         Self::CharacterContracts,
         Self::CharacterContractItems,
         Self::CharacterContractBids,
+        Self::PublicContracts,
+        Self::PublicContractItems,
+        Self::PublicContractBids,
         Self::Status,
         Self::SsoToken,
         Self::SsoRevoke,
@@ -138,6 +144,9 @@ impl EsiRoute {
             Self::CharacterContractBids => {
                 "/characters/{character_id}/contracts/{contract_id}/bids/"
             }
+            Self::PublicContracts => "/contracts/public/{region_id}/",
+            Self::PublicContractItems => "/contracts/public/items/{contract_id}/",
+            Self::PublicContractBids => "/contracts/public/bids/{contract_id}/",
             Self::Status => "/status/",
             Self::SsoToken => "sso:token",
             Self::SsoRevoke => "sso:revoke",
@@ -160,6 +169,8 @@ impl EsiRoute {
                 | Self::CharacterBlueprints
                 | Self::CharacterWalletJournal
                 | Self::CharacterContracts
+                | Self::PublicContracts
+                | Self::PublicContractItems
                 | Self::RegionMarketOrders
                 | Self::StructureMarketOrders
         )

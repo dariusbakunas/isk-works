@@ -32,6 +32,8 @@ pub use transport::{
     CharacterSkillEntry, CharacterSkillQueueEntry, CharacterSkillsObservation, EsiAvailability,
     EsiError, EsiResponse, EsiResponseMetadata, EsiTransport, EveEntityName, HttpEsiTransport,
     Identity, IndustrySystemCostIndex, MarketOrderObservation, PlanetExtractorObservation,
-    PlanetPinContentObservation, PlanetPinObservation, RefreshedToken, StructureInformation,
-    WalletBalanceObservation, WalletJournalObservation, WalletTransactionObservation,
+    PlanetPinContentObservation, PlanetPinObservation, PublicContractBidObservation,
+    PublicContractItemObservation, PublicContractItems, PublicContractObservation, RefreshedToken,
+    StructureInformation, WalletBalanceObservation, WalletJournalObservation,
+    WalletTransactionObservation,
 };

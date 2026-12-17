@@ -53,6 +53,7 @@ pub mod planetary;
 mod production;
 pub mod production_dependency;
 mod production_stage;
+pub mod public_contract;
 mod retry_policy;
 pub mod skill_plans;
 pub mod skills;

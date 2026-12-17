@@ -428,6 +428,22 @@ impl HttpEsiTransport {
         }
     }
 
+    /// A public GET whose non-success answers the caller reads itself: the
+    /// guards and metrics run as for [`Self::get_public_json`], but every
+    /// status comes back as a response.
+    async fn get_public_response(
+        &self,
+        route: EsiRoute,
+        url: String,
+    ) -> Result<reqwest::Response, EsiError> {
+        let timer = self.before_request(route, &url, None).await?;
+        let response = self.client.get(&url).send().await;
+        timer.sent(&response);
+        let response = response.map_err(|_| EsiError::TemporaryFailure)?;
+        self.observe_response(&url, None, &response);
+        Ok(response)
+    }
+
     async fn post_public_json<T: Serialize + ?Sized>(
         &self,
         route: EsiRoute,
@@ -1328,6 +1344,106 @@ impl EsiTransport for HttpEsiTransport {
             records: values
                 .into_iter()
                 .map(parse_character_contract_item)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        })
+    }
+
+    async fn public_contracts(
+        &self,
+        region_id: i64,
+        page: u32,
+    ) -> Result<EsiResponse<PublicContractObservation>, EsiError> {
+        let response = self
+            .get_public_json(
+                EsiRoute::PublicContracts,
+                format!(
+                    "{}/latest/contracts/public/{region_id}/?page={page}",
+                    self.esi_base_url
+                ),
+            )
+            .await?;
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_public_contract)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        })
+    }
+
+    async fn public_contract_items(
+        &self,
+        contract_id: i64,
+        page: u32,
+    ) -> Result<PublicContractItems, EsiError> {
+        let response = self
+            .get_public_response(
+                EsiRoute::PublicContractItems,
+                format!(
+                    "{}/latest/contracts/public/items/{contract_id}/?page={page}",
+                    self.esi_base_url
+                ),
+            )
+            .await?;
+        match response.status() {
+            StatusCode::NO_CONTENT => return Ok(PublicContractItems::Gone),
+            StatusCode::BAD_REQUEST => return Ok(PublicContractItems::NotItemContract),
+            status if !status.is_success() => return Err(classify_status(status, &response)),
+            _ => {}
+        }
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(PublicContractItems::Items(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_public_contract_item)
+                .collect::<Result<_, _>>()?,
+            not_modified: false,
+            metadata,
+        }))
+    }
+
+    async fn public_contract_bids(
+        &self,
+        contract_id: i64,
+    ) -> Result<EsiResponse<PublicContractBidObservation>, EsiError> {
+        let response = self
+            .get_public_json(
+                EsiRoute::PublicContractBids,
+                format!(
+                    "{}/latest/contracts/public/bids/{contract_id}/",
+                    self.esi_base_url
+                ),
+            )
+            .await?;
+        // A public auction with no bids answers 204.
+        if response.status() == StatusCode::NO_CONTENT {
+            return Ok(EsiResponse {
+                records: Vec::new(),
+                not_modified: false,
+                metadata: metadata(&response),
+            });
+        }
+        let metadata = metadata(&response);
+        let values: Vec<Value> = response
+            .json()
+            .await
+            .map_err(|error| decode_body_error(&error))?;
+        Ok(EsiResponse {
+            records: values
+                .into_iter()
+                .map(parse_public_contract_bid)
                 .collect::<Result<_, _>>()?,
             not_modified: false,
             metadata,
