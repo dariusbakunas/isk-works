@@ -610,6 +610,32 @@ impl SdeReadRepository for PgSdeRepository {
             .collect())
     }
 
+    async fn published_type_ids_in(
+        &self,
+        group_ids: &[i64],
+        category_ids: &[i64],
+    ) -> Result<Vec<i64>, SdeError> {
+        if group_ids.is_empty() && category_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        sqlx::query_scalar(
+            r#"
+            SELECT t.type_id
+            FROM sde_imports import
+            JOIN sde_types t ON t.import_id = import.id
+            JOIN sde_groups g ON g.import_id = import.id AND g.group_id = t.group_id
+            WHERE import.active AND t.published
+              AND (t.group_id = ANY($1) OR g.category_id = ANY($2))
+            ORDER BY t.type_id
+            "#,
+        )
+        .bind(group_ids)
+        .bind(category_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sde_sqlx_error)
+    }
+
     async fn type_classifications(
         &self,
         type_ids: &[i64],

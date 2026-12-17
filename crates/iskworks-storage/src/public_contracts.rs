@@ -13,6 +13,8 @@ use iskworks_core::public_contract::{
 use iskworks_core::StoreError;
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 
+mod search;
+
 #[derive(Clone)]
 pub struct PgPublicContractRepository {
     pool: PgPool,
@@ -207,6 +209,28 @@ impl PublicContractRepository for PgPublicContractRepository {
         .await
         .map_err(persistence)?;
         let gone = gone_flags.iter().filter(|gone| **gone).count() as u64;
+        // Start systems for the near-system search: stations from the active
+        // SDE, structures from any workspace that resolved one. Structures
+        // resolved since the last run are picked up here too.
+        sqlx::query(
+            r#"UPDATE public_contracts c
+                 SET start_system_id = coalesce(
+                   (SELECT station.solar_system_id
+                      FROM sde_npc_stations station
+                      JOIN sde_imports import ON import.id = station.import_id AND import.active
+                     WHERE station.station_id = c.start_location_id),
+                   (SELECT known.solar_system_id
+                      FROM market_location_names known
+                     WHERE known.location_id = c.start_location_id
+                       AND known.structure_type_id IS NOT NULL
+                     LIMIT 1))
+               WHERE c.region_id = $1 AND c.gone_at IS NULL
+                 AND c.start_system_id IS NULL AND c.start_location_id IS NOT NULL"#,
+        )
+        .bind(claim.region_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(persistence)?;
         let (contracts, items_pending): (i64, i64) = sqlx::query_as(
             r#"SELECT count(*), count(*) FILTER (WHERE items_state = 'pending')
                FROM public_contracts WHERE region_id = $1 AND gone_at IS NULL"#,

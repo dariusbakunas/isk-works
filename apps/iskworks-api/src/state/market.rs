@@ -22,6 +22,14 @@ pub(crate) struct MarketDeps {
     /// request (they don't: `main.rs` finishes the state before serving).
     built_market_orders_service: Arc<OnceLock<Arc<iskworks_app::MarketOrdersService>>>,
     built_opportunity_service: Arc<OnceLock<Arc<OpportunityQueryService>>>,
+    /// The copied public contracts: ingest port (demand, coverage) and
+    /// search reads, one Postgres repository behind both.
+    pub(super) public_contract_repositories: Option<(
+        Arc<dyn iskworks_core::public_contract::PublicContractRepository>,
+        Arc<dyn iskworks_core::public_contract::PublicContractSearchRepository>,
+    )>,
+    pub(super) public_contracts_service: Option<Arc<iskworks_app::PublicContractsService>>,
+    built_public_contracts_service: Arc<OnceLock<Arc<iskworks_app::PublicContractsService>>>,
 }
 
 impl AppState {
@@ -65,6 +73,71 @@ impl AppState {
     pub fn with_public_market_service(mut self, service: PublicMarketService) -> Self {
         self.market.public_market_service = Some(Arc::new(service));
         self
+    }
+
+    #[must_use]
+    pub fn with_public_contract_repository<R>(mut self, repository: Arc<R>) -> Self
+    where
+        R: iskworks_core::public_contract::PublicContractRepository
+            + iskworks_core::public_contract::PublicContractSearchRepository
+            + 'static,
+    {
+        self.market.public_contract_repositories = Some((repository.clone(), repository));
+        self
+    }
+
+    /// For tests: public contract search with fake sources.
+    #[must_use]
+    pub fn with_public_contracts_service(
+        mut self,
+        service: Arc<iskworks_app::PublicContractsService>,
+    ) -> Self {
+        self.market.public_contracts_service = Some(service);
+        self
+    }
+
+    /// Public contract search, built from the public contract, market and
+    /// SDE stores (unless a test injected it). Needs EVE SSO, which names
+    /// issuers and resolves structures.
+    pub(crate) fn public_contracts_service(
+        &self,
+    ) -> Result<Arc<iskworks_app::PublicContractsService>, ApiError> {
+        if let Some(service) = &self.market.public_contracts_service {
+            return Ok(service.clone());
+        }
+        if let Some(service) = self.market.built_public_contracts_service.get() {
+            return Ok(service.clone());
+        }
+        let (contracts, search) = self
+            .market
+            .public_contract_repositories
+            .clone()
+            .ok_or_else(|| {
+                ApiError::Store(iskworks_core::StoreError::Persistence(
+                    "Public contract storage is unavailable.".to_string(),
+                ))
+            })?;
+        let esi_service = self.esi_service()?;
+        let market = self.market_repository()?;
+        let service = iskworks_app::PublicContractsService::new(
+            contracts,
+            search,
+            market.clone(),
+            self.sde_repository.clone(),
+            esi_service.clone(),
+            Arc::new(iskworks_app::UniverseJumpGraph::new(
+                self.sde_repository.clone(),
+            )),
+            esi_service.transport(),
+        )
+        .with_structure_resolver(Arc::new(
+            iskworks_app::EsiStructureLocationResolver::new(esi_service, market),
+        ));
+        Ok(self
+            .market
+            .built_public_contracts_service
+            .get_or_init(|| Arc::new(service))
+            .clone())
     }
 
     pub(crate) fn market_repository(&self) -> Result<Arc<dyn MarketRepository>, ApiError> {

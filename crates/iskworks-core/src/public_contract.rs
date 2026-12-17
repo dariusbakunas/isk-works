@@ -11,6 +11,13 @@ use serde::Serialize;
 use crate::contracts::ContractType;
 use crate::{RetryPolicy, StoreError};
 
+mod search;
+
+pub use search::{
+    BlueprintFilter, BlueprintKind, ContractSearch, PublicContractSearchRepository, SearchCursor,
+    SearchHit, SearchSort, StoredPublicContract, TypeMatch, MAX_NEAR_JUMPS, SEARCH_PAGE_SIZE,
+};
+
 /// A region nobody has searched for this long goes dormant: no list
 /// refresh, no items fetches.
 pub const REGION_DORMANT_AFTER: Duration = Duration::days(7);
@@ -78,6 +85,7 @@ impl PublicContract {
 
 /// A blueprint line's attributes. `runs` is `None` for an original.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ItemBlueprint {
     pub copy: bool,
     pub material_efficiency: i32,

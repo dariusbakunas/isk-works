@@ -13,7 +13,7 @@ use iskworks_sde::SdeReadRepository;
 use iskworks_storage::{
     PgEsiRepository, PgFacilityRepository, PgFinanceRepository, PgIndustryRepository,
     PgInventoryRepository, PgMarketRepository, PgOrderRepository, PgProductionRepository,
-    PgSdeRepository, PgWorkspaceRepository,
+    PgPublicContractRepository, PgSdeRepository, PgWorkspaceRepository,
 };
 use sqlx::migrate::Migrator;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
@@ -158,6 +158,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         auth_service.is_some(),
     )?;
     let readiness_pool = repository.pool().clone();
+    let public_contract_repository =
+        Arc::new(PgPublicContractRepository::new(repository.pool().clone()));
     let state = AppState::new(Arc::new(repository) as Arc<dyn WorkspaceRepository>)
         .with_readiness_check(Arc::new(readiness_pool))
         .with_sde_repository(Arc::new(sde_repository) as Arc<dyn SdeReadRepository>)
@@ -187,6 +189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_calendar_entry_repository(calendar_entry_repository)
         .with_fit_repository(fit_repository)
         .with_market_repository(market_repository)
+        .with_public_contract_repository(public_contract_repository)
         .with_public_market_service(public_market_service)
         .with_opportunity_freshness(config.opportunity_freshness)
         .with_esi_status(public_esi_transport)

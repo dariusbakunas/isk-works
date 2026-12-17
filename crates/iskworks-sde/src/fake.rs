@@ -153,6 +153,17 @@ pub trait FakeSdeRead: Send + Sync {
             std::any::type_name::<Self>()
         )
     }
+    async fn published_type_ids_in(
+        &self,
+        group_ids: &[i64],
+        category_ids: &[i64],
+    ) -> Result<Vec<i64>, SdeError> {
+        let _ = (group_ids, category_ids);
+        unimplemented!(
+            "{} does not stub FakeSdeRead::published_type_ids_in",
+            std::any::type_name::<Self>()
+        )
+    }
     async fn type_names(
         &self,
         type_ids: &[i64],
@@ -665,6 +676,13 @@ impl<T: FakeSdeRead> SdeReadRepository for T {
         type_ids: &[i64],
     ) -> Result<std::collections::BTreeMap<i64, SdeTypeClassification>, SdeError> {
         FakeSdeRead::type_classifications(self, type_ids).await
+    }
+    async fn published_type_ids_in(
+        &self,
+        group_ids: &[i64],
+        category_ids: &[i64],
+    ) -> Result<Vec<i64>, SdeError> {
+        FakeSdeRead::published_type_ids_in(self, group_ids, category_ids).await
     }
     async fn type_names(
         &self,
