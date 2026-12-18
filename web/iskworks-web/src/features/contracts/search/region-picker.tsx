@@ -32,13 +32,24 @@ export function RegionPicker({
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
+  // The order is set when the panel opens, so ticking a box (or the index
+  // state a new search brings back) doesn't move rows under the pointer.
+  const [order, setOrder] = useState<number[]>([]);
+
   const name = (regionId: number) => options.find((option) => option.regionId === regionId)?.regionName ?? `Region ${regionId}`;
   const needle = filter.trim().toLowerCase();
-  // Picked and indexed regions first, then the rest by name.
-  const rank = (option: RegionOption) => (selected.includes(option.regionId) ? 0 : option.coverage ? 1 : 2);
+  const position = (option: RegionOption) => {
+    const index = order.indexOf(option.regionId);
+    return index === -1 ? order.length : index;
+  };
   const shown = options
     .filter((option) => !needle || option.regionName.toLowerCase().includes(needle))
-    .sort((a, b) => rank(a) - rank(b) || a.regionName.localeCompare(b.regionName));
+    .sort((a, b) => position(a) - position(b) || a.regionName.localeCompare(b.regionName));
+
+  function toggleOpen() {
+    if (!open) setOrder(openingOrder(options, selected));
+    setOpen(!open);
+  }
 
   function toggle(regionId: number) {
     if (!selected.includes(regionId)) onChange([...selected, regionId]);
@@ -61,7 +72,7 @@ export function RegionPicker({
         aria-expanded={open}
         aria-label="Regions"
         className="iw-input inline-flex w-auto items-center gap-1.5"
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggleOpen}
         type="button"
       >
         <Globe2 aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
@@ -105,6 +116,12 @@ export function RegionPicker({
       ) : null}
     </div>
   );
+}
+
+/** Picked and indexed regions first, then the rest, each by name. */
+function openingOrder(options: RegionOption[], selected: number[]): number[] {
+  const rank = (option: RegionOption) => (selected.includes(option.regionId) ? 0 : option.coverage ? 1 : 2);
+  return [...options].sort((a, b) => rank(a) - rank(b) || a.regionName.localeCompare(b.regionName)).map((option) => option.regionId);
 }
 
 function RegionStatus({ coverage, nowMs }: { coverage: RegionCoverage | null; nowMs: number }) {
