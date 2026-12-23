@@ -394,3 +394,28 @@ pub fn market() -> Prices {
         (ROBOTICS, 90_000.0),
     ])
 }
+
+/// Organic Mortar Applicators, with its recipe cut down to Robotics.
+pub const MORTAR_APPLICATORS: i64 = 2_870;
+
+/// [`catalogue`] with a P4 that only Barren planets can build.
+pub fn catalogue_with_p4() -> PiCatalogue {
+    const BARREN_HIGH_TECH: i64 = 2_475;
+    let mut pins = pin_types();
+    pins.push(loaded(
+        BARREN_HIGH_TECH,
+        PlanetPinKind::Processor,
+        BARREN,
+        1_100,
+        400,
+    ));
+    let mut schematics = schematics();
+    schematics.push(schematic(
+        114,
+        3_600,
+        &[(ROBOTICS, 6)],
+        (MORTAR_APPLICATORS, 1),
+        vec![BARREN_HIGH_TECH],
+    ));
+    PiCatalogue::build(pins, schematics, commodities(), volumes())
+}
