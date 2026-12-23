@@ -19,6 +19,8 @@ import {
   DEFAULT_CHARACTERS,
   loadCharacters,
   sameCharacters,
+  picksFromSnapshot,
+  picksToQuery,
   scenarioFromSnapshot,
   settingsToQuery,
   storeCharacters,
@@ -90,8 +92,7 @@ function SavedPlanView({ plan }: { plan: SavedPlan }) {
     }
     setReplacing(false);
     storeCharacters(characters);
-    const query = settingsToQuery(settings, new URLSearchParams());
-    if (plan.scenario.targetTypeId) query.set("plan", String(plan.scenario.targetTypeId));
+    const query = picksToQuery(picksFromSnapshot(plan.scenario), settingsToQuery(settings, new URLSearchParams()));
     navigate(`/planetary/planner?${query}`, { state: { view: "plan" } });
   }
 

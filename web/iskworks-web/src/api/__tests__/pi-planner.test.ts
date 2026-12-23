@@ -3,7 +3,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   getPlannerCharacters,
   getPlannerPlanets,
+  getPlannerProducts,
   rankProducts,
+  recommendPlanets,
   saveDensities,
   savePlanetSettings,
   solvePlan,
@@ -35,6 +37,37 @@ test("planets and characters are read from their routes", async () => {
   fetch = respond([]);
   await getPlannerCharacters();
   expect(call(fetch)[0]).toBe("/api/planetary/planner/characters");
+});
+
+test("products are read and recommendations post the picks", async () => {
+  let fetch = respond([]);
+  await getPlannerProducts();
+  expect(call(fetch)[0]).toBe("/api/planetary/planner/products");
+
+  const scenario: PlannerScenario = {
+    homeSystemId: 30_000_797,
+    radius: 0,
+    characters: [{ interplanetaryConsolidation: 4, commandCenterUpgrades: 4 }],
+    defaultCustomsRate: "0.1",
+    resetDays: 3,
+    haulDays: 3,
+    upliftAtLogin: true,
+    buyIntermediates: false,
+    maxColonies: null,
+    maxSystemsPerCharacter: null,
+    exclusiveHotspots: false,
+    estimateUnscanned: false,
+    targets: [
+      { typeId: 9848, unitsPerWeek: "1000" },
+      { typeId: 9832, unitsPerWeek: null },
+    ],
+  };
+  fetch = respond({ resources: [], factories: { any: [], highTech: [] }, scanFirst: [], unreachable: [] });
+  await recommendPlanets(scenario);
+  const [path, init] = call(fetch);
+  expect(path).toBe("/api/planetary/planner/recommend");
+  expect(init?.method).toBe("POST");
+  expect(JSON.parse(String(init?.body))).toEqual(scenario);
 });
 
 test("densities and planet settings are PUT as arrays", async () => {

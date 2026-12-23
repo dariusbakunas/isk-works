@@ -109,6 +109,33 @@ describe("SavedPlanPage", () => {
     ]);
   });
 
+  test("load scenario brings back the picked products", async () => {
+    const user = userEvent.setup();
+    api.getSavedPlan.mockResolvedValue({
+      ...SAVED,
+      scenario: {
+        ...SAVED.scenario,
+        targets: [
+          { typeId: 9848, unitsPerWeek: "1000" },
+          { typeId: 9832, unitsPerWeek: null },
+        ],
+      },
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Load scenario" }));
+    await waitFor(() => expect(location).toMatch(/^\/planetary\/planner\?/));
+    expect(new URLSearchParams(location.split("?")[1]).get("make")).toBe("9848:1000,9832");
+  });
+
+  test("load scenario reads the one product an older plan was made for", async () => {
+    const user = userEvent.setup();
+    api.getSavedPlan.mockResolvedValue({ ...SAVED, scenario: { ...SAVED.scenario, targetTypeId: 9848 } });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Load scenario" }));
+    await waitFor(() => expect(location).toMatch(/^\/planetary\/planner\?/));
+    expect(new URLSearchParams(location.split("?")[1]).get("make")).toBe("9848");
+  });
+
   test("load scenario asks before replacing other characters", async () => {
     const user = userEvent.setup();
     const mine = [{ name: "Someone else", interplanetaryConsolidation: 5, commandCenterUpgrades: 5 }];

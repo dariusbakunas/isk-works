@@ -185,7 +185,7 @@ export function PlanPanel({
   setUp?: SetUpChecklist;
   solution: PlannerSolution;
   solving: boolean;
-  /** The one product planned for, when the plan is not the best mix. */
+  /** The products planned for, when the plan is not the best mix. */
   targetName?: string | null;
 }) {
   const columns = setUp ? [SET_UP_COLUMN, ...COLUMNS] : COLUMNS;
@@ -238,7 +238,7 @@ export function PlanPanel({
     return (
       <div className="p-6 text-center text-sm text-muted">
         {targetName
-          ? `${targetName} can't be made at a profit with these prices and planets.`
+          ? `${targetName} can't be made with these characters and planets.`
           : "No colony pays with these prices and planets."}{" "}
         Try a wider radius or allow buying intermediates.
       </div>

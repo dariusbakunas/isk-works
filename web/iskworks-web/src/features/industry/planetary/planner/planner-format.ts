@@ -1,7 +1,15 @@
 // Pure rules for the PI Planner page: planet and resource labels, reading
 // age, and the scenario's URL / localStorage round trip.
 
-import { INTERVAL_DAYS, MAX_RADIUS, type PlannerCharacter, type PlannerResource, type PlannerScenario } from "../../../../api/pi-planner";
+import {
+  INTERVAL_DAYS,
+  MAX_RADIUS,
+  MAX_TARGETS,
+  type PlannerCharacter,
+  type PlannerResource,
+  type PlannerScenario,
+  type PlannerTarget,
+} from "../../../../api/pi-planner";
 import type { MarketScope } from "../../../../api/industry";
 import type { SavedPlanScenario } from "../../../../api/pi-plans";
 
@@ -84,8 +92,8 @@ export function clampLevel(level: number): number {
 
 // ---- Scenario persistence ---------------------------------------------------
 
-/** The scenario minus its characters, which live in localStorage. */
-export type ScenarioSettings = Omit<PlannerScenario, "homeSystemId" | "characters" | "market"> & {
+/** The scenario minus its characters, which live in localStorage, and its picks. */
+export type ScenarioSettings = Omit<PlannerScenario, "homeSystemId" | "characters" | "market" | "targets"> & {
   homeSystemId: number | null;
   /** `null`: the workspace's default market. */
   market: MarketScope | null;
@@ -201,6 +209,93 @@ export function storeSettings(settings: ScenarioSettings): void {
   }
 }
 
+// ---- Picked products --------------------------------------------------------
+
+/** A product to make. */
+export interface ProductPick {
+  typeId: number;
+  /** The least to make a week; `null` is any amount. */
+  perWeek: string | null;
+}
+
+/** A whole number above 0, without leading zeros, or `null`. */
+export function cleanAmount(text: string): string | null {
+  return /^\d{1,8}$/.test(text) && Number(text) > 0 ? String(Number(text)) : null;
+}
+
+/** `<typeId>[:<perWeek>],…`; junk is dropped. */
+function parsePicks(text: string): ProductPick[] {
+  const picks = new Map<number, ProductPick>();
+  for (const entry of text.split(",")) {
+    const [id, amount = ""] = entry.split(":");
+    const typeId = Number(id);
+    if (!Number.isInteger(typeId) || typeId <= 0 || picks.has(typeId)) continue;
+    picks.set(typeId, { typeId, perWeek: cleanAmount(amount) });
+  }
+  return [...picks.values()].slice(0, MAX_TARGETS);
+}
+
+function formatPicks(picks: ProductPick[]): string {
+  return picks.map((pick) => (pick.perWeek === null ? `${pick.typeId}` : `${pick.typeId}:${pick.perWeek}`)).join(",");
+}
+
+export function picksToQuery(picks: ProductPick[], params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  // How links named their one product before there could be several.
+  next.delete("plan");
+  if (picks.length === 0) next.delete("make");
+  else next.set("make", formatPicks(picks));
+  return next;
+}
+
+const PICKS_KEY = "iskworks.piPlanner.picks";
+
+/**
+ * The products to plan for: the URL's when it names any or carries a
+ * scenario (one without picks is the best mix), else the last ones used here.
+ */
+export function loadPicks(params: URLSearchParams): ProductPick[] {
+  const named = params.get("make") ?? params.get("plan");
+  if (named !== null) return parsePicks(named);
+  if (SETTING_PARAMS.some((key) => params.has(key))) return [];
+  try {
+    return parsePicks(window.localStorage.getItem(PICKS_KEY) ?? "");
+  } catch {
+    return [];
+  }
+}
+
+export function storePicks(picks: ProductPick[]): void {
+  try {
+    window.localStorage.setItem(PICKS_KEY, formatPicks(picks));
+  } catch {
+    // Private windows and blocked storage: the picks just aren't remembered.
+  }
+}
+
+export function targetsFromPicks(picks: ProductPick[]): PlannerTarget[] {
+  return picks.map(({ typeId, perWeek }) => ({ typeId, unitsPerWeek: perWeek }));
+}
+
+/** A saved plan's picks; plans saved before there could be several name one. */
+export function picksFromSnapshot({
+  targets,
+  targetTypeId,
+}: Pick<SavedPlanScenario, "targets" | "targetTypeId">): ProductPick[] {
+  if (targets?.length) return targets.map(({ typeId, unitsPerWeek }) => ({ typeId, perWeek: unitsPerWeek }));
+  return targetTypeId ? [{ typeId: targetTypeId, perWeek: null }] : [];
+}
+
+/** `Robotics, Coolant and Water`. */
+export function joinNames(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** `1 jump`, `2 jumps`. */
+export function jumpCount(jumps: number): string {
+  return `${jumps} ${jumps === 1 ? "jump" : "jumps"}`;
+}
+
 const CHARACTERS_KEY = "iskworks.piPlanner.characters";
 
 export function loadCharacters(): ScenarioCharacter[] {
@@ -237,7 +332,14 @@ export function scenarioFromSnapshot(snapshot: SavedPlanScenario): {
   settings: ScenarioSettings;
   characters: ScenarioCharacter[];
 } {
-  const { characters, characterNames, eveCharacterIds, targetTypeId: _target, ...settings } = snapshot;
+  const {
+    characters,
+    characterNames,
+    eveCharacterIds,
+    targets: _targets,
+    targetTypeId: _target,
+    ...settings
+  } = snapshot;
   return {
     settings: { ...DEFAULT_SETTINGS, ...settings, market: settings.market ?? null },
     characters: characters.map((character, index) => {

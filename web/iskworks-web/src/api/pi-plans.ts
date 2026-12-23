@@ -13,6 +13,8 @@ export const SAVED_PLAN_SNAPSHOT_VERSION = 1;
 export interface SavedPlanScenario extends PlannerScenario {
   characterNames: string[];
   eveCharacterIds?: (number | null)[];
+  /** The one product planned for, on plans saved before there could be several. */
+  targetTypeId?: number | null;
 }
 
 export interface SavedPlanSummary {
