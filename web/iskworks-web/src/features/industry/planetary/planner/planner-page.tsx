@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { AlertTriangle, Construction, Globe2, RefreshCw, X } from "lucide-react";
 
 import {
   getPlannerPlanets,
+  getPlannerProducts,
   pricedMarketScope,
   rankProducts,
+  recommendPlanets,
   SDE_MISSING_PLANNER_DATA,
   SOLVE_TIMEOUT,
   solvePlan,
@@ -16,17 +18,25 @@ import { InlineAlert } from "../../../../components/primitives";
 import { useLoad } from "../../../../hooks/use-load";
 import { PlanetsPanel, type PlanetFilter } from "./planets-panel";
 import {
+  joinNames,
   loadCharacters,
+  loadPicks,
   loadSettings,
+  picksToQuery,
   settingsToQuery,
   storeCharacters,
+  storePicks,
   storeSettings,
+  targetsFromPicks,
+  type ProductPick,
   type ScenarioCharacter,
   type ScenarioSettings,
 } from "./planner-format";
 import { PlanetarySectionTabs } from "../planetary-section-tabs";
 import { PlanPanel } from "./plan-panel";
+import { ProductPicker } from "./product-picker";
 import { RankingPanel } from "./ranking-panel";
+import { RecommendedPanel } from "./recommended-panel";
 import { SavePlanButton } from "./save-plan-button";
 import { ScenarioBar } from "./scenario-bar";
 
@@ -74,6 +84,18 @@ function EmptyPlanner() {
   );
 }
 
+/** Products are picked, but there is nowhere to make them yet. */
+function NeedsHome({ names, onChoose }: { names: string; onChoose: () => void }) {
+  return (
+    <div className="iw-panel mx-auto max-w-2xl p-6 text-sm">
+      <p>Pick a home system to see planets for {names}.</p>
+      <button className="iw-button-primary mt-3" onClick={onChoose} type="button">
+        Choose a home system
+      </button>
+    </div>
+  );
+}
+
 function MissingSde() {
   return (
     <div className="iw-panel mx-auto max-w-xl p-6 text-center">
@@ -93,28 +115,24 @@ export function PlannerPage() {
   const settings = useMemo(() => loadSettings(params), [params]);
   // A scenario that arrived by URL is the one to come back to.
   useEffect(() => storeSettings(settings), [settings]);
-  // "Plan this": the product the Plan tab solves for, or the best mix.
-  // Held in state as well as the URL: the URL catches up a render after a
-  // click, and a solve started in between would be for the old product.
-  const urlTarget = Number(params.get("plan")) || null;
-  const [target, setTargetState] = useState(urlTarget);
-  const [seenUrlTarget, setSeenUrlTarget] = useState(urlTarget);
-  if (urlTarget !== seenUrlTarget) {
-    setSeenUrlTarget(urlTarget);
-    setTargetState(urlTarget);
+  // The products to make; none is the best mix. Held in state as well as the
+  // URL: the URL catches up a render after a click, and a solve started in
+  // between would be for the old picks.
+  const urlPicks = useMemo(() => loadPicks(params), [params]);
+  const [picks, setPicksState] = useState(urlPicks);
+  const [seenUrlPicks, setSeenUrlPicks] = useState(urlPicks);
+  if (urlPicks !== seenUrlPicks) {
+    setSeenUrlPicks(urlPicks);
+    setPicksState(urlPicks);
   }
-  const setTarget = useCallback(
-    (typeId: number | null) => {
-      setTargetState(typeId);
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (typeId === null) next.delete("plan");
-          else next.set("plan", String(typeId));
-          return next;
-        },
-        { replace: true },
-      );
+  useEffect(() => storePicks(picks), [picks]);
+  const [rightView, setRightView] = useState<"recommended" | "all">("recommended");
+  const setPicks = useCallback(
+    (next: ProductPick[]) => {
+      setPicksState(next);
+      // Stored first, as the settings are: a URL left bare reads them back.
+      storePicks(next);
+      setParams((current) => picksToQuery(next, current), { replace: true });
     },
     [setParams],
   );
@@ -123,9 +141,10 @@ export function PlannerPage() {
       // Stored first: a change back to the defaults empties the URL, which
       // then reads the stored scenario.
       storeSettings(next);
-      setParams((current) => settingsToQuery(next, current), { replace: true });
+      // With the picks: a URL that carries a scenario is all of it.
+      setParams((current) => picksToQuery(picks, settingsToQuery(next, current)), { replace: true });
     },
-    [setParams],
+    [picks, setParams],
   );
   const [characters, setCharactersState] = useState<ScenarioCharacter[]>(loadCharacters);
   const setCharacters = useCallback((next: ScenarioCharacter[]) => {
@@ -166,27 +185,41 @@ export function PlannerPage() {
   );
 
   const onSaved = useCallback(() => setRevision((current) => current + 1), []);
-  const solveKey = view === "plan" && rankKey !== "" ? `${rankKey}@${target ?? ""}` : "";
+  const products = useLoad(getPlannerProducts, "products");
+  const targets = JSON.stringify(targetsFromPicks(picks));
+  const withTargets = () => ({
+    ...(JSON.parse(rankKey.split("#")[0]) as PlannerScenario),
+    targets: targetsFromPicks(picks),
+  });
+  const recommendKey = picks.length > 0 && rankKey !== "" ? `${rankKey}@${targets}` : "";
+  const recommendations = useLoad(recommendKey === "" ? null : () => recommendPlanets(withTargets()), recommendKey);
+  const solveKey = view === "plan" && rankKey !== "" ? `${rankKey}@${targets}` : "";
   const solution = useLoad(
-    solveKey === ""
-      ? null
-      : () =>
-          solvePlan({ ...(JSON.parse(solveKey.split("#")[0]) as PlannerScenario), targetTypeId: target }).then(
-            (solved) => ({ target, solved }),
-          ),
+    solveKey === "" ? null : () => solvePlan(withTargets()).then((solved) => ({ targets, solved })),
     solveKey,
   );
-  // A plan for another product (or the best mix) answers a different
+  // A plan for other products (or the best mix) answers a different
   // question: it is never shown while this one is being solved.
-  const plan = solution.data?.target === target ? solution.data.solved : null;
-  const targetName =
-    target === null
-      ? null
-      : ([...(ranking.data?.ranked ?? []), ...(ranking.data?.outOfReach ?? [])].find((product) => product.typeId === target)
-          ?.name ?? "this product");
-  const missingSde = isMissingSde(planets.error) || isMissingSde(ranking.error) || isMissingSde(solution.error);
+  const plan = solution.data?.targets === targets ? solution.data.solved : null;
+  const productName = (typeId: number) =>
+    products.data?.find((product) => product.typeId === typeId)?.name ?? "this product";
+  const pickedNames = picks.length === 0 ? null : joinNames(picks.map((pick) => productName(pick.typeId)));
+  const missingSde = [planets, ranking, recommendations, solution].some((load) => isMissingSde(load.error));
   const homeSystem = planets.data?.systems.find((system) => system.jumps === 0) ?? null;
   const [scannedPlanets, setScannedPlanets] = useState(0);
+  const homeInput = useRef<HTMLInputElement>(null);
+
+  const showReading = (planetId: number, resourceTypeId: number) => {
+    setFilter("all");
+    setHighlight({ planetId, resourceTypeId });
+    setView("planets");
+  };
+  /** The first of these resources in the planet's own order. */
+  const showPlanet = (planetId: number, resourceTypeIds: number[]) => {
+    const planet = planets.data?.planets.find((entry) => entry.planetId === planetId);
+    const first = planet?.resources.find((resource) => resourceTypeIds.includes(resource.typeId));
+    if (first) showReading(planetId, first.typeId);
+  };
 
   const addCharacter = () =>
     setCharacters([
@@ -210,17 +243,33 @@ export function PlannerPage() {
       </header>
       <WorkInProgressNote />
       <PlanetarySectionTabs />
+      <ProductPicker
+        error={products.errorMessage}
+        onChange={(next) => {
+          // A new product's planets are what it was added for.
+          if (next.length > picks.length) setRightView("recommended");
+          setPicks(next);
+        }}
+        onRetry={products.retry}
+        picks={picks}
+        products={products.data}
+      />
       <ScenarioBar
         characters={characters}
         counts={planets.data ? { systems: planets.data.systems.length, planets: planets.data.planets.length } : null}
         home={homeSystem}
+        homeInputRef={homeInput}
         market={settings.market ?? (ranking.data ? pricedMarketScope(ranking.data.market) : null)}
         onCharactersChange={setCharacters}
         onSettingsChange={setSettings}
         settings={settings}
       />
       {home === null ? (
-        <EmptyPlanner />
+        pickedNames === null ? (
+          <EmptyPlanner />
+        ) : (
+          <NeedsHome names={pickedNames} onChoose={() => homeInput.current?.focus()} />
+        )
       ) : missingSde ? (
         <MissingSde />
       ) : planets.error ? (
@@ -233,7 +282,7 @@ export function PlannerPage() {
             {(
               [
                 ["planets", "Planets"],
-                ["ranking", "Ranking"],
+                ["ranking", picks.length > 0 ? "Planets to use" : "Ranking"],
                 ["plan", "Plan"],
               ] as const
             ).map(([tab, label]) => (
@@ -286,7 +335,23 @@ export function PlannerPage() {
               />
             </div>
             <div className={view === "ranking" ? "min-w-0" : "hidden min-w-0 md:block"}>
-              {ranking.error ? (
+              {picks.length > 0 ? <RankingTabs onChange={setRightView} view={rightView} /> : null}
+              {picks.length > 0 && rightView === "recommended" ? (
+                recommendations.error ? (
+                  <InlineAlert title="Planets could not be recommended">{recommendations.errorMessage}</InlineAlert>
+                ) : recommendations.data === null ? (
+                  <p className="text-sm text-muted">Finding planets…</p>
+                ) : (
+                  <RecommendedPanel
+                    onShow={showPlanet}
+                    onTryRadius={(radius) => setSettings({ ...settings, radius })}
+                    productName={productName}
+                    radius={settings.radius}
+                    recommendations={recommendations.data}
+                    refreshing={recommendations.loading}
+                  />
+                )
+              ) : ranking.error ? (
                 <InlineAlert title="Ranking failed">{ranking.errorMessage}</InlineAlert>
               ) : ranking.data === null ? (
                 <p className="text-sm text-muted">Ranking products…</p>
@@ -302,7 +367,8 @@ export function PlannerPage() {
                     },
                     estimateUnscanned: () => setSettings({ ...settings, estimateUnscanned: true }),
                     planThis: (typeId) => {
-                      setTarget(typeId);
+                      setRightView("recommended");
+                      setPicks([{ typeId, perWeek: null }]);
                       setView("plan");
                     },
                   }}
@@ -318,13 +384,13 @@ export function PlannerPage() {
           </div>
           {view === "plan" ? (
             <div className="min-w-0">
-              {targetName !== null ? (
+              {pickedNames !== null ? (
                 <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs">
                   <span>
-                    Planning <b className="text-foreground">{targetName}</b> only: it is the only thing sold, so colonies
-                    it can't use stay free.
+                    Planning <b className="text-foreground">{pickedNames}</b> only: nothing else is sold, so colonies{" "}
+                    {picks.length === 1 ? "it" : "they"} can't use stay free.
                   </span>
-                  <button className="ml-auto text-primary hover:underline" onClick={() => setTarget(null)} type="button">
+                  <button className="ml-auto text-primary hover:underline" onClick={() => setPicks([])} type="button">
                     Show the best mix
                   </button>
                 </div>
@@ -348,7 +414,7 @@ export function PlannerPage() {
                         characters={characters}
                         disabled={solution.loading}
                         homeName={homeSystem?.name ?? null}
-                        scenario={{ ...scenario, targetTypeId: target }}
+                        scenario={{ ...scenario, targets: targetsFromPicks(picks) }}
                         solution={plan}
                       />
                     </div>
@@ -357,15 +423,11 @@ export function PlannerPage() {
                     characterNames={characters.map((character) => character.name)}
                     haulDays={settings.haulDays}
                     onCadence={(resetDays, haulDays) => setSettings({ ...settings, resetDays, haulDays })}
-                    onScanFirst={(planetId, resourceTypeId) => {
-                      setFilter("all");
-                      setHighlight({ planetId, resourceTypeId });
-                      setView("planets");
-                    }}
+                    onScanFirst={showReading}
                     resetDays={settings.resetDays}
                     solution={plan}
                     solving={solution.loading}
-                    targetName={targetName}
+                    targetName={pickedNames}
                   />
                 </section>
               )}
@@ -374,6 +436,39 @@ export function PlannerPage() {
         </>
       )}
     </>
+  );
+}
+
+/** Recommended planets or the full ranking, while products are picked. */
+function RankingTabs({
+  onChange,
+  view,
+}: {
+  onChange: (view: "recommended" | "all") => void;
+  view: "recommended" | "all";
+}) {
+  return (
+    <div aria-label="Ranking view" className="mb-2 flex border-b border-border" role="tablist">
+      {(
+        [
+          ["recommended", "Recommended planets"],
+          ["all", "All products"],
+        ] as const
+      ).map(([value, label]) => (
+        <button
+          aria-selected={view === value}
+          className={`h-8 border-b-2 px-3 text-xs font-semibold ${
+            view === value ? "border-primary text-foreground" : "border-transparent text-muted hover:text-foreground"
+          }`}
+          key={value}
+          onClick={() => onChange(value)}
+          role="tab"
+          type="button"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
 

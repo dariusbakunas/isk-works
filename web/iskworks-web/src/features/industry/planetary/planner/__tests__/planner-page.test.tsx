@@ -7,10 +7,13 @@ import type { PlannerPlanets, PlannerRanking, RankedProduct } from "../../../../
 import { ApiError } from "../../../../../api/workspace";
 import { PlannerPage } from "../planner-page";
 import { SOLUTION } from "./plan-fixture";
+import { PRODUCTS, recommendations } from "./recommendations-fixture";
 
 const api = vi.hoisted(() => ({
   getPlannerPlanets: vi.fn(),
   getPlannerCharacters: vi.fn(),
+  getPlannerProducts: vi.fn(),
+  recommendPlanets: vi.fn(),
   rankProducts: vi.fn(),
   saveDensities: vi.fn(),
   savePlanetSettings: vi.fn(),
@@ -132,6 +135,8 @@ beforeEach(() => {
   Object.values(plansApi).forEach((mock) => mock.mockReset());
   api.getPlannerPlanets.mockResolvedValue(planets("40"));
   api.getPlannerCharacters.mockResolvedValue([]);
+  api.getPlannerProducts.mockResolvedValue(PRODUCTS);
+  api.recommendPlanets.mockResolvedValue(recommendations());
   api.rankProducts.mockResolvedValue(RANKING);
   api.saveDensities.mockResolvedValue(undefined);
 });
@@ -342,7 +347,7 @@ describe("PlannerPage", () => {
         characters: [{ interplanetaryConsolidation: 4, commandCenterUpgrades: 4 }],
         characterNames: ["Valka"],
         eveCharacterIds: [2_119_000_001],
-        targetTypeId: null,
+        targets: [],
       }),
       solution: SOLUTION,
     });
@@ -521,21 +526,25 @@ describe("PlannerPage plan tab", () => {
       "aria-selected",
       "true",
     );
-    expect(location).toContain("plan=9848");
-    await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targetTypeId: 9848 })));
+    expect(location).toContain("make=9848");
+    await waitFor(() =>
+      expect(api.solvePlan).toHaveBeenLastCalledWith(
+        expect.objectContaining({ targets: [{ typeId: 9848, unitsPerWeek: null }] }),
+      ),
+    );
     expect(screen.getByText("Robotics", { selector: "b" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Show the best mix" }));
-    expect(location).not.toContain("plan=");
-    await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targetTypeId: null })));
+    expect(location).not.toContain("make=");
+    await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targets: [] })));
     expect(screen.queryByRole("button", { name: "Show the best mix" })).toBeNull();
   });
 
   test("plan this after the best mix never shows the best mix as the product's plan", async () => {
     const user = userEvent.setup();
     // The best mix answers; the product's solve is still running.
-    api.solvePlan.mockImplementation((scenario: { targetTypeId: number | null }) =>
-      scenario.targetTypeId === null ? Promise.resolve(solution) : new Promise(() => {}),
+    api.solvePlan.mockImplementation((scenario: { targets: unknown[] }) =>
+      scenario.targets.length === 0 ? Promise.resolve(solution) : new Promise(() => {}),
     );
     renderPage();
     await screen.findByText("Robotics");
@@ -547,7 +556,11 @@ describe("PlannerPage plan tab", () => {
     await user.click(within(sections).getByRole("tab", { name: "Scan & rank" }));
     await user.click(screen.getByRole("button", { name: "Plan Robotics" }));
 
-    await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targetTypeId: 9848 })));
+    await waitFor(() =>
+      expect(api.solvePlan).toHaveBeenLastCalledWith(
+        expect.objectContaining({ targets: [{ typeId: 9848, unitsPerWeek: null }] }),
+      ),
+    );
     // One solve for the product, and none repeating the best mix on the way.
     expect(api.solvePlan).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Optimising colonies…")).toBeInTheDocument();
@@ -563,7 +576,7 @@ describe("PlannerPage plan tab", () => {
     });
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Plan Robotics" }));
-    expect(await screen.findByText(/Robotics can't be made at a profit with these prices and planets\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Robotics can't be made with these characters and planets\./)).toBeInTheDocument();
   });
 
   test("a resource extracted on two planets is listed once", async () => {
@@ -599,5 +612,126 @@ describe("PlannerPage plan tab", () => {
     await user.click(within(screen.getByRole("tablist", { name: "Planner sections" })).getByRole("tab", { name: "Plan" }));
     expect(await screen.findByText("Solve timed out")).toBeInTheDocument();
     expect(screen.getByText("The plan took too long to solve.")).toBeInTheDocument();
+  });
+});
+
+describe("PlannerPage with products picked", () => {
+  const picker = () => screen.getByRole("region", { name: "What do you want to make?" });
+  const search = () => within(picker()).getByRole("combobox", { name: "Add a product" });
+  const lastTargets = (mock: { mock: { lastCall?: unknown[] } }) =>
+    (mock.mock.lastCall?.[0] as { targets?: unknown }).targets;
+
+  test("products can be picked before a home system, which it then asks for", async () => {
+    const user = userEvent.setup();
+    renderPage("/planetary/planner");
+    await waitFor(() => expect(search()).toBeEnabled());
+    await user.type(search(), "robo{Enter}");
+    await user.type(search(), "cool{Enter}");
+    expect(location).toBe("?make=9848%2C9832");
+    expect(screen.getByText("Pick a home system to see planets for Robotics and Coolant.")).toBeInTheDocument();
+    expect(screen.queryByText("Plan planetary production")).toBeNull();
+    expect(api.recommendPlanets).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Choose a home system" }));
+    expect(screen.getByLabelText("Home system")).toHaveFocus();
+  });
+
+  test("without picks there is only the ranking", async () => {
+    renderPage();
+    await screen.findByRole("table", { name: "Products" });
+    expect(screen.queryByRole("tablist", { name: "Ranking view" })).toBeNull();
+    expect(screen.queryByText("Scan these first")).toBeNull();
+    expect(api.recommendPlanets).not.toHaveBeenCalled();
+  });
+
+  test("picks show recommended planets, and all products stay a tab away", async () => {
+    const user = userEvent.setup();
+    renderPage(`/planetary/planner?system=${HOME}&make=9848:1000,9832`);
+    expect(await screen.findByRole("table", { name: "Recommended planets" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Products" })).toBeNull();
+    expect(api.recommendPlanets).toHaveBeenCalledTimes(1);
+    expect(api.recommendPlanets).toHaveBeenCalledWith(
+      expect.objectContaining({
+        homeSystemId: HOME,
+        targets: [
+          { typeId: 9848, unitsPerWeek: "1000" },
+          { typeId: 9832, unitsPerWeek: null },
+        ],
+      }),
+    );
+    // The ranking ignores the picks, so it isn't asked again for them.
+    expect(api.rankProducts).toHaveBeenCalledTimes(1);
+    expect(lastTargets(api.rankProducts)).toBeUndefined();
+
+    const tabs = screen.getByRole("tablist", { name: "Ranking view" });
+    await user.click(within(tabs).getByRole("tab", { name: "All products" }));
+    expect(screen.getByRole("table", { name: "Products" })).toBeInTheDocument();
+    // Adding a product comes back to its planets.
+    await user.type(search(), "water{Enter}");
+    expect(screen.getByRole("table", { name: "Recommended planets" })).toBeInTheDocument();
+  });
+
+  test("a saved reading refreshes the recommendations", async () => {
+    const user = userEvent.setup();
+    renderPage(`/planetary/planner?system=${HOME}&make=9848`);
+    await screen.findByRole("table", { name: "Recommended planets" });
+    expect(api.recommendPlanets).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByLabelText("Heavy Metals density percent"));
+    await user.keyboard("50{Enter}");
+    await waitFor(() => expect(api.recommendPlanets).toHaveBeenCalledTimes(2), { timeout: 2_000 });
+  });
+
+  test("Show rings and focuses the planet's first empty reading, whatever was filtered", async () => {
+    const user = userEvent.setup();
+    renderPage(`/planetary/planner?system=${HOME}&make=9848`);
+    await screen.findByRole("table", { name: "Recommended planets" });
+    await user.type(screen.getByRole("searchbox", { name: "Search planets" }), "nothing like it");
+    await user.click(screen.getByRole("tab", { name: "Scanned" }));
+    expect(screen.queryByLabelText("Heavy Metals density percent")).toBeNull();
+
+    // The server lists Non-CS Crystals first; the scan list is alphabetical.
+    await user.click(screen.getByRole("button", { name: "Show Q-3HS5 I" }));
+    const input = screen.getByLabelText("Heavy Metals density percent");
+    expect(input).toHaveFocus();
+    expect(input.closest("[data-testid='density-cell']")).toHaveAttribute("data-highlighted", "true");
+  });
+
+  test("an old plan= link solves for its product and names every pick", async () => {
+    api.solvePlan.mockResolvedValue(SOLUTION);
+    const first = renderPage(`/planetary/planner?system=${HOME}&plan=9848`, { view: "plan" });
+    await screen.findByRole("table", { name: "Colonies" });
+    expect(lastTargets(api.solvePlan)).toEqual([{ typeId: 9848, unitsPerWeek: null }]);
+    first.unmount();
+
+    renderPage(`/planetary/planner?system=${HOME}&make=9848,9832`, { view: "plan" });
+    await screen.findByRole("table", { name: "Colonies" });
+    expect(screen.getByText("Robotics and Coolant", { selector: "b" })).toBeInTheDocument();
+  });
+
+  test("an amount is asked for once it is entered, and picks stay when the scenario changes", async () => {
+    const user = userEvent.setup();
+    renderPage(`/planetary/planner?system=${HOME}&make=9848`);
+    await screen.findByRole("table", { name: "Recommended planets" });
+    await user.type(within(picker()).getByLabelText("Robotics amount per week"), "1000{Enter}");
+    expect(location).toContain("make=9848%3A1000");
+    await waitFor(() => expect(lastTargets(api.recommendPlanets)).toEqual([{ typeId: 9848, unitsPerWeek: "1000" }]));
+
+    await user.click(screen.getByLabelText("Buy intermediates"));
+    expect(location).toContain("buy=1");
+    expect(location).toContain("make=9848%3A1000");
+  });
+
+  test("picks are remembered, and still there after the next scenario change", async () => {
+    const user = userEvent.setup();
+    const first = renderPage(`/planetary/planner?system=${HOME}&make=9848`);
+    await screen.findByRole("table", { name: "Recommended planets" });
+    first.unmount();
+
+    renderPage("/planetary/planner");
+    await screen.findByRole("table", { name: "Recommended planets" });
+    expect(within(picker()).getByRole("button", { name: "Remove Robotics" })).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Buy intermediates"));
+    expect(location).toContain("make=9848");
+    expect(within(picker()).getByRole("button", { name: "Remove Robotics" })).toBeInTheDocument();
   });
 });

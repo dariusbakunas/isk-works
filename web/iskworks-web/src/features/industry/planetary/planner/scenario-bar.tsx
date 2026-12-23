@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { Minus, Plus, Search, X } from "lucide-react";
 
 import { searchSolarSystems, type MarketScope, type SolarSystemSearchResult } from "../../../../api/industry";
@@ -110,9 +110,11 @@ function Stepper({ label, onChange, value }: { label: string; onChange: (value: 
 
 function SystemPicker({
   home,
+  inputRef,
   onPick,
 }: {
   home: PlannerSystem | null;
+  inputRef?: Ref<HTMLInputElement>;
   onPick: (system: SolarSystemSearchResult) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -136,6 +138,7 @@ function SystemPicker({
           }}
           onFocus={() => setOpen(true)}
           placeholder={home ? home.name : "Search a solar system"}
+          ref={inputRef}
           value={query}
         />
         {home && !query ? (
@@ -178,6 +181,7 @@ export function ScenarioBar({
   characters,
   counts,
   home,
+  homeInputRef,
   market,
   onCharactersChange,
   onSettingsChange,
@@ -190,6 +194,8 @@ export function ScenarioBar({
   /** In range of the home system, once loaded. */
   counts: { systems: number; planets: number } | null;
   home: PlannerSystem | null;
+  /** To send the player to the field from elsewhere on the page. */
+  homeInputRef?: Ref<HTMLInputElement>;
   onCharactersChange: (characters: ScenarioCharacter[]) => void;
   onSettingsChange: (settings: ScenarioSettings) => void;
   settings: ScenarioSettings;
@@ -245,7 +251,7 @@ export function ScenarioBar({
   return (
     <section aria-label="Scenario" className="iw-panel mb-3 p-3">
       <div className="flex flex-wrap items-end gap-3">
-        <SystemPicker home={home} onPick={(system) => set({ homeSystemId: system.solarSystemId })} />
+        <SystemPicker home={home} inputRef={homeInputRef} onPick={(system) => set({ homeSystemId: system.solarSystemId })} />
         <Segmented
           label="Radius"
           onChange={(radius) => set({ radius })}

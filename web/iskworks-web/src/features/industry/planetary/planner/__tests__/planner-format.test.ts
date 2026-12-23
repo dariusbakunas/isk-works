@@ -4,15 +4,20 @@ import {
   cleanDensityInput,
   DEFAULT_CHARACTERS,
   DEFAULT_SETTINGS,
+  joinNames,
   loadCharacters,
+  loadPicks,
   loadSettings,
   percentRate,
+  picksFromSnapshot,
+  picksToQuery,
   planetTypeKey,
   ratePercent,
   resourceCode,
   settingsFromQuery,
   settingsToQuery,
   storeCharacters,
+  storePicks,
   storeSettings,
   type ScenarioSettings,
 } from "../planner-format";
@@ -134,5 +139,77 @@ describe("planner-format", () => {
     });
     expect(loadCharacters()).toEqual(DEFAULT_CHARACTERS);
     expect(() => storeCharacters(DEFAULT_CHARACTERS)).not.toThrow();
+  });
+});
+
+describe("picks", () => {
+  const read = (query: string) => loadPicks(new URLSearchParams(query));
+
+  test("round-trip through the URL", () => {
+    const picks = [
+      { typeId: 9848, perWeek: "1000" },
+      { typeId: 9832, perWeek: null },
+    ];
+    const query = picksToQuery(picks, new URLSearchParams("system=1&plan=5"));
+    expect(query.get("make")).toBe("9848:1000,9832");
+    expect(query.get("system")).toBe("1");
+    // An old link's own key doesn't linger next to the new one.
+    expect(query.has("plan")).toBe(false);
+    expect(loadPicks(query)).toEqual(picks);
+    expect(picksToQuery([], query).has("make")).toBe(false);
+  });
+
+  test("an old plan= link is one pick, and make= wins over it", () => {
+    expect(read("plan=9848")).toEqual([{ typeId: 9848, perWeek: null }]);
+    expect(read("plan=9848&make=9832")).toEqual([{ typeId: 9832, perWeek: null }]);
+    expect(read("plan=junk")).toEqual([]);
+  });
+
+  test("junk is dropped, a repeated product counts once and ten is the most", () => {
+    expect(read("make=abc,-4,0,,1.5,9848:x,9832:0,2393:-1,3695:0800")).toEqual([
+      { typeId: 9848, perWeek: null },
+      { typeId: 9832, perWeek: null },
+      { typeId: 2393, perWeek: null },
+      { typeId: 3695, perWeek: "800" },
+    ]);
+    expect(read("make=9848:5,9848:7")).toEqual([{ typeId: 9848, perWeek: "5" }]);
+    expect(read(`make=${Array.from({ length: 12 }, (_, index) => index + 1).join(",")}`)).toHaveLength(10);
+  });
+
+  test("are remembered until a link brings its own scenario", () => {
+    expect(read("")).toEqual([]);
+    const picks = [{ typeId: 9848, perWeek: "1000" }];
+    storePicks(picks);
+    expect(read("")).toEqual(picks);
+    expect(read("make=9832")).toEqual([{ typeId: 9832, perWeek: null }]);
+    // A shared or loaded scenario without picks is the best mix.
+    expect(read("system=30000142")).toEqual([]);
+    storePicks([]);
+    expect(read("")).toEqual([]);
+  });
+
+  test("survive blocked storage", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(read("")).toEqual([]);
+    expect(() => storePicks([{ typeId: 1, perWeek: null }])).not.toThrow();
+  });
+
+  test("come back from a saved plan, old or new", () => {
+    expect(picksFromSnapshot({ targets: [{ typeId: 9848, unitsPerWeek: "1000" }], targetTypeId: 5 })).toEqual([
+      { typeId: 9848, perWeek: "1000" },
+    ]);
+    expect(picksFromSnapshot({ targetTypeId: 9848 })).toEqual([{ typeId: 9848, perWeek: null }]);
+    expect(picksFromSnapshot({ targetTypeId: null })).toEqual([]);
+  });
+
+  test("names read as a sentence", () => {
+    expect(joinNames(["Robotics"])).toBe("Robotics");
+    expect(joinNames(["Robotics", "Coolant"])).toBe("Robotics and Coolant");
+    expect(joinNames(["Robotics", "Coolant", "Water"])).toBe("Robotics, Coolant and Water");
   });
 });

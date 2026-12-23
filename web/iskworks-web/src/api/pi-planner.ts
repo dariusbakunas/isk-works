@@ -81,6 +81,22 @@ export interface PlannerCharacter {
   commandCenterUpgrades: number;
 }
 
+/** A P1 to P4 product. */
+export interface PlannerProduct {
+  typeId: number;
+  name: string;
+  tier: number;
+}
+
+export interface PlannerTarget {
+  typeId: number;
+  /** The least to make; `null` is at least one factory's output. */
+  unitsPerWeek: string | null;
+}
+
+/** The most products one scenario can name. */
+export const MAX_TARGETS = 10;
+
 export interface PlannerScenario {
   homeSystemId: number;
   radius: number;
@@ -100,8 +116,8 @@ export interface PlannerScenario {
   /** Plan unscanned resources at the security band's default density;
    * off, only entered readings are planned. */
   estimateUnscanned: boolean;
-  /** Solve for this product only: sell it and its own intermediates. */
-  targetTypeId?: number | null;
+  /** What to make: only these are sold. Empty plans the best mix. */
+  targets?: PlannerTarget[];
   /** Where the plan sells and buys; `null` is the workspace's default market. */
   market?: MarketScope | null;
 }
@@ -176,6 +192,52 @@ export interface PlannerRanking {
   outOfReach: OutOfReachProduct[];
 }
 
+/** A planet, as every recommendation names it. */
+export interface PlanetRef {
+  planetId: number;
+  planetName: string;
+  typeId: number;
+  /** The SDE name, e.g. `Planet (Barren)`. */
+  typeName: string;
+  systemId: number;
+  systemName: string;
+  jumps: number;
+  contested: boolean;
+}
+
+export interface NamedType {
+  typeId: number;
+  name: string;
+}
+
+export interface RecommendedPlanet extends PlanetRef {
+  source: YieldSource;
+  /** The player's reading; both `null` when the planet isn't scanned. */
+  densityPct: string | null;
+  headValue: string | null;
+  /** Scanned, and worse than an unscanned planet is assumed to be. */
+  belowDefault: boolean;
+  /** An assumption when `source` is `default`. */
+  unitsPerHourPerHead: string;
+  /** The other needed resources it has. */
+  alsoHas: NamedType[];
+}
+
+export interface FactoryPlanet extends PlanetRef {
+  /** 0.1 = 10 %. */
+  customsRate: string;
+}
+
+export interface PlannerRecommendations {
+  /** Every raw resource the targets need, its best planets first. */
+  resources: (NamedType & { neededBy: number[]; planets: RecommendedPlanet[] })[];
+  factories: { any: FactoryPlanet[]; highTech: FactoryPlanet[] };
+  /** The few scans that settle the most, and what each settles. */
+  scanFirst: (PlanetRef & { resources: NamedType[] })[];
+  /** Targets nothing in range can make. */
+  unreachable: { typeId: number; name: string; reason: OutOfReachReason }[];
+}
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export function getPlannerPlanets(systemId: number, radius: number): Promise<PlannerPlanets> {
@@ -184,6 +246,11 @@ export function getPlannerPlanets(systemId: number, radius: number): Promise<Pla
 
 export function getPlannerCharacters(): Promise<PlannerCharacterSkills[]> {
   return requestJson<PlannerCharacterSkills[]>("/api/planetary/planner/characters");
+}
+
+/** Every P1 to P4 product, by tier, then name. */
+export function getPlannerProducts(): Promise<PlannerProduct[]> {
+  return requestJson<PlannerProduct[]>("/api/planetary/planner/products");
 }
 
 export function saveDensities(writes: DensityWrite[]): Promise<void> {
@@ -204,6 +271,15 @@ export function savePlanetSettings(writes: PlanetSettingsWrite[]): Promise<void>
 
 export function rankProducts(scenario: PlannerScenario): Promise<PlannerRanking> {
   return requestJson<PlannerRanking>("/api/planetary/planner/rank", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(scenario),
+  });
+}
+
+/** The planets to use for the scenario's targets; it needs at least one. */
+export function recommendPlanets(scenario: PlannerScenario): Promise<PlannerRecommendations> {
+  return requestJson<PlannerRecommendations>("/api/planetary/planner/recommend", {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify(scenario),

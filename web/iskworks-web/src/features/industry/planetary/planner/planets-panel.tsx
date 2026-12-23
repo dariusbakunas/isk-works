@@ -103,9 +103,14 @@ export function PlanetsPanel({
   const [headValuePlanet, setHeadValuePlanet] = useState<PlannerPlanet | null>(null);
   const [taxPlanet, setTaxPlanet] = useState<PlannerPlanet | null>(null);
 
+  // Cleared as the highlight arrives, so its row is there to focus.
+  const [seenHighlight, setSeenHighlight] = useState(highlight);
+  if (highlight !== seenHighlight) {
+    setSeenHighlight(highlight);
+    if (highlight) setQuery("");
+  }
   useEffect(() => {
     if (!highlight) return;
-    setQuery("");
     const cell = document.querySelector<HTMLElement>(
       `[data-planet="${highlight.planetId}"] [data-reading="${highlight.resourceTypeId}"]`,
     );
