@@ -10,6 +10,7 @@ mod chain;
 mod effort;
 mod inputs;
 mod rank;
+mod reach;
 mod recommend;
 mod saved_plans;
 mod solve;
@@ -48,7 +49,8 @@ pub use saved_plans::{
     SavedPlanSummary, SavedPlanUpdate, SAVED_PLAN_NAME_MAX,
 };
 pub use solve::{
-    solve, ColonyRole, FlowEnd, PiPlan, PlannedColony, PlannedFlow, SharedHotspot, SolveError,
+    solve, ColonyRole, FlowEnd, PiPlan, PlannedColony, PlannedFlow, PlannedTarget, SharedHotspot,
+    SolveError, TargetOutcome,
 };
 pub use template::{
     colony_template, ColonyTemplate, TemplateLink, TemplatePin, TemplateRoute, TEMPLATE_PITCH_RAD,

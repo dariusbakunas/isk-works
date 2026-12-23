@@ -12,6 +12,8 @@ use super::{Bound, Model, Relaxation, Relaxed, SolveError};
 /// Branch-and-bound nodes per solve; past this the best plan found so far
 /// stands. Keeps every solve (and the what-ifs' dozens) bounded.
 const NODE_LIMIT: usize = 250;
+/// The limit with targets, whose larger models take longer per node.
+const TARGET_NODE_LIMIT: usize = 175;
 
 /// A node yet to be solved: its parent's relaxation and the bound on one
 /// whole count that sets it apart. The root is solved already and has no
@@ -50,8 +52,8 @@ pub(super) fn branch_and_bound(model: &Model<'_>) -> Result<Relaxed, SolveError>
 
 /// Depth-first branch and bound over the whole counts, nearest rounding
 /// first, pruned by the relaxation's bound and by `incumbent`. Stops at
-/// [`NODE_LIMIT`] with the best whole plan found, else the root rounded down.
-fn search(
+/// the node limit with the best whole plan found, else the root rounded down.
+pub(super) fn search(
     model: &Model<'_>,
     root_bounds: Vec<(f64, f64)>,
     incumbent: Option<Relaxed>,
@@ -67,8 +69,13 @@ fn search(
     let mut best = incumbent;
     let mut stack: Vec<Node> = vec![(Rc::new(root_relaxation), None)];
     let mut nodes = 0;
+    let limit = if model.targets.is_empty() {
+        NODE_LIMIT
+    } else {
+        TARGET_NODE_LIMIT
+    };
     while let Some((parent, branch)) = stack.pop() {
-        if nodes >= NODE_LIMIT {
+        if nodes >= limit {
             break;
         }
         nodes += 1;

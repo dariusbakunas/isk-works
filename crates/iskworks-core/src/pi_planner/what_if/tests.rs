@@ -1,6 +1,6 @@
 use super::super::effort::EffortSettings;
 use super::super::fixtures::*;
-use super::super::rank::PlannerCharacter;
+use super::super::rank::{PlannerCharacter, PlannerTarget};
 use super::super::solve::solve;
 use super::super::yields::DensityEntry;
 use super::*;
@@ -179,4 +179,66 @@ fn a_systems_limit_is_priced_against_the_plan_without_it() {
 
     let (_, unlimited) = run(&scenario(vec![character(5)]), &planets);
     assert_eq!(unlimited.without_system_limit, None);
+}
+
+fn making(targets: &[i64], characters: Vec<PlannerCharacter>) -> RankScenario {
+    RankScenario {
+        targets: targets
+            .iter()
+            .map(|type_id| PlannerTarget {
+                type_id: *type_id,
+                units_per_hour: None,
+            })
+            .collect(),
+        ..scenario(characters)
+    }
+}
+
+#[test]
+fn what_ifs_that_miss_a_target_are_marked() {
+    // A P2 takes an extraction colony and a factory; each character here
+    // has one colony.
+    let (plan, what_ifs) = run(
+        &making(&[MECHANICAL_PARTS], vec![character(0), character(0)]),
+        &neighbourhood(),
+    );
+    assert!(!plan.falls_short(), "{:#?}", plan.targets);
+    assert_eq!(what_ifs.per_character_short, [true, false]);
+    assert_eq!(what_ifs.per_radius_short, [false, false]);
+    let current = what_ifs
+        .grid
+        .iter()
+        .find(|cell| cell.reset_days == 3 && cell.haul_days == 3)
+        .unwrap();
+    assert!(!current.short, "the plan's own cadence matches the plan");
+}
+
+#[test]
+fn a_reading_that_decides_a_target_comes_first() {
+    let planets = vec![planet(BARREN_II, BARREN, &[(BASE_METALS, 60.0)])];
+    let scanned_only = RankScenario {
+        estimate_unscanned: false,
+        ..making(&[REACTIVE_METALS, PRECIOUS_METALS], vec![character(1)])
+    };
+    let (plan, what_ifs) = run(&scanned_only, &planets);
+    assert!(plan.falls_short());
+    let first = what_ifs.scan_first.first().expect("something to scan");
+    assert_eq!(first.resource_type_id, NOBLE_METALS);
+    assert!(first.decides_target, "{:#?}", what_ifs.scan_first);
+}
+
+#[test]
+fn nothing_is_marked_without_targets() {
+    let mut limited = scenario(vec![character(1), character(1)]);
+    limited.max_systems_per_character = Some(1);
+    let (_, what_ifs) = run(&limited, &neighbourhood());
+    assert_eq!(what_ifs.per_character_short, [false, false]);
+    assert_eq!(what_ifs.per_radius_short, [false, false]);
+    assert!(what_ifs.grid.iter().all(|cell| !cell.short));
+    assert!(what_ifs
+        .scan_first
+        .iter()
+        .all(|entry| !entry.decides_target));
+    assert!(what_ifs.without_system_limit.is_some());
+    assert!(!what_ifs.without_system_limit_short);
 }
