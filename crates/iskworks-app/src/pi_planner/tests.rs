@@ -1009,3 +1009,26 @@ async fn a_plan_takes_one_target_without_an_amount_for_now() {
     request.targets = vec![target(ROBOTICS, None)];
     service.solve(workspace(), scope(), request).await.unwrap();
 }
+
+#[tokio::test]
+async fn recommendations_use_only_the_workspaces_own_readings() {
+    let (service, _) = service(FakeSde::planner());
+    enter_q3hs5(&service).await;
+    let sources = |workspace_id| {
+        let service = service.clone();
+        async move {
+            let mut request = scenario_request(0);
+            request.targets = vec![target(ROBOTICS, None)];
+            let found = service.recommend(workspace_id, request).await.unwrap();
+            found
+                .resources
+                .into_iter()
+                .flat_map(|resource| resource.planets)
+                .map(|planet| planet.density_pct.is_some())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(sources(workspace()).await.contains(&true));
+    let other = WorkspaceId(uuid::Uuid::from_u128(999));
+    assert!(!sources(other).await.contains(&true));
+}
