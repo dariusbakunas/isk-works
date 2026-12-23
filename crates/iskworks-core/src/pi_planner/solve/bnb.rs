@@ -47,6 +47,9 @@ pub(super) fn branch_and_bound(model: &Model<'_>) -> Result<Relaxed, SolveError>
         storage.1 = 0.0;
     }
     let without = search(model, without_storage, None)?;
+    if model.is_done(&without.sold) {
+        return Ok(without);
+    }
     search(model, with_storage, Some(without))
 }
 
@@ -93,7 +96,11 @@ pub(super) fn search(
         match most_fractional(&relaxed.counts) {
             None => {
                 best_objective = relaxed.objective;
+                let done = model.is_done(&relaxed.sold);
                 best = Some(relaxed);
+                if done {
+                    break;
+                }
             }
             Some((index, value)) => {
                 let down = (

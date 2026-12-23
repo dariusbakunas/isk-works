@@ -31,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::thread;
 
 use good_lp::{default_solver, variable, Expression, ProblemVariables, SolverModel, Variable};
 
@@ -1107,6 +1108,11 @@ impl<'a> Model<'a> {
         self.reward * picks::served(&shares)
     }
 
+    /// Planning for the targets alone, nothing beats selling this much.
+    fn is_done(&self, sold: &BTreeMap<i64, f64>) -> bool {
+        !self.counts_isk && self.reward_for(sold) >= self.reward * (1.0 - 1e-9)
+    }
+
     /// A reward no plan gives up for ISK: twice what the characters could
     /// earn without it plus what the targets cost to make, for every point
     /// `picks::served` divides by.
@@ -1256,20 +1262,26 @@ impl Attempt {
         room: 1.0,
         targets_first: false,
     };
+
+    const fn targets_first(room: f64) -> Self {
+        Self {
+            room,
+            targets_first: true,
+        }
+    }
 }
 
 /// The search stops at a node limit and can miss a plan that meets every
-/// target, so a plan that falls short is looked for again in other ways.
-const ATTEMPTS: [Attempt; 3] = [
-    Attempt::FIRST,
-    Attempt {
-        room: 1.0,
-        targets_first: true,
-    },
-    Attempt {
-        room: 0.9,
-        targets_first: true,
-    },
+/// target, and rounding many recipes to whole factories can take more room
+/// than the relaxation counts on. How much varies with the targets, so a plan
+/// that falls short is looked for again with each of these.
+const RETRIES: [Attempt; 6] = [
+    Attempt::targets_first(1.0),
+    Attempt::targets_first(0.9),
+    Attempt::targets_first(0.85),
+    Attempt::targets_first(0.8),
+    Attempt::targets_first(0.7),
+    Attempt::targets_first(0.6),
 ];
 /// Close enough to the most the relaxation can make of the targets to stop
 /// looking.
@@ -1290,7 +1302,14 @@ pub fn solve(
     prices: &Prices,
 ) -> Result<PiPlan, SolveError> {
     if !scenario.targets.is_empty() {
-        return solve_targets(catalogue, scenario, planets, prices, &ATTEMPTS);
+        return solve_targets(
+            catalogue,
+            scenario,
+            planets,
+            prices,
+            Attempt::FIRST,
+            &RETRIES,
+        );
     }
     let Solved { plan, promised, .. } =
         solve_once(catalogue, scenario, planets, prices, Attempt::FIRST)?;
@@ -1321,22 +1340,23 @@ pub(super) fn solve_like(
     if scenario.targets.is_empty() {
         solve(catalogue, scenario, planets, prices)
     } else {
-        solve_targets(catalogue, scenario, planets, prices, &[plan.attempt])
+        solve_targets(catalogue, scenario, planets, prices, plan.attempt, &[])
     }
 }
 
-/// Plans the targets that can be made, trying `attempts` in turn until one
-/// makes about as much of them as there is to make, and keeps the best
-/// finished plan.
+/// Plans the targets that can be made as `first` says. When that makes much
+/// less of them than there is to make, also tries `retries`, side by side,
+/// and keeps the best finished plan.
 fn solve_targets(
     catalogue: &PiCatalogue,
     scenario: &RankScenario,
     planets: &[CandidatePlanet],
     prices: &Prices,
-    attempts: &[Attempt],
+    first: Attempt,
+    retries: &[Attempt],
 ) -> Result<PiPlan, SolveError> {
     let blocked = picks::blocked(catalogue, scenario, planets, prices);
-    let within_reach = RankScenario {
+    let within_reach = &RankScenario {
         targets: scenario
             .targets
             .iter()
@@ -1346,50 +1366,59 @@ fn solve_targets(
             .collect(),
         ..scenario.clone()
     };
-    let targets = &within_reach.targets;
-    let mut best: Option<(f64, PiPlan)> = None;
-    let mut reward = 0.0;
-    let mut reach = None;
-    for (index, attempt) in attempts.iter().enumerate() {
-        if targets.is_empty() {
-            break;
-        }
-        let solved = solve_once(catalogue, &within_reach, planets, prices, *attempt)?;
-        if index == 0 {
-            reward = solved.reward;
-        }
-        let shares = picks::made(&solved.plan, targets)
+    let shares = |plan: &PiPlan| {
+        picks::made(plan, &within_reach.targets)
             .into_iter()
-            .zip(targets)
+            .zip(&within_reach.targets)
             .map(|(made, target)| (made / picks::wanted(catalogue, target)).min(1.0))
-            .collect::<Vec<_>>();
-        let served = picks::served(&shares);
-        let value = solved.plan.isk_per_month / HOURS_PER_MONTH + reward * served;
-        if best.as_ref().is_none_or(|(most, _)| value > *most) {
-            best = Some((value, solved.plan));
-        }
-        if index + 1 == attempts.len() || shares.iter().all(|share| *share >= picks::MET) {
-            break;
-        }
-        let reach =
-            *reach.get_or_insert_with(|| most_served(catalogue, &within_reach, planets, prices));
-        if served >= NEAR_REACH * reach {
-            break;
-        }
-    }
-    let mut plan = best.map_or_else(
-        || {
-            build_plan(
-                catalogue,
-                scenario,
-                planets,
-                prices,
-                &groups(scenario),
-                PlanValues::default(),
-            )
-        },
-        |(_, plan)| plan,
-    );
+            .collect::<Vec<_>>()
+    };
+    let best = if within_reach.targets.is_empty() {
+        None
+    } else {
+        let Solved { plan, reward, .. } =
+            solve_once(catalogue, within_reach, planets, prices, first)?;
+        let made = shares(&plan);
+        let enough = retries.is_empty()
+            || made.iter().all(|share| *share >= picks::MET)
+            || picks::served(&made)
+                >= NEAR_REACH * most_served(catalogue, within_reach, planets, prices);
+        let retries = if enough { &[] } else { retries };
+        let again = thread::scope(|scope| {
+            let handles = retries
+                .iter()
+                .map(|attempt| {
+                    scope.spawn(|| solve_once(catalogue, within_reach, planets, prices, *attempt))
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok()?.ok())
+                .map(|solved| solved.plan)
+                .collect::<Vec<_>>()
+        });
+        let value = |plan: &PiPlan| {
+            plan.isk_per_month / HOURS_PER_MONTH + reward * picks::served(&shares(plan))
+        };
+        // The earliest of equals, so the same scenario gives the same plan.
+        Some(again.into_iter().fold(plan, |best, plan| {
+            if value(&plan) > value(&best) {
+                plan
+            } else {
+                best
+            }
+        }))
+    };
+    let mut plan = best.unwrap_or_else(|| {
+        build_plan(
+            catalogue,
+            scenario,
+            planets,
+            prices,
+            &groups(scenario),
+            PlanValues::default(),
+        )
+    });
     plan.targets = picks::results(catalogue, scenario, prices, &blocked, &plan);
     Ok(plan)
 }
