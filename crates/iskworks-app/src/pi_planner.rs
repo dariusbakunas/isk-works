@@ -189,6 +189,16 @@ pub struct PlannerCharacterDto {
     pub command_center_upgrades: u8,
 }
 
+/// A product to make.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannerTargetDto {
+    pub type_id: i64,
+    /// The least to make; one factory's output when absent.
+    #[serde(default, with = "rust_decimal::serde::str_option")]
+    pub units_per_week: Option<Decimal>,
+}
+
 /// A scenario: request body only, never stored.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -216,7 +226,11 @@ pub struct PlannerScenarioDto {
     /// Plan unscanned resources at the security band's default density.
     #[serde(default)]
     pub estimate_unscanned: bool,
-    /// Solve for this product only. Ranking ignores it.
+    /// What to make; empty plans the best mix. Ranking ignores it.
+    #[serde(default)]
+    pub targets: Vec<PlannerTargetDto>,
+    /// One product to make, as older clients and saved plans name it. Read
+    /// only when `targets` is empty.
     #[serde(default)]
     pub target_type_id: Option<i64>,
     /// Where the plan sells and buys; the workspace's default market when
@@ -394,6 +408,26 @@ fn ranked_input(
     }
 }
 
+fn out_of_reach_reason(catalogue: &Catalogue, reason: &OutOfReach) -> OutOfReachReasonDto {
+    match *reason {
+        OutOfReach::MissingResource { type_id } => OutOfReachReasonDto::MissingResource {
+            type_id,
+            name: catalogue.name(type_id),
+        },
+        OutOfReach::NotScanned { type_id } => OutOfReachReasonDto::NotScanned {
+            type_id,
+            name: catalogue.name(type_id),
+        },
+        OutOfReach::NoFactoryPlanet => OutOfReachReasonDto::NoFactoryPlanet,
+        OutOfReach::NeedsColonies { needed, available } => {
+            OutOfReachReasonDto::NeedsColonies { needed, available }
+        }
+        OutOfReach::OverflowsSkyhook => OutOfReachReasonDto::OverflowsSkyhook,
+        OutOfReach::NoRoom => OutOfReachReasonDto::NoRoom,
+        OutOfReach::NoPrice => OutOfReachReasonDto::NoPrice,
+    }
+}
+
 fn effort_dto(effort: &iskworks_core::pi_planner::Effort) -> EffortDto {
     EffortDto {
         logins_per_week_by_character: effort
@@ -546,6 +580,31 @@ impl PiPlannerService {
         Ok(neighbourhood)
     }
 
+    /// The name of every planet type in range.
+    async fn planet_type_names(
+        &self,
+        area: &Neighbourhood,
+    ) -> Result<BTreeMap<i64, String>, PiPlannerError> {
+        let type_ids: Vec<i64> = area
+            .planets
+            .iter()
+            .map(|planet| planet.type_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut names = self.sde.type_names(&type_ids).await?;
+        Ok(type_ids
+            .into_iter()
+            .map(|type_id| {
+                let name = names
+                    .remove(&type_id)
+                    .or_else(|| planet_type_name(type_id).map(str::to_string))
+                    .unwrap_or_else(|| format!("Type {type_id}"));
+                (type_id, name)
+            })
+            .collect())
+    }
+
     /// Systems within `radius` jumps of `system_id`, and their planets with
     /// each raw resource's entered reading.
     pub async fn planets(
@@ -556,14 +615,7 @@ impl PiPlannerService {
     ) -> Result<PlannerPlanetsDto, PiPlannerError> {
         let catalogue = self.catalogue().await?;
         let area = self.neighbourhood(workspace_id, system_id, radius).await?;
-        let planet_type_ids: Vec<i64> = area
-            .planets
-            .iter()
-            .map(|planet| planet.type_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let type_names = self.sde.type_names(&planet_type_ids).await?;
+        let type_names = self.planet_type_names(&area).await?;
 
         let planets = area
             .planets
@@ -597,11 +649,7 @@ impl PiPlannerService {
                     solar_system_id: planet.solar_system_id,
                     jumps: system.map_or(0, |system| system.jumps),
                     type_id: planet.type_id,
-                    type_name: type_names
-                        .get(&planet.type_id)
-                        .cloned()
-                        .or_else(|| planet_type_name(planet.type_id).map(str::to_string))
-                        .unwrap_or_else(|| format!("Type {}", planet.type_id)),
+                    type_name: type_names.get(&planet.type_id).cloned().unwrap_or_default(),
                     customs_rate: settings.and_then(|settings| settings.customs_rate).map(fmt),
                     contested: settings.is_some_and(|settings| settings.contested),
                     settings_updated_at: settings.map(|settings| settings.updated_at),
@@ -753,25 +801,7 @@ impl PiPlannerService {
                 type_id,
                 name: catalogue.name(type_id),
                 tier,
-                reason: match reason {
-                    OutOfReach::MissingResource { type_id } => {
-                        OutOfReachReasonDto::MissingResource {
-                            type_id,
-                            name: catalogue.name(type_id),
-                        }
-                    }
-                    OutOfReach::NotScanned { type_id } => OutOfReachReasonDto::NotScanned {
-                        type_id,
-                        name: catalogue.name(type_id),
-                    },
-                    OutOfReach::NoFactoryPlanet => OutOfReachReasonDto::NoFactoryPlanet,
-                    OutOfReach::NeedsColonies { needed, available } => {
-                        OutOfReachReasonDto::NeedsColonies { needed, available }
-                    }
-                    OutOfReach::OverflowsSkyhook => OutOfReachReasonDto::OverflowsSkyhook,
-                    OutOfReach::NoRoom => OutOfReachReasonDto::NoRoom,
-                    OutOfReach::NoPrice => OutOfReachReasonDto::NoPrice,
-                },
+                reason: out_of_reach_reason(&catalogue, &reason),
             })
             .collect();
         Ok(PlannerRankingDto {
@@ -791,8 +821,9 @@ impl PiPlannerService {
         scope: MarketScope,
         request: &PlannerScenarioDto,
     ) -> Result<Prepared, PiPlannerError> {
-        let scenario = scenario(request)?;
+        let mut scenario = scenario(request)?;
         let catalogue = self.catalogue().await?;
+        scenario.targets = targets(request, &catalogue.catalogue)?;
         let area = self
             .neighbourhood(workspace_id, request.home_system_id, request.radius)
             .await?;
@@ -874,15 +905,59 @@ fn scenario(request: &PlannerScenarioDto) -> Result<RankScenario, PiPlannerError
         max_systems_per_character: request.max_systems_per_character,
         exclusive_hotspots: request.exclusive_hotspots,
         estimate_unscanned: request.estimate_unscanned,
-        targets: request
+        // Checked against the catalogue: see [`targets`].
+        targets: Vec::new(),
+    })
+}
+
+const HOURS_PER_WEEK: f64 = 168.0;
+/// The most products one scenario can ask for.
+pub const MAX_PLANNER_TARGETS: usize = 10;
+
+/// The products the scenario asks for.
+fn targets(
+    request: &PlannerScenarioDto,
+    catalogue: &PiCatalogue,
+) -> Result<Vec<PlannerTarget>, PiPlannerError> {
+    let asked = if request.targets.is_empty() {
+        request
             .target_type_id
-            .map(|type_id| PlannerTarget {
+            .map(|type_id| PlannerTargetDto {
                 type_id,
-                units_per_hour: None,
+                units_per_week: None,
             })
             .into_iter()
-            .collect(),
-    })
+            .collect()
+    } else {
+        request.targets.clone()
+    };
+    if asked.len() > MAX_PLANNER_TARGETS {
+        return Err(invalid("targets can name at most 10 products"));
+    }
+    let mut seen = BTreeSet::new();
+    asked
+        .into_iter()
+        .map(|target| {
+            if catalogue.recipe(target.type_id).is_none() {
+                return Err(invalid("targets must be P1 to P4 products"));
+            }
+            if !seen.insert(target.type_id) {
+                return Err(invalid("targets must not repeat a product"));
+            }
+            if target
+                .units_per_week
+                .is_some_and(|units| units <= Decimal::ZERO)
+            {
+                return Err(invalid("unitsPerWeek must be above 0"));
+            }
+            Ok(PlannerTarget {
+                type_id: target.type_id,
+                units_per_hour: target
+                    .units_per_week
+                    .map(|units| to_f64(units) / HOURS_PER_WEEK),
+            })
+        })
+        .collect()
 }
 
 fn candidates(area: &Neighbourhood) -> Vec<CandidatePlanet> {
@@ -920,9 +995,11 @@ fn candidates(area: &Neighbourhood) -> Vec<CandidatePlanet> {
         .collect()
 }
 
+mod recommend;
 mod saved_plans;
 mod solve;
 
+pub use recommend::{PlannerProductDto, RecommendationsDto};
 pub use saved_plans::{
     PiSavedPlansService, SavePlanRequestDto, SavedPlanDto, SavedPlanSummaryDto, SavedPlanUpdateDto,
     SAVED_PLAN_SNAPSHOT_VERSION,

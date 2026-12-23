@@ -87,8 +87,9 @@ pub use market_orders::{
 pub use order_plan::{OrderPlanCoordinator, OrderPlanError};
 pub use pi_planner::{
     traded_types as pi_planner_traded_types, DensityWriteDto, PiPlannerError, PiPlannerService,
-    PlanetSettingsWriteDto, PlannerCharacterSkillsDto, PlannerPlanetsDto, PlannerRankingDto,
-    PlannerScenarioDto, PlannerSolutionDto, MAX_PLANNER_RADIUS,
+    PlanetSettingsWriteDto, PlannerCharacterSkillsDto, PlannerPlanetsDto, PlannerProductDto,
+    PlannerRankingDto, PlannerScenarioDto, PlannerSolutionDto, RecommendationsDto,
+    MAX_PLANNER_RADIUS,
 };
 pub use pi_planner::{
     PiSavedPlansService, SavePlanRequestDto, SavedPlanDto, SavedPlanSummaryDto, SavedPlanUpdateDto,

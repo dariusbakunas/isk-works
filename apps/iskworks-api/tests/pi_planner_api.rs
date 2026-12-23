@@ -865,7 +865,9 @@ async fn an_sde_without_planner_data_is_a_409() {
     let harness = harness(false);
     for request in [
         get(PLANETS),
+        get(PRODUCTS),
         with_json("POST", "/api/planetary/planner/rank", &scenario()),
+        with_json("POST", RECOMMEND, &making(json!([{ "typeId": ROBOTICS }]))),
         with_json("POST", "/api/planetary/planner/solve", &scenario()),
     ] {
         let (status, body) = send(&harness.app, request).await;
@@ -1004,4 +1006,131 @@ async fn another_workspaces_plan_is_not_found() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+const PRODUCTS: &str = "/api/planetary/planner/products";
+const RECOMMEND: &str = "/api/planetary/planner/recommend";
+
+fn making(targets: Value) -> Value {
+    let mut request = scenario();
+    request["targets"] = targets;
+    request
+}
+
+#[tokio::test]
+async fn products_need_no_home_system() {
+    let harness = harness(true);
+    let (status, body) = send(&harness.app, get(PRODUCTS)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let products = body.as_array().unwrap();
+    assert_eq!(products.len(), 8);
+    assert_eq!(products[0]["tier"], 1);
+    assert_eq!(
+        products[7],
+        json!({ "typeId": ROBOTICS, "name": "Robotics", "tier": 3 })
+    );
+}
+
+#[tokio::test]
+async fn recommend_lists_planets_and_what_to_scan_before_anything_is_scanned() {
+    let harness = harness(true);
+    let request = making(json!([{ "typeId": ROBOTICS, "unitsPerWeek": "1000" }]));
+    let (status, body) = send(&harness.app, with_json("POST", RECOMMEND, &request)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let resources = body["resources"].as_array().unwrap();
+    let names = resources
+        .iter()
+        .map(|resource| resource["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "Base Metals",
+            "Noble Metals",
+            "Heavy Metals",
+            "Non-CS Crystals"
+        ]
+    );
+    assert_eq!(resources[0]["neededBy"], json!([ROBOTICS]));
+    let best = &resources[0]["planets"][0];
+    // The Plasma planet has all four resources.
+    assert_eq!(best["planetId"], PLASMA_III);
+    assert_eq!(best["planetName"], "Q-3HS5 III");
+    assert_eq!(best["systemName"], "Q-3HS5");
+    assert_eq!(best["source"], "default");
+    assert_eq!(best["densityPct"], Value::Null);
+    assert_eq!(best["alsoHas"].as_array().unwrap().len(), 3);
+    assert_eq!(body["scanFirst"].as_array().unwrap().len(), 1);
+    assert_eq!(body["scanFirst"][0]["planetId"], PLASMA_III);
+    assert_eq!(
+        body["scanFirst"][0]["resources"].as_array().unwrap().len(),
+        4
+    );
+    assert_eq!(body["factories"]["any"].as_array().unwrap().len(), 3);
+    assert_eq!(body["factories"]["any"][0]["customsRate"], "0.1");
+    assert_eq!(body["factories"]["highTech"], json!([]));
+    assert_eq!(body["unreachable"], json!([]));
+    assert!(
+        harness.market.requested.lock().unwrap().is_empty(),
+        "recommendations need no prices"
+    );
+}
+
+#[tokio::test]
+async fn recommend_shows_the_readings_entered() {
+    let harness = harness(true);
+    let densities = json!([
+        { "planetId": BARREN_II, "resourceTypeId": BASE_METALS, "densityPct": "58" },
+        { "planetId": LAVA_I, "resourceTypeId": BASE_METALS, "densityPct": "3" },
+        { "planetId": BARREN_II, "resourceTypeId": NOBLE_METALS, "headValue": "160" },
+    ]);
+    let (status, _) = send(
+        &harness.app,
+        with_json("PUT", "/api/planetary/planner/densities", &densities),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // An older client's single target reads the same.
+    let mut request = scenario();
+    request["targetTypeId"] = json!(MECHANICAL_PARTS);
+    let (status, body) = send(&harness.app, with_json("POST", RECOMMEND, &request)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let base = body["resources"][0]["planets"].as_array().unwrap();
+    let order = base
+        .iter()
+        .map(|planet| planet["planetId"].as_i64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(order, [BARREN_II, PLASMA_III, LAVA_I]);
+    assert_eq!(base[0]["densityPct"], "58");
+    assert_eq!(base[0]["source"], "scanned");
+    assert_eq!(base[0]["belowDefault"], false);
+    assert_eq!(base[2]["belowDefault"], true);
+    let noble = &body["resources"][1]["planets"][0];
+    assert_eq!(noble["source"], "headValue");
+    assert_eq!(noble["headValue"], "160");
+    assert_eq!(body["scanFirst"], json!([]));
+}
+
+#[tokio::test]
+async fn targets_are_validated() {
+    let harness = harness(true);
+    let eleven = (0..11)
+        .map(|_| json!({ "typeId": ROBOTICS }))
+        .collect::<Vec<_>>();
+    for targets in [
+        json!([]),
+        json!(eleven),
+        json!([{ "typeId": ROBOTICS }, { "typeId": ROBOTICS }]),
+        json!([{ "typeId": BASE_METALS }]),
+        json!([{ "typeId": 34 }]),
+        json!([{ "typeId": ROBOTICS, "unitsPerWeek": "0" }]),
+        json!([{ "typeId": ROBOTICS, "unitsPerWeek": "-5" }]),
+    ] {
+        let (status, body) = send(
+            &harness.app,
+            with_json("POST", RECOMMEND, &making(targets.clone())),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{targets}: {body}");
+    }
 }

@@ -1,5 +1,6 @@
 //! Planetary › Planner: planets around a home system, the readings the
-//! player enters for them, and the product ranking.
+//! player enters for them, the product ranking, and the planets to use for
+//! the products they picked.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,8 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use iskworks_app::{
     DensityWriteDto, PlanetSettingsWriteDto, PlannerCharacterSkillsDto, PlannerPlanetsDto,
-    PlannerRankingDto, PlannerScenarioDto, PlannerSolutionDto,
+    PlannerProductDto, PlannerRankingDto, PlannerScenarioDto, PlannerSolutionDto,
+    RecommendationsDto,
 };
 use iskworks_core::{MarketScope, WorkspaceId};
 use serde::Deserialize;
@@ -20,6 +22,7 @@ use crate::{workspace_context, ApiError, AppState};
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/planetary/planner/planets", get(planets))
+        .route("/api/planetary/planner/products", get(products))
         .route("/api/planetary/planner/characters", get(characters))
         .route("/api/planetary/planner/densities", put(put_densities))
         .route(
@@ -27,6 +30,7 @@ pub(crate) fn router() -> Router<AppState> {
             put(put_planet_settings),
         )
         .route("/api/planetary/planner/rank", post(rank))
+        .route("/api/planetary/planner/recommend", post(recommend))
         .route("/api/planetary/planner/solve", post(solve))
 }
 
@@ -49,6 +53,11 @@ async fn planets(
             .planets(workspace_id, query.system_id, query.radius)
             .await?,
     ))
+}
+
+async fn products(State(state): State<AppState>) -> Result<Json<Vec<PlannerProductDto>>, ApiError> {
+    workspace_context(&state).await?;
+    Ok(Json(state.pi_planner_service()?.products().await?))
 }
 
 async fn characters(
@@ -121,6 +130,19 @@ async fn rank(
         .collect();
     register_coverage(&state, workspace_id, scope, items);
     Ok(Json(ranking))
+}
+
+async fn recommend(
+    State(state): State<AppState>,
+    Json(scenario): Json<PlannerScenarioDto>,
+) -> Result<Json<RecommendationsDto>, ApiError> {
+    let (workspace_id, _) = workspace_context(&state).await?;
+    Ok(Json(
+        state
+            .pi_planner_service()?
+            .recommend(workspace_id, scenario)
+            .await?,
+    ))
 }
 
 async fn solve(
