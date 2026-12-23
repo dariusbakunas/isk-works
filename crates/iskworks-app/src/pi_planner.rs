@@ -322,7 +322,7 @@ pub struct OutOfReachDto {
     pub reason: OutOfReachReasonDto,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OutOfReachReasonDto {
     #[serde(rename_all = "camelCase")]
@@ -910,7 +910,7 @@ fn scenario(request: &PlannerScenarioDto) -> Result<RankScenario, PiPlannerError
     })
 }
 
-const HOURS_PER_WEEK: f64 = 168.0;
+pub(crate) const HOURS_PER_WEEK: f64 = 168.0;
 /// The most products one scenario can ask for.
 pub const MAX_PLANNER_TARGETS: usize = 10;
 
