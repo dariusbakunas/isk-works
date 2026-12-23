@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::super::effort::storage_needed;
 use super::super::effort::EffortSettings;
 use super::super::fixtures::*;
-use super::super::rank::{rank, PlannerCharacter, PlannerTarget};
+use super::super::rank::{rank, OutOfReach, PlannerCharacter, PlannerTarget};
 use super::super::yields::YieldSource;
 use super::*;
 
@@ -36,6 +36,13 @@ fn any_amount(type_id: i64) -> PlannerTarget {
     PlannerTarget {
         type_id,
         units_per_hour: None,
+    }
+}
+
+fn amount(type_id: i64, units_per_hour: f64) -> PlannerTarget {
+    PlannerTarget {
+        type_id,
+        units_per_hour: Some(units_per_hour),
     }
 }
 
@@ -701,8 +708,16 @@ fn a_handout_that_cannot_meet_the_limit_still_places_every_colony() {
 
 #[test]
 fn a_branch_restarted_from_its_parent_matches_solving_it_from_scratch() {
+    branches_match(Vec::new());
+    branches_match(vec![any_amount(ROBOTICS), amount(WATER, 400.0)]);
+}
+
+fn branches_match(targets: Vec<PlannerTarget>) {
     let catalogue = catalogue();
-    let scenario = scenario(vec![character(5), character(5), character(4)]);
+    let scenario = RankScenario {
+        targets,
+        ..scenario(vec![character(5), character(5), character(4)])
+    };
     let planets = q3hs5();
     let prices = market();
     let model = Model::new(&catalogue, &scenario, &planets, &prices);
@@ -762,4 +777,276 @@ fn buying_never_plans_for_less_than_buying_nothing() {
             without.isk_per_month
         );
     }
+}
+
+fn making(targets: Vec<PlannerTarget>, characters: Vec<PlannerCharacter>) -> RankScenario {
+    RankScenario {
+        targets,
+        ..scenario(characters)
+    }
+}
+
+fn outcomes(plan: &PiPlan) -> Vec<(i64, TargetOutcome)> {
+    plan.targets
+        .iter()
+        .map(|target| (target.type_id, target.outcome))
+        .collect()
+}
+
+/// The plan's ISK is what its targets made between them.
+fn assert_isk_adds_up(plan: &PiPlan) {
+    let total = plan
+        .targets
+        .iter()
+        .map(|target| target.isk_per_month)
+        .sum::<f64>();
+    let money = plan.sales_per_month - plan.purchases_per_month - plan.customs_tax_per_month;
+    assert!((plan.isk_per_month - money).abs() < 1.0, "{plan:#?}");
+    assert!(
+        (total - plan.isk_per_month).abs() < 1.0 + plan.sales_per_month * 1e-6,
+        "{total} vs {}: {:#?}",
+        plan.isk_per_month,
+        plan.targets
+    );
+}
+
+#[test]
+fn every_target_is_made_when_one_earns_far_more() {
+    let dear_water = prices(&[(WATER, 50_000.0), (ROBOTICS, 90_000.0)]);
+    let result = plan(
+        &making(
+            vec![any_amount(ROBOTICS), any_amount(WATER)],
+            vec![character(5), character(5)],
+        ),
+        &q3hs5(),
+        &dear_water,
+    );
+    assert_eq!(
+        outcomes(&result),
+        [(ROBOTICS, TargetOutcome::Met), (WATER, TargetOutcome::Met)],
+        "{:#?}",
+        result.targets
+    );
+    // One factory's output each, and the rest goes to what pays.
+    assert!(sold(&result, ROBOTICS) >= 3.0 * 0.995);
+    assert!(sold(&result, WATER) > 400.0);
+    assert!(result.targets.iter().all(|target| !target.explicit));
+    assert_isk_adds_up(&result);
+}
+
+#[test]
+fn a_target_that_loses_money_is_made_at_a_loss() {
+    let cheap = prices(&[(MECHANICAL_PARTS, 1.0)]);
+    let result = plan(
+        &making(vec![any_amount(MECHANICAL_PARTS)], vec![character(5)]),
+        &q3hs5(),
+        &cheap,
+    );
+    assert_eq!(
+        outcomes(&result),
+        [(MECHANICAL_PARTS, TargetOutcome::Met)],
+        "{result:#?}"
+    );
+    assert!(result.isk_per_month < 0.0);
+    assert_isk_adds_up(&result);
+    // No more than asked: every further unit loses more.
+    assert!(sold(&result, MECHANICAL_PARTS) < 5.5);
+}
+
+#[test]
+fn amounts_beyond_reach_fall_short_evenly() {
+    // Robotics takes ten times the P1 of the other, and pays far less per P1.
+    let result = plan(
+        &making(
+            vec![amount(REACTIVE_METALS, 6_000.0), amount(ROBOTICS, 60.0)],
+            vec![character(5), character(5)],
+        ),
+        &q3hs5(),
+        &prices(&[(REACTIVE_METALS, 5_000.0), (ROBOTICS, 1_000.0)]),
+    );
+    let shares = result
+        .targets
+        .iter()
+        .map(|target| target.made_per_hour / target.wanted_per_hour)
+        .collect::<Vec<_>>();
+    assert!(result
+        .targets
+        .iter()
+        .all(|target| target.outcome == TargetOutcome::Short && target.explicit));
+    assert!(shares.iter().all(|share| *share > 0.05), "{shares:?}");
+    assert!((shares[0] - shares[1]).abs() < 0.1, "{shares:?}");
+    assert!(result.falls_short());
+}
+
+#[test]
+fn amounts_hold_after_rounding_to_whole_factories() {
+    let result = plan(
+        &making(
+            vec![amount(ROBOTICS, 5.0), amount(MECHANICAL_PARTS, 7.0)],
+            vec![character(5), character(5), character(5)],
+        ),
+        &q3hs5(),
+        &market(),
+    );
+    // Parts that go into Robotics don't count towards the parts asked for.
+    assert!(sold(&result, MECHANICAL_PARTS) >= 7.0 * 0.995);
+    assert!(sold(&result, ROBOTICS) >= 5.0 * 0.995);
+    for target in &result.targets {
+        assert!((target.made_per_hour - sold(&result, target.type_id)).abs() < 1e-9);
+        assert_eq!(target.outcome, TargetOutcome::Met);
+    }
+    assert!(!result.falls_short());
+    // The two share Reactive and Precious Metals.
+    assert_isk_adds_up(&result);
+}
+
+#[test]
+fn rounding_dust_still_counts_as_met() {
+    assert_eq!(picks::outcome(99.5, 100.0), TargetOutcome::Met);
+    assert_eq!(picks::outcome(99.4, 100.0), TargetOutcome::Short);
+}
+
+#[test]
+fn a_target_is_never_bought_even_for_another_one() {
+    let mut buying = making(
+        vec![any_amount(ROBOTICS), any_amount(MECHANICAL_PARTS)],
+        vec![character(5), character(5)],
+    );
+    buying.buy_intermediates = true;
+    // Bought parts would be all but free.
+    let mut cheap_parts = market();
+    cheap_parts.best_sell.insert(MECHANICAL_PARTS, 0.01);
+    cheap_parts.best_sell.insert(CONSUMER_ELECTRONICS, 0.01);
+    let result = plan(&buying, &q3hs5(), &cheap_parts);
+    let bought = result
+        .flows
+        .iter()
+        .filter(|flow| flow.from == FlowEnd::Market)
+        .map(|flow| flow.type_id)
+        .collect::<BTreeSet<_>>();
+    assert!(bought.contains(&CONSUMER_ELECTRONICS), "{bought:?}");
+    assert!(!bought.contains(&MECHANICAL_PARTS), "{bought:?}");
+    assert!(!result.falls_short(), "{:#?}", result.targets);
+    assert_isk_adds_up(&result);
+}
+
+#[test]
+fn a_target_nothing_can_make_is_reported_and_the_rest_still_planned() {
+    let barren = vec![planet(
+        BARREN_II,
+        BARREN,
+        &[(AQUEOUS_LIQUIDS, 60.0), (BASE_METALS, 60.0)],
+    )];
+    let mut scanned_only = making(
+        vec![
+            any_amount(ROBOTICS),
+            any_amount(WATER),
+            any_amount(MECHANICAL_PARTS),
+        ],
+        vec![character(5)],
+    );
+    scanned_only.estimate_unscanned = false;
+    let result = plan(&scanned_only, &barren, &Prices::default());
+    let noble = OutOfReach::NotScanned {
+        type_id: NOBLE_METALS,
+    };
+    assert_eq!(
+        outcomes(&result),
+        [
+            (ROBOTICS, TargetOutcome::Unreachable(noble)),
+            (WATER, TargetOutcome::Met),
+            (MECHANICAL_PARTS, TargetOutcome::Unreachable(noble)),
+        ]
+    );
+    // Without a price it is still made, at the cost of its tax.
+    let water = &result.targets[1];
+    assert!(water.unpriced && water.isk_per_month < 0.0, "{water:?}");
+    assert!(result.falls_short());
+    assert_isk_adds_up(&result);
+
+    // Nothing left to plan: an empty plan that still says why.
+    scanned_only.targets = vec![any_amount(TOXIC_METALS)];
+    let result = plan(&scanned_only, &barren, &market());
+    assert!(result.colonies.is_empty());
+    assert_eq!(
+        outcomes(&result),
+        [(
+            TOXIC_METALS,
+            TargetOutcome::Unreachable(OutOfReach::MissingResource {
+                type_id: HEAVY_METALS
+            })
+        )]
+    );
+}
+
+#[test]
+fn buying_reaches_past_a_missing_resource() {
+    let barren = vec![planet(
+        BARREN_II,
+        BARREN,
+        &[(BASE_METALS, 60.0), (NOBLE_METALS, 60.0)],
+    )];
+    let buying = |targets: Vec<PlannerTarget>| RankScenario {
+        buy_intermediates: true,
+        ..making(targets, vec![character(5), character(5)])
+    };
+    let missing = TargetOutcome::Unreachable(OutOfReach::MissingResource {
+        type_id: HEAVY_METALS,
+    });
+    let result = plan(&buying(vec![any_amount(ROBOTICS)]), &barren, &market());
+    assert_eq!(outcomes(&result), [(ROBOTICS, TargetOutcome::Met)]);
+    assert_isk_adds_up(&result);
+    // Not when the only thing for sale is itself a target.
+    let mut unsold = market();
+    for input in [TOXIC_METALS, CHIRAL_STRUCTURES] {
+        unsold.best_sell.remove(&input);
+    }
+    let result = plan(&buying(vec![any_amount(ROBOTICS)]), &barren, &unsold);
+    assert_eq!(outcomes(&result), [(ROBOTICS, TargetOutcome::Met)]);
+    let both = vec![any_amount(ROBOTICS), any_amount(CONSUMER_ELECTRONICS)];
+    let result = plan(&buying(both), &barren, &unsold);
+    assert_eq!(
+        outcomes(&result),
+        [(ROBOTICS, missing), (CONSUMER_ELECTRONICS, missing)]
+    );
+    // Nor when nothing is.
+    unsold.best_sell.remove(&CONSUMER_ELECTRONICS);
+    let result = plan(&buying(vec![any_amount(ROBOTICS)]), &barren, &unsold);
+    assert_eq!(outcomes(&result), [(ROBOTICS, missing)]);
+}
+
+#[test]
+fn a_p4_target_needs_a_planet_for_its_plant() {
+    let p4 = |planets: &[CandidatePlanet]| {
+        let scenario = making(
+            vec![amount(MORTAR_APPLICATORS, 0.5)],
+            vec![character(5), character(5)],
+        );
+        solve(&catalogue_with_p4(), &scenario, planets, &market()).expect("solves")
+    };
+    let made = p4(&q3hs5());
+    assert_eq!(
+        outcomes(&made),
+        [(MORTAR_APPLICATORS, TargetOutcome::Met)],
+        "{:#?}",
+        made.targets
+    );
+    let plasma = q3hs5()
+        .into_iter()
+        .filter(|planet| planet.type_id == PLASMA)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes(&p4(&plasma)),
+        [(
+            MORTAR_APPLICATORS,
+            TargetOutcome::Unreachable(OutOfReach::NoFactoryPlanet)
+        )]
+    );
+}
+
+#[test]
+fn without_targets_a_plan_lists_none() {
+    let result = plan(&scenario(vec![character(4)]), &q3hs5(), &market());
+    assert!(result.targets.is_empty());
+    assert!(!result.falls_short());
 }

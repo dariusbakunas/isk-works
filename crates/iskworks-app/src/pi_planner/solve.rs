@@ -5,15 +5,16 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use iskworks_core::pi_planner::{
     colony_template, solve, what_ifs, ColonyRole, ColonyTemplate, FlowEnd, PiPlan, PlannedColony,
-    ScanFirst, WhatIfs,
+    ScanFirst, TargetOutcome, WhatIfs,
 };
 use iskworks_core::{MarketScope, WorkspaceId};
 use iskworks_sde::PlanetPinKind;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    effort_dto, fmt_f64, invalid, ranked_input, Catalogue, EffortDto, NamedTypeDto, Neighbourhood,
-    PiPlannerError, PiPlannerService, PlannerScenarioDto, Prepared, RankedInputDto, YieldSourceDto,
+    effort_dto, fmt_f64, out_of_reach_reason, ranked_input, Catalogue, EffortDto, NamedTypeDto,
+    Neighbourhood, OutOfReachReasonDto, PiPlannerError, PiPlannerService, PlannerScenarioDto,
+    Prepared, RankedInputDto, YieldSourceDto, HOURS_PER_WEEK,
 };
 
 /// A solve and its what-ifs together; past this the request gives up.
@@ -48,6 +49,38 @@ pub struct PlanDto {
     pub systems_by_character: Vec<u32>,
     /// Some character visits more systems than the scenario's limit.
     pub systems_over_limit: bool,
+    /// How each of the scenario's targets came out, in its order. Empty
+    /// without targets, and on plans saved before they were reported.
+    #[serde(default)]
+    pub targets: Vec<PlanTargetDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanTargetDto {
+    pub type_id: i64,
+    pub name: String,
+    pub tier: u8,
+    pub wanted_per_week: String,
+    /// The scenario named the amount; else it is one factory's output.
+    pub explicit: bool,
+    /// Sold to the market; what other targets use isn't counted.
+    pub made_per_week: String,
+    /// Its sales less its share of purchases and customs tax.
+    pub isk_per_month: String,
+    /// It has no best buy price, so its sales count as nothing.
+    pub unpriced: bool,
+    pub outcome: PlanTargetOutcomeDto,
+    /// Why it can't be made, when it is unreachable.
+    pub reason: Option<OutOfReachReasonDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanTargetOutcomeDto {
+    Met,
+    Short,
+    Unreachable,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -203,6 +236,9 @@ pub struct SharedHotspotDto {
 pub struct RadiusValueDto {
     pub jumps: u8,
     pub isk_per_month: String,
+    /// Some target isn't met.
+    #[serde(default)]
+    pub short: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +248,9 @@ pub struct EffortCellDto {
     pub haul_days: u32,
     pub isk_per_month: String,
     pub logins_per_week: String,
+    /// Some target isn't met.
+    #[serde(default)]
+    pub short: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +262,9 @@ pub struct ScanFirstDto {
     pub resource_name: String,
     pub source: YieldSourceDto,
     pub isk_per_month: String,
+    /// Whether a target is met hangs on it.
+    #[serde(default)]
+    pub decides_target: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,12 +272,17 @@ pub struct ScanFirstDto {
 pub struct WhatIfsDto {
     /// ISK/month with the first 1..=N characters.
     pub per_character: Vec<String>,
+    /// Whether each of those plans misses a target.
+    #[serde(default)]
+    pub per_character_short: Vec<bool>,
     pub per_radius: Vec<RadiusValueDto>,
     pub grid: Vec<EffortCellDto>,
     pub scan_first: Vec<ScanFirstDto>,
     /// ISK/month without the scenario's systems-per-character limit; null
     /// when it has none.
     pub without_system_limit: Option<String>,
+    #[serde(default)]
+    pub without_system_limit_short: bool,
 }
 
 fn rates(catalogue: &Catalogue, rates: impl IntoIterator<Item = (i64, f64)>) -> Vec<RateDto> {
@@ -423,7 +470,34 @@ fn plan_dto(
             cross_character: flow.cross_character,
         })
         .collect();
+    let targets = plan
+        .targets
+        .iter()
+        .map(|target| {
+            let (outcome, reason) = match target.outcome {
+                TargetOutcome::Met => (PlanTargetOutcomeDto::Met, None),
+                TargetOutcome::Short => (PlanTargetOutcomeDto::Short, None),
+                TargetOutcome::Unreachable(reason) => (
+                    PlanTargetOutcomeDto::Unreachable,
+                    Some(out_of_reach_reason(catalogue, &reason)),
+                ),
+            };
+            PlanTargetDto {
+                type_id: target.type_id,
+                name: catalogue.name(target.type_id),
+                tier: catalogue.catalogue.tier(target.type_id).unwrap_or(0),
+                wanted_per_week: fmt_f64(target.wanted_per_hour * HOURS_PER_WEEK, 2),
+                explicit: target.explicit,
+                made_per_week: fmt_f64(target.made_per_hour * HOURS_PER_WEEK, 2),
+                isk_per_month: fmt_f64(target.isk_per_month, 2),
+                unpriced: target.unpriced,
+                outcome,
+                reason,
+            }
+        })
+        .collect();
     PlanDto {
+        targets,
         isk_per_month: fmt_f64(plan.isk_per_month, 2),
         sales_per_month: fmt_f64(plan.sales_per_month, 2),
         purchases_per_month: fmt_f64(plan.purchases_per_month, 2),
@@ -462,9 +536,11 @@ fn what_ifs_dto(catalogue: &Catalogue, area: &Neighbourhood, what_ifs: WhatIfs) 
         per_radius: what_ifs
             .per_radius
             .iter()
-            .map(|(jumps, isk)| RadiusValueDto {
+            .zip(&what_ifs.per_radius_short)
+            .map(|((jumps, isk), short)| RadiusValueDto {
                 jumps: *jumps,
                 isk_per_month: fmt_f64(*isk, 2),
+                short: *short,
             })
             .collect(),
         grid: what_ifs
@@ -475,8 +551,11 @@ fn what_ifs_dto(catalogue: &Catalogue, area: &Neighbourhood, what_ifs: WhatIfs) 
                 haul_days: cell.haul_days,
                 isk_per_month: fmt_f64(cell.isk_per_month, 2),
                 logins_per_week: fmt_f64(cell.logins_per_week, 2),
+                short: cell.short,
             })
             .collect(),
+        per_character_short: what_ifs.per_character_short.clone(),
+        without_system_limit_short: what_ifs.without_system_limit_short,
         without_system_limit: what_ifs.without_system_limit.map(|isk| fmt_f64(isk, 2)),
         scan_first: what_ifs
             .scan_first
@@ -488,6 +567,7 @@ fn what_ifs_dto(catalogue: &Catalogue, area: &Neighbourhood, what_ifs: WhatIfs) 
                 resource_name: catalogue.name(entry.resource_type_id),
                 source: entry.source.into(),
                 isk_per_month: fmt_f64(entry.isk_per_month, 2),
+                decides_target: entry.decides_target,
             })
             .collect(),
     }
@@ -510,17 +590,6 @@ impl PiPlannerService {
             prices,
             price_observed_at,
         } = self.prepare(workspace_id, scope, &request).await?;
-        // The solver only knows one target, with no amount, so far.
-        if scenario.targets.len() > 1
-            || scenario
-                .targets
-                .iter()
-                .any(|target| target.units_per_hour.is_some())
-        {
-            return Err(invalid(
-                "a plan can only be made for one product, without an amount",
-            ));
-        }
         let available_colonies = scenario.available_colonies();
         let radius = request.radius;
         let work = tokio::task::spawn_blocking(move || {
@@ -581,7 +650,8 @@ impl PiPlannerService {
     }
 }
 
-/// Every product the plan sells or buys, for market coverage.
+/// Every product the plan sells or buys and every target, for market
+/// coverage: a target without a price is worth nothing until it is covered.
 #[must_use]
 pub fn traded_types(solution: &PlannerSolutionDto) -> Vec<NamedTypeDto> {
     solution
@@ -593,5 +663,9 @@ pub fn traded_types(solution: &PlannerSolutionDto) -> Vec<NamedTypeDto> {
             type_id: flow.type_id,
             name: flow.name.clone(),
         })
+        .chain(solution.plan.targets.iter().map(|target| NamedTypeDto {
+            type_id: target.type_id,
+            name: target.name.clone(),
+        }))
         .collect()
 }

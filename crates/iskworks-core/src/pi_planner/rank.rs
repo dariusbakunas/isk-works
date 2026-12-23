@@ -126,14 +126,17 @@ pub struct Prices {
 impl Prices {
     /// The sale prices kept only for `targets`. What goes into them is not
     /// sold: where an intermediate out-earns the product, a plan allowed to
-    /// sell it would never build the product at all.
+    /// sell it would never build the product at all. A target nobody buys
+    /// sells for nothing, so it can still be planned.
     #[must_use]
     pub fn for_targets(&self, targets: &[PlannerTarget]) -> Self {
         Self {
             best_buy: targets
                 .iter()
-                .filter_map(|target| self.best_buy.get_key_value(&target.type_id))
-                .map(|(type_id, price)| (*type_id, *price))
+                .map(|target| {
+                    let price = self.best_buy.get(&target.type_id).copied();
+                    (target.type_id, price.unwrap_or(0.0))
+                })
                 .collect(),
             best_sell: self.best_sell.clone(),
         }

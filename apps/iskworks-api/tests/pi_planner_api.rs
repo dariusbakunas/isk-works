@@ -1134,3 +1134,126 @@ async fn targets_are_validated() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{targets}: {body}");
     }
 }
+
+#[tokio::test]
+async fn solve_reports_every_target() {
+    let harness = harness(true);
+    let mut request = making(json!([
+        { "typeId": MECHANICAL_PARTS, "unitsPerWeek": "100" },
+        { "typeId": TOXIC_METALS },
+        { "typeId": ROBOTICS, "unitsPerWeek": "1000000" },
+    ]));
+    request["estimateUnscanned"] = json!(true);
+    let (status, body) = send(
+        &harness.app,
+        with_json("POST", "/api/planetary/planner/solve", &request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let targets = body["plan"]["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    assert_eq!(targets[0]["typeId"], MECHANICAL_PARTS);
+    assert_eq!(targets[0]["wantedPerWeek"], "100");
+    assert_eq!(targets[0]["explicit"], true);
+    // One factory: 40 an hour.
+    assert_eq!(targets[1]["wantedPerWeek"], "6720");
+    assert_eq!(targets[1]["explicit"], false);
+    assert_eq!(targets[2]["name"], "Robotics");
+    assert_eq!(targets[2]["outcome"], "short");
+    assert_eq!(targets[2]["reason"], Value::Null);
+    assert_eq!(targets[2]["unpriced"], false);
+    let what_ifs = &body["whatIfs"];
+    assert_eq!(what_ifs["perCharacterShort"], json!([true]));
+    assert!(what_ifs["grid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|cell| cell["short"] == true));
+}
+
+#[tokio::test]
+async fn solve_says_why_a_target_is_unreachable() {
+    let harness = harness(true);
+    let request = making(json!([{ "typeId": TOXIC_METALS }]));
+    let (status, body) = send(
+        &harness.app,
+        with_json("POST", "/api/planetary/planner/solve", &request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["plan"]["colonies"], json!([]));
+    let target = &body["plan"]["targets"][0];
+    assert_eq!(target["outcome"], "unreachable");
+    assert_eq!(target["reason"]["kind"], "notScanned");
+    assert_eq!(target["reason"]["name"], "Heavy Metals");
+}
+
+#[tokio::test]
+async fn a_plan_saved_before_targets_were_reported_opens_and_saves_again() {
+    let harness = harness(true);
+    let mut body = save_body(&harness, "Before targets").await;
+    let object = |value: &mut Value, key: &str| {
+        value.as_object_mut().unwrap().remove(key).unwrap();
+    };
+    object(&mut body["solution"]["plan"], "targets");
+    let what_ifs = &mut body["solution"]["whatIfs"];
+    object(what_ifs, "perCharacterShort");
+    object(what_ifs, "withoutSystemLimitShort");
+    for list in ["perRadius", "grid"] {
+        for entry in what_ifs[list].as_array_mut().unwrap() {
+            object(entry, "short");
+        }
+    }
+    for entry in what_ifs["scanFirst"].as_array_mut().unwrap() {
+        object(entry, "decidesTarget");
+    }
+    body["scenario"]["targetTypeId"] = json!(ROBOTICS);
+    let mut reopened = body.clone();
+    for _ in 0..2 {
+        let (status, saved) = send(
+            &harness.app,
+            with_json("POST", "/api/planetary/plans", &reopened),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{saved}");
+        let id = saved["id"].as_str().unwrap();
+        let (status, plan) = send(&harness.app, get(&format!("/api/planetary/plans/{id}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(plan["solution"], body["solution"]);
+        reopened["solution"] = plan["solution"].clone();
+        reopened["scenario"] = plan["scenario"].clone();
+        reopened["name"] = json!("Again");
+    }
+}
+
+#[tokio::test]
+async fn a_solved_plan_with_targets_can_be_saved() {
+    let harness = harness(true);
+    let reading = json!([
+        { "planetId": LAVA_I, "resourceTypeId": HEAVY_METALS, "densityPct": "60" },
+    ]);
+    let (status, _) = send(
+        &harness.app,
+        with_json("PUT", "/api/planetary/planner/densities", &reading),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mut request = making(json!([{ "typeId": TOXIC_METALS }, { "typeId": ROBOTICS }]));
+    let (status, solution) = send(
+        &harness.app,
+        with_json("POST", "/api/planetary/planner/solve", &request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{solution}");
+    // One is made; the other is saved with its reason.
+    assert_eq!(solution["plan"]["targets"][0]["outcome"], "met");
+    assert_eq!(solution["plan"]["targets"][1]["outcome"], "unreachable");
+    request["characterNames"] = json!(["Valka"]);
+    let body = json!({ "name": "Targets", "scenario": request, "solution": solution });
+    let (status, saved) = send(
+        &harness.app,
+        with_json("POST", "/api/planetary/plans", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+}

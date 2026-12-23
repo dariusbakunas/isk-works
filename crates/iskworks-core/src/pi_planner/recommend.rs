@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::catalogue::PiCatalogue;
 use super::rank::{customs_rate, CandidatePlanet, OutOfReach, RankScenario};
+use super::reach::Reach;
 use super::yields::{resolve_yield, YieldEstimate, HEAD_VALUE_PER_DENSITY_PCT};
 
 /// Planets listed per raw resource, per factory list, and to scan first.
@@ -266,43 +267,6 @@ fn scan_first(needed: &[i64], candidates: &[Candidate<'_>], program_hours: f64) 
     scans
 }
 
-/// Why nothing in range can make `target`, if so. An input the scenario may
-/// buy never stands in the way; whether the market has it isn't known here.
-fn unreachable(
-    catalogue: &PiCatalogue,
-    scenario: &RankScenario,
-    target: i64,
-    candidates: &[Candidate<'_>],
-) -> Option<OutOfReach> {
-    let recipe = catalogue.recipe(target)?;
-    for (input, _) in &recipe.inputs {
-        let raw = catalogue.tier(*input) == Some(0);
-        let picked = scenario
-            .targets
-            .iter()
-            .any(|target| target.type_id == *input);
-        let reason = if raw {
-            let found = candidates
-                .iter()
-                .any(|candidate| candidate.resources.contains(input));
-            (!found).then_some(OutOfReach::MissingResource { type_id: *input })
-        } else if scenario.buy_intermediates && !picked {
-            None
-        } else {
-            unreachable(catalogue, scenario, *input, candidates)
-        };
-        if reason.is_some() {
-            return reason;
-        }
-    }
-    // A P1 is refined where its resource is extracted.
-    let hosted = recipe.tier < 2
-        || candidates
-            .iter()
-            .any(|candidate| hosts(catalogue, candidate.planet, target));
-    (!hosted).then_some(OutOfReach::NoFactoryPlanet)
-}
-
 /// The planets in range to use for the scenario's targets.
 ///
 /// Unscanned planets are listed whether or not the scenario estimates them:
@@ -362,16 +326,34 @@ pub fn recommend(
         let outputs = outputs.into_iter().collect::<Vec<_>>();
         factory_planets(catalogue, scenario, &candidates, &outputs)
     };
+    // Whether the market has a bought input isn't known here.
+    let reach = Reach {
+        catalogue,
+        picked: scenario
+            .targets
+            .iter()
+            .map(|target| target.type_id)
+            .collect(),
+        resource: &|resource| {
+            let found = candidates
+                .iter()
+                .any(|candidate| candidate.resources.contains(&resource));
+            (!found).then_some(OutOfReach::MissingResource { type_id: resource })
+        },
+        hosts: &|recipe| {
+            candidates
+                .iter()
+                .any(|candidate| hosts(catalogue, candidate.planet, recipe.output_type_id))
+        },
+        buyable: &|_| scenario.buy_intermediates,
+    };
     Recommendations {
         factories: factories(lower),
         high_tech_factories: factories(high_tech),
         scan_first: scan_first(&needed, &candidates, program_hours),
         unreachable: chains
             .iter()
-            .filter_map(|(target, _)| {
-                unreachable(catalogue, scenario, *target, &candidates)
-                    .map(|reason| (*target, reason))
-            })
+            .filter_map(|(target, _)| reach.blocked(*target).map(|reason| (*target, reason)))
             .collect(),
         resources: needed
             .into_iter()

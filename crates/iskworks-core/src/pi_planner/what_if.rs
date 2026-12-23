@@ -7,7 +7,7 @@ use std::thread;
 use super::catalogue::PiCatalogue;
 use super::effort::EffortSettings;
 use super::rank::{CandidatePlanet, Prices, RankScenario};
-use super::solve::{solve, PiPlan};
+use super::solve::{solve_like, PiPlan};
 use super::yields::{DensityEntry, YieldSource, HEAD_VALUE_PER_DENSITY_PCT};
 
 /// The profit vs effort grid's reset and haul intervals, in days.
@@ -27,6 +27,8 @@ pub struct EffortCell {
     pub isk_per_month: f64,
     /// Averaged across characters.
     pub logins_per_week: f64,
+    /// Some target isn't met.
+    pub short: bool,
 }
 
 /// One reading worth scanning or checking.
@@ -39,24 +41,33 @@ pub struct ScanFirst {
     /// readings, at its default density. Entered: what a reading
     /// `SENSITIVITY_POINTS` lower costs.
     pub isk_per_month: f64,
+    /// Whether a target is met hangs on it.
+    pub decides_target: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WhatIfs {
     /// ISK/month with the first 1..=N characters.
     pub per_character: Vec<f64>,
+    /// Whether each of those plans misses a target.
+    pub per_character_short: Vec<bool>,
     /// ISK/month at each radius from 0 up to the scenario's, in jumps.
     pub per_radius: Vec<(u8, f64)>,
+    pub per_radius_short: Vec<bool>,
     pub grid: Vec<EffortCell>,
-    /// Unscanned readings first, then entered ones; most ISK first.
+    /// Readings that decide a target first, then unscanned ones, then
+    /// entered ones; most ISK first.
     pub scan_first: Vec<ScanFirst>,
     /// ISK/month without the scenario's systems-per-character limit; `None`
     /// when it has none.
     pub without_system_limit: Option<f64>,
+    pub without_system_limit_short: bool,
 }
 
-/// Runs every job on a few threads; `None` where a solve failed.
+/// Runs every job on a few threads, looking for targets as `plan` did; `None`
+/// where a solve failed.
 fn solve_all(
+    plan: &PiPlan,
     catalogue: &PiCatalogue,
     prices: &Prices,
     jobs: Vec<(RankScenario, Vec<CandidatePlanet>)>,
@@ -72,7 +83,9 @@ fn solve_all(
                 scope.spawn(move || {
                     batch
                         .iter()
-                        .map(|(scenario, planets)| solve(catalogue, scenario, planets, prices).ok())
+                        .map(|(scenario, planets)| {
+                            solve_like(plan, catalogue, scenario, planets, prices).ok()
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -127,6 +140,15 @@ fn with_reading(
             planet
         })
         .collect()
+}
+
+/// Misses a target; a failed solve misses them all.
+fn short(scenario: &RankScenario, plan: Option<&PiPlan>) -> bool {
+    !scenario.targets.is_empty() && plan.is_none_or(PiPlan::falls_short)
+}
+
+fn met(plan: Option<&PiPlan>) -> usize {
+    plan.map_or(0, PiPlan::targets_met)
 }
 
 fn isk(plan: Option<&PiPlan>) -> f64 {
@@ -204,15 +226,20 @@ pub fn what_ifs(
         jobs.push((unlimited, planets.to_vec()));
     }
 
-    let mut results = solve_all(catalogue, prices, jobs).into_iter();
-    let mut per_character = (1..characters)
-        .map(|_| isk(results.next().flatten().as_ref()))
-        .collect::<Vec<_>>();
-    per_character.push(plan.isk_per_month);
-    let mut per_radius = (0..radius)
-        .map(|jumps| (jumps, isk(results.next().flatten().as_ref())))
-        .collect::<Vec<_>>();
-    per_radius.push((radius, plan.isk_per_month));
+    let mut results = solve_all(plan, catalogue, prices, jobs).into_iter();
+    let figure = |solved: Option<PiPlan>| (isk(solved.as_ref()), short(scenario, solved.as_ref()));
+    let own = (plan.isk_per_month, plan.falls_short());
+    let (per_character, per_character_short) = (1..characters)
+        .map(|_| figure(results.next().flatten()))
+        .chain(std::iter::once(own))
+        .unzip();
+    let (per_radius, per_radius_short) = (0..radius)
+        .map(|jumps| (jumps, figure(results.next().flatten())))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(std::iter::once((radius, own)))
+        .map(|(jumps, (isk, short))| ((jumps, isk), short))
+        .unzip();
     let mut grid = Vec::new();
     for reset_days in GRID_RESET_DAYS {
         for haul_days in GRID_HAUL_DAYS {
@@ -226,22 +253,27 @@ pub fn what_ifs(
                 haul_days,
                 isk_per_month: isk(solved.as_ref()),
                 logins_per_week: logins,
+                short: short(scenario, solved.as_ref()),
             });
         }
     }
     let mut scan_first = entered
         .iter()
-        .map(|input| ScanFirst {
-            planet_id: input.planet_id,
-            resource_type_id: input.resource_type_id,
-            source: input.source,
-            isk_per_month: (plan.isk_per_month - isk(results.next().flatten().as_ref())).max(0.0),
+        .map(|input| {
+            let lower = results.next().flatten();
+            ScanFirst {
+                planet_id: input.planet_id,
+                resource_type_id: input.resource_type_id,
+                source: input.source,
+                isk_per_month: (plan.isk_per_month - isk(lower.as_ref())).max(0.0),
+                decides_target: met(lower.as_ref()) < plan.targets_met(),
+            }
         })
         .collect::<Vec<_>>();
     let other = results.next().flatten();
-    let without_system_limit = scenario
+    let unlimited = scenario
         .max_systems_per_character
-        .map(|_| isk(results.next().flatten().as_ref()));
+        .map(|_| figure(results.next().flatten()));
     let (estimated, base) = if scenario.estimate_unscanned {
         (Some(plan), other.as_ref())
     } else {
@@ -267,22 +299,24 @@ pub fn what_ifs(
                 (entered_only.clone(), planets)
             })
             .collect();
-        let base = isk(base);
+        let (base, base_met) = (isk(base), met(base));
         scan_first.extend(
             unscanned
                 .iter()
-                .zip(solve_all(catalogue, prices, alone))
+                .zip(solve_all(plan, catalogue, prices, alone))
                 .map(|(input, solved)| ScanFirst {
                     planet_id: input.planet_id,
                     resource_type_id: input.resource_type_id,
                     source: input.source,
                     isk_per_month: (isk(solved.as_ref()) - base).max(0.0),
+                    decides_target: met(solved.as_ref()) > base_met,
                 }),
         );
     }
     scan_first.sort_by(|a, b| {
-        (b.source == YieldSource::Default)
-            .cmp(&(a.source == YieldSource::Default))
+        b.decides_target
+            .cmp(&a.decides_target)
+            .then((b.source == YieldSource::Default).cmp(&(a.source == YieldSource::Default)))
             .then(b.isk_per_month.total_cmp(&a.isk_per_month))
             .then(a.planet_id.cmp(&b.planet_id))
             .then(a.resource_type_id.cmp(&b.resource_type_id))
@@ -291,10 +325,13 @@ pub fn what_ifs(
 
     WhatIfs {
         per_character,
+        per_character_short,
         per_radius,
+        per_radius_short,
         grid,
         scan_first,
-        without_system_limit,
+        without_system_limit: unlimited.map(|(isk, _)| isk),
+        without_system_limit_short: unlimited.is_some_and(|(_, short)| short),
     }
 }
 

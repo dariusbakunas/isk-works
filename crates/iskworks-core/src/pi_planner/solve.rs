@@ -20,17 +20,24 @@
 //! draws, and prices every transfer at its own planet's tax. When the whole
 //! factories don't all fit, the plan is solved again with less room.
 //!
+//! With targets, only they are sold, and the objective adds a reward for the
+//! share of each amount made that outweighs any ISK a plan gives up for it.
+//! A reward rather than a minimum: amounts beyond reach then give the closest
+//! plan instead of an infeasible one, and doing nothing is still worth 0.
+//!
 //! A factory colony's imports wait on its launchpad alone, so what it brings
 //! in between visits is capped at a launchpad load; storage facilities hold
 //! output only (see [`super::effort`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::thread;
 
 use good_lp::{default_solver, variable, Expression, ProblemVariables, SolverModel, Variable};
 
 use super::capacity::{ColonyBudget, ColonyLayout};
 use super::catalogue::{decimal_f64, PiCatalogue, Recipe};
+use super::chain::expand;
 use super::effort::{
     buffers, effort, storage_needed, ColonyVisit, Effort, LAUNCHPAD_M3, SKYHOOK_M3,
 };
@@ -41,8 +48,10 @@ use super::rank::{
 use super::yields::resolve_yield;
 
 mod bnb;
+mod picks;
 
 use bnb::branch_and_bound;
+pub use picks::{PlannedTarget, TargetOutcome};
 
 /// Extraction planets kept per raw resource and group, best output first.
 const EXTRACTION_CANDIDATES: usize = 5;
@@ -129,9 +138,26 @@ pub struct PiPlan {
     /// The handout had to put a character in more systems than the
     /// scenario's limit allows.
     pub systems_over_limit: bool,
+    /// How each of the scenario's targets came out, in its order.
+    pub targets: Vec<PlannedTarget>,
+    /// The search that found it, which its what-ifs repeat.
+    pub(super) attempt: Attempt,
 }
 
 impl PiPlan {
+    /// Some target isn't met.
+    #[must_use]
+    pub fn falls_short(&self) -> bool {
+        self.targets_met() < self.targets.len()
+    }
+
+    pub(super) fn targets_met(&self) -> usize {
+        self.targets
+            .iter()
+            .filter(|target| target.outcome == TargetOutcome::Met)
+            .count()
+    }
+
     #[must_use]
     pub fn colonies_used(&self) -> u32 {
         self.colonies.len() as u32
@@ -255,9 +281,11 @@ fn extraction_patterns(
     scenario: &RankScenario,
     planets: &[CandidatePlanet],
     groups: &[Group],
+    used: &dyn Fn(i64) -> bool,
 ) -> Vec<ExtractionPattern> {
     let program_hours = f64::from(scenario.effort.reset_days.max(1)) * 24.0;
-    let p1s = p1_by_resource(catalogue);
+    let mut p1s = p1_by_resource(catalogue);
+    p1s.retain(|_, p1| used(*p1));
     let mut patterns = Vec::new();
     for (group_index, group) in groups.iter().enumerate() {
         let mut singles: BTreeMap<i64, Vec<ExtractionPattern>> = BTreeMap::new();
@@ -502,6 +530,15 @@ struct Model<'a> {
     costs: BTreeMap<i64, (f64, f64)>,
     storage_cost: (f64, f64),
     traded: BTreeSet<i64>,
+    /// The products to make and the least to sell of each per hour. Empty
+    /// plans the best mix.
+    targets: Vec<(i64, f64)>,
+    /// ISK per hour for meeting every target; 0 leaves them out.
+    reward: f64,
+    /// Off, plans only for the targets, whatever they cost.
+    counts_isk: bool,
+    /// Share of the factory colonies' room the search may fill.
+    room: f64,
 }
 
 /// One LP relaxation: whole counts (patterns, sites, stations, then factory
@@ -570,11 +607,24 @@ impl<'a> Model<'a> {
         prices: &'a Prices,
     ) -> Self {
         let groups = groups(scenario);
+        let targets = scenario
+            .targets
+            .iter()
+            .map(|target| (target.type_id, picks::wanted(catalogue, target)))
+            .collect::<Vec<_>>();
+        // Only the targets are sold, so nothing outside their chains has a
+        // use.
+        let chains = targets
+            .iter()
+            .filter_map(|(target, wanted)| expand(catalogue, *target, *wanted))
+            .flat_map(|chain| chain.per_hour.into_keys())
+            .collect::<BTreeSet<_>>();
+        let used = |type_id: i64| targets.is_empty() || chains.contains(&type_id);
         let upper = catalogue
             .recipes()
-            .filter(|recipe| recipe.tier >= 2)
+            .filter(|recipe| recipe.tier >= 2 && used(recipe.output_type_id))
             .collect::<Vec<_>>();
-        let patterns = extraction_patterns(catalogue, scenario, planets, &groups);
+        let patterns = extraction_patterns(catalogue, scenario, planets, &groups, &used);
         let sites = factory_sites(catalogue, scenario, planets, &groups, &upper);
         let costs: BTreeMap<i64, (f64, f64)> = upper
             .iter()
@@ -590,6 +640,7 @@ impl<'a> Model<'a> {
         let traded = catalogue
             .recipes()
             .map(|recipe| recipe.output_type_id)
+            .filter(|type_id| used(*type_id))
             .collect::<BTreeSet<_>>();
         let storage_cost = storage_cost(&sites);
         let stations = if scenario.max_systems_per_character.is_some() {
@@ -617,6 +668,10 @@ impl<'a> Model<'a> {
             costs,
             storage_cost,
             traded,
+            targets,
+            reward: 0.0,
+            counts_isk: true,
+            room: 1.0,
         }
     }
 
@@ -719,7 +774,12 @@ impl<'a> Model<'a> {
             costs,
             storage_cost,
             traded,
+            targets,
+            reward,
+            counts_isk,
+            room: allowed,
         } = self;
+        let share = share * allowed;
         let mut vars = ProblemVariables::new();
         let mut bound = bounds.iter();
         let mut count_var = |vars: &mut ProblemVariables| {
@@ -756,11 +816,18 @@ impl<'a> Model<'a> {
                 .iter()
                 .filter(|type_id| catalogue.tier(**type_id).is_some_and(|tier| tier <= 3))
                 .filter(|type_id| prices.best_sell.contains_key(type_id))
+                .filter(|type_id| !targets.iter().any(|(target, _)| target == *type_id))
                 .map(|type_id| (*type_id, vars.add(variable().min(0))))
                 .collect()
         } else {
             BTreeMap::new()
         };
+        // The share of each target made, and the smallest of them.
+        let shares: Vec<Variable> = targets
+            .iter()
+            .map(|_| vars.add(variable().min(0).max(1)))
+            .collect();
+        let least = vars.add(variable().min(0).max(1));
         // The solver numbers variables in the order added above: the whole
         // counts, then each group of flows.
         let counts = x.len() + y.len() + z.len() + 1;
@@ -810,6 +877,18 @@ impl<'a> Model<'a> {
                 .sum::<f64>();
             objective -= per_unit_tax * made[&recipe.output_type_id];
         }
+        if !counts_isk {
+            objective = Expression::from(0.0);
+        }
+        if *reward > 0.0 {
+            // As `picks::served` scores a finished plan.
+            let count = targets.len() as f64;
+            let each = reward / ((picks::EVENNESS + 1.0) * count);
+            objective += each * picks::EVENNESS * count * least;
+            for share in &shares {
+                objective += each * *share;
+            }
+        }
         // Stationed characters cost like colonies, so none sit idle.
         for var in x
             .iter()
@@ -822,6 +901,10 @@ impl<'a> Model<'a> {
 
         let mut problem = vars.maximise(objective).using(default_solver);
 
+        for ((type_id, wanted), made) in targets.iter().zip(&shares) {
+            problem = problem.with((*wanted * *made - sold[type_id]).leq(0.0));
+            problem = problem.with((least - *made).leq(0.0));
+        }
         for (type_id, cap) in caps {
             if let Some(var) = made.get(type_id) {
                 problem = problem.with(Expression::from(*var).leq(*cap));
@@ -1012,6 +1095,89 @@ impl<'a> Model<'a> {
         })
     }
 
+    /// ISK per hour the reward adds to a plan that sells this much.
+    fn reward_for(&self, sold: &BTreeMap<i64, f64>) -> f64 {
+        if self.targets.is_empty() {
+            return 0.0;
+        }
+        let shares = self
+            .targets
+            .iter()
+            .map(|(type_id, wanted)| (sold.get(type_id).copied().unwrap_or(0.0) / wanted).min(1.0))
+            .collect::<Vec<_>>();
+        self.reward * picks::served(&shares)
+    }
+
+    /// Planning for the targets alone, nothing beats selling this much.
+    fn is_done(&self, sold: &BTreeMap<i64, f64>) -> bool {
+        !self.counts_isk && self.reward_for(sold) >= self.reward * (1.0 - 1e-9)
+    }
+
+    /// A reward no plan gives up for ISK: twice what the characters could
+    /// earn without it plus what the targets cost to make, for every point
+    /// `picks::served` divides by.
+    fn sized_reward(&self) -> f64 {
+        let earned = self
+            .relax(&self.bounds())
+            .map_or(0.0, |relaxed| relaxed.objective.max(0.0));
+        let rate = self.scenario.default_customs_rate;
+        let cost = self
+            .targets
+            .iter()
+            .filter_map(|(target, wanted)| expand(self.catalogue, *target, *wanted))
+            .flat_map(|chain| {
+                let product = chain.product;
+                chain
+                    .per_hour
+                    .into_iter()
+                    .map(move |(type_id, units)| (type_id, units, type_id == product))
+            })
+            .filter(|(type_id, _, _)| self.catalogue.tier(*type_id) != Some(0))
+            .map(|(type_id, units, is_target)| {
+                let mut each = self.catalogue.export_tax(type_id, rate);
+                if !is_target {
+                    each += self.catalogue.import_tax(type_id, rate);
+                    if self.scenario.buy_intermediates {
+                        each += self.prices.best_sell.get(&type_id).copied().unwrap_or(0.0);
+                    }
+                }
+                each * units
+            })
+            .sum::<f64>();
+        let points = (picks::EVENNESS + 1.0) * self.targets.len() as f64;
+        2.0 * (earned + cost).max(1.0) * points
+    }
+
+    /// The best plan for the targets, looked for as `attempt` says.
+    fn search_targets(&mut self, attempt: Attempt) -> Result<Relaxed, SolveError> {
+        self.reward = self.sized_reward();
+        self.room = attempt.room;
+        let mut best = if attempt.targets_first {
+            // Plan for the targets alone, then look for one that earns more.
+            self.counts_isk = false;
+            let mut start = branch_and_bound(self)?;
+            self.counts_isk = true;
+            start.objective = self.objective(
+                &start.counts,
+                &start.extracted,
+                &start.made,
+                &start.sold,
+                &start.bought,
+            );
+            bnb::search(self, self.bounds(), Some(start))?
+        } else {
+            branch_and_bound(self)?
+        };
+        self.room = 1.0;
+        if attempt.room < 1.0 && best.objective > 0.0 {
+            // The colonies are chosen; let them fill the room held back.
+            if let Some(filled) = self.shrunk(&best.counts, 1.0) {
+                best = filled;
+            }
+        }
+        Ok(best)
+    }
+
     /// The objective at these values, recomputed so it doesn't depend on the
     /// solver's own rounding.
     fn objective(
@@ -1056,7 +1222,8 @@ impl<'a> Model<'a> {
                 .sum::<f64>();
             total -= per_unit_tax * units;
         }
-        total - COLONY_PENALTY * counts.iter().sum::<f64>()
+        let isk = if self.counts_isk { total } else { 0.0 };
+        isk + self.reward_for(sold) - COLONY_PENALTY * counts.iter().sum::<f64>()
     }
 }
 
@@ -1080,7 +1247,48 @@ const CAP_STEPS: u32 = 8;
 /// the plan that buys nothing.
 const BUYING_SHORTFALL: f64 = 0.9;
 
-/// Solves the scenario. A plan with no colonies means nothing pays.
+/// One way to look for a plan with targets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Attempt {
+    /// Share of the factory colonies' room the search may fill; what is held
+    /// back makes up for rounding to whole factories.
+    room: f64,
+    /// Start from the best plan for the targets alone.
+    targets_first: bool,
+}
+
+impl Attempt {
+    pub(super) const FIRST: Self = Self {
+        room: 1.0,
+        targets_first: false,
+    };
+
+    const fn targets_first(room: f64) -> Self {
+        Self {
+            room,
+            targets_first: true,
+        }
+    }
+}
+
+/// The search stops at a node limit and can miss a plan that meets every
+/// target, and rounding many recipes to whole factories can take more room
+/// than the relaxation counts on. How much varies with the targets, so a plan
+/// that falls short is looked for again with each of these.
+const RETRIES: [Attempt; 6] = [
+    Attempt::targets_first(1.0),
+    Attempt::targets_first(0.9),
+    Attempt::targets_first(0.85),
+    Attempt::targets_first(0.8),
+    Attempt::targets_first(0.7),
+    Attempt::targets_first(0.6),
+];
+/// Close enough to the most the relaxation can make of the targets to stop
+/// looking.
+const NEAR_REACH: f64 = 0.97;
+
+/// Solves the scenario. Without targets, a plan with no colonies means
+/// nothing pays; with them, that none can be made.
 ///
 /// The relaxation pools the factory colonies, so it counts no customs tax on
 /// what one colony makes for another. Bought goods worked up on thin margins
@@ -1093,18 +1301,26 @@ pub fn solve(
     planets: &[CandidatePlanet],
     prices: &Prices,
 ) -> Result<PiPlan, SolveError> {
-    let (plan, promised) = solve_once(catalogue, scenario, planets, prices)?;
-    if !scenario.buy_intermediates
-        || !scenario.targets.is_empty()
-        || plan.isk_per_month >= promised * BUYING_SHORTFALL
-    {
+    if !scenario.targets.is_empty() {
+        return solve_targets(
+            catalogue,
+            scenario,
+            planets,
+            prices,
+            Attempt::FIRST,
+            &RETRIES,
+        );
+    }
+    let Solved { plan, promised, .. } =
+        solve_once(catalogue, scenario, planets, prices, Attempt::FIRST)?;
+    if !scenario.buy_intermediates || plan.isk_per_month >= promised * BUYING_SHORTFALL {
         return Ok(plan);
     }
     let frugal = RankScenario {
         buy_intermediates: false,
         ..scenario.clone()
     };
-    let (unbought, _) = solve_once(catalogue, &frugal, planets, prices)?;
+    let unbought = solve_once(catalogue, &frugal, planets, prices, Attempt::FIRST)?.plan;
     Ok(if unbought.isk_per_month > plan.isk_per_month {
         unbought
     } else {
@@ -1112,13 +1328,132 @@ pub fn solve(
     })
 }
 
-/// One solve, and the ISK/month its relaxation promised.
+/// [`solve`] looking for its targets the way `plan` was found, so the two
+/// compare.
+pub(super) fn solve_like(
+    plan: &PiPlan,
+    catalogue: &PiCatalogue,
+    scenario: &RankScenario,
+    planets: &[CandidatePlanet],
+    prices: &Prices,
+) -> Result<PiPlan, SolveError> {
+    if scenario.targets.is_empty() {
+        solve(catalogue, scenario, planets, prices)
+    } else {
+        solve_targets(catalogue, scenario, planets, prices, plan.attempt, &[])
+    }
+}
+
+/// Plans the targets that can be made as `first` says. When that makes much
+/// less of them than there is to make, also tries `retries`, side by side,
+/// and keeps the best finished plan.
+fn solve_targets(
+    catalogue: &PiCatalogue,
+    scenario: &RankScenario,
+    planets: &[CandidatePlanet],
+    prices: &Prices,
+    first: Attempt,
+    retries: &[Attempt],
+) -> Result<PiPlan, SolveError> {
+    let blocked = picks::blocked(catalogue, scenario, planets, prices);
+    let within_reach = &RankScenario {
+        targets: scenario
+            .targets
+            .iter()
+            .zip(&blocked)
+            .filter(|(_, blocked)| blocked.is_none())
+            .map(|(target, _)| *target)
+            .collect(),
+        ..scenario.clone()
+    };
+    let shares = |plan: &PiPlan| {
+        picks::made(plan, &within_reach.targets)
+            .into_iter()
+            .zip(&within_reach.targets)
+            .map(|(made, target)| (made / picks::wanted(catalogue, target)).min(1.0))
+            .collect::<Vec<_>>()
+    };
+    let best = if within_reach.targets.is_empty() {
+        None
+    } else {
+        let Solved { plan, reward, .. } =
+            solve_once(catalogue, within_reach, planets, prices, first)?;
+        let made = shares(&plan);
+        let enough = retries.is_empty()
+            || made.iter().all(|share| *share >= picks::MET)
+            || picks::served(&made)
+                >= NEAR_REACH * most_served(catalogue, within_reach, planets, prices);
+        let retries = if enough { &[] } else { retries };
+        let again = thread::scope(|scope| {
+            let handles = retries
+                .iter()
+                .map(|attempt| {
+                    scope.spawn(|| solve_once(catalogue, within_reach, planets, prices, *attempt))
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok()?.ok())
+                .map(|solved| solved.plan)
+                .collect::<Vec<_>>()
+        });
+        let value = |plan: &PiPlan| {
+            plan.isk_per_month / HOURS_PER_MONTH + reward * picks::served(&shares(plan))
+        };
+        // The earliest of equals, so the same scenario gives the same plan.
+        Some(again.into_iter().fold(plan, |best, plan| {
+            if value(&plan) > value(&best) {
+                plan
+            } else {
+                best
+            }
+        }))
+    };
+    let mut plan = best.unwrap_or_else(|| {
+        build_plan(
+            catalogue,
+            scenario,
+            planets,
+            prices,
+            &groups(scenario),
+            PlanValues::default(),
+        )
+    });
+    plan.targets = picks::results(catalogue, scenario, prices, &blocked, &plan);
+    Ok(plan)
+}
+
+/// The most [`picks::served`] can come to with fractional colonies.
+fn most_served(
+    catalogue: &PiCatalogue,
+    scenario: &RankScenario,
+    planets: &[CandidatePlanet],
+    prices: &Prices,
+) -> f64 {
+    let prices = prices.for_targets(&scenario.targets);
+    let mut model = Model::new(catalogue, scenario, planets, &prices);
+    model.reward = model.sized_reward();
+    model.counts_isk = false;
+    model.relax(&model.bounds()).map_or(1.0, |relaxed| {
+        model.reward_for(&relaxed.sold) / model.reward
+    })
+}
+
+struct Solved {
+    plan: PiPlan,
+    /// ISK/month the relaxation promised, without the reward.
+    promised: f64,
+    reward: f64,
+}
+
+/// One solve.
 fn solve_once(
     catalogue: &PiCatalogue,
     scenario: &RankScenario,
     planets: &[CandidatePlanet],
     prices: &Prices,
-) -> Result<(PiPlan, f64), SolveError> {
+    attempt: Attempt,
+) -> Result<Solved, SolveError> {
     let targeted;
     let prices = if scenario.targets.is_empty() {
         prices
@@ -1126,8 +1461,14 @@ fn solve_once(
         targeted = prices.for_targets(&scenario.targets);
         &targeted
     };
-    let model = Model::new(catalogue, scenario, planets, prices);
-    let best = branch_and_bound(&model)?;
+    let mut model = Model::new(catalogue, scenario, planets, prices);
+    let best = if model.targets.is_empty() {
+        branch_and_bound(&model)?
+    } else {
+        model.search_targets(attempt)?
+    };
+    let model = model;
+    let reward = model.reward;
     if best.objective <= 0.0 {
         let plan = build_plan(
             catalogue,
@@ -1137,9 +1478,13 @@ fn solve_once(
             &model.groups,
             PlanValues::default(),
         );
-        return Ok((plan, 0.0));
+        return Ok(Solved {
+            plan,
+            promised: 0.0,
+            reward,
+        });
     }
-    let promised = best.objective * HOURS_PER_MONTH;
+    let promised = (best.objective - model.reward_for(&best.sold)) * HOURS_PER_MONTH;
     let count = |value: f64| value.round() as u32;
     let factories = |counts: &[f64]| {
         model
@@ -1220,7 +1565,7 @@ fn solve_once(
         };
     };
     let pattern_counts = &best.counts[..model.patterns.len()];
-    let plan = build_plan(
+    let mut plan = build_plan(
         catalogue,
         scenario,
         planets,
@@ -1242,7 +1587,12 @@ fn solve_once(
             bought: best.bought.clone(),
         },
     );
-    Ok((plan, promised))
+    plan.attempt = attempt;
+    Ok(Solved {
+        plan,
+        promised,
+        reward,
+    })
 }
 
 #[derive(Default)]
@@ -1906,6 +2256,8 @@ fn build_plan(
         shared_hotspots,
         systems_by_character,
         systems_over_limit,
+        targets: Vec::new(),
+        attempt: Attempt::FIRST,
     }
 }
 

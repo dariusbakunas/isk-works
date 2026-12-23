@@ -992,22 +992,19 @@ async fn products_are_every_recipe_by_tier_then_name() {
 }
 
 #[tokio::test]
-async fn a_plan_takes_one_target_without_an_amount_for_now() {
+async fn an_unreachable_target_still_gets_market_coverage() {
     let (service, _) = service(FakeSde::planner());
-    for targets in [
-        vec![target(ROBOTICS, None), target(WATER, None)],
-        vec![target(ROBOTICS, Some("100"))],
-    ] {
-        let mut request = scenario_request(0);
-        request.targets = targets;
-        assert!(matches!(
-            service.solve(workspace(), scope(), request).await,
-            Err(PiPlannerError::Store(StoreError::Validation(_)))
-        ));
-    }
+    // Nothing is scanned, so Robotics can't be planned.
     let mut request = scenario_request(0);
+    request.estimate_unscanned = false;
     request.targets = vec![target(ROBOTICS, None)];
-    service.solve(workspace(), scope(), request).await.unwrap();
+    let solution = service.solve(workspace(), scope(), request).await.unwrap();
+    assert!(solution.plan.flows.is_empty());
+    let covered = traded_types(&solution)
+        .into_iter()
+        .map(|entry| entry.type_id)
+        .collect::<Vec<_>>();
+    assert_eq!(covered, [ROBOTICS]);
 }
 
 #[tokio::test]
