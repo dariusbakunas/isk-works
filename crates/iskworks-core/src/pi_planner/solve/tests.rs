@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::super::effort::storage_needed;
 use super::super::effort::EffortSettings;
 use super::super::fixtures::*;
-use super::super::rank::{rank, PlannerCharacter};
+use super::super::rank::{rank, PlannerCharacter, PlannerTarget};
 use super::super::yields::YieldSource;
 use super::*;
 
@@ -28,7 +28,14 @@ fn scenario(characters: Vec<PlannerCharacter>) -> RankScenario {
         max_systems_per_character: None,
         exclusive_hotspots: false,
         estimate_unscanned: true,
-        target: None,
+        targets: Vec::new(),
+    }
+}
+
+fn any_amount(type_id: i64) -> PlannerTarget {
+    PlannerTarget {
+        type_id,
+        units_per_hour: None,
     }
 }
 
@@ -105,7 +112,7 @@ fn a_target_is_made_even_when_its_intermediates_would_sell_for_more() {
         (ROBOTICS, 90_000.0),
     ]);
     let targeted = RankScenario {
-        target: Some(ROBOTICS),
+        targets: vec![any_amount(ROBOTICS)],
         ..scenario(vec![character(5), character(5)])
     };
     let result = plan(&targeted, &q3hs5(), &dear_p1);
@@ -121,7 +128,7 @@ fn a_target_is_made_even_when_its_intermediates_would_sell_for_more() {
 #[test]
 fn a_target_sells_only_that_product() {
     let targeted = |product: i64| RankScenario {
-        target: Some(product),
+        targets: vec![any_amount(product)],
         ..scenario(vec![character(5), character(5)])
     };
     let market_types = |plan: &PiPlan| {

@@ -12,7 +12,7 @@ use iskworks_sde::PlanetPinKind;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    effort_dto, fmt_f64, ranked_input, Catalogue, EffortDto, NamedTypeDto, Neighbourhood,
+    effort_dto, fmt_f64, invalid, ranked_input, Catalogue, EffortDto, NamedTypeDto, Neighbourhood,
     PiPlannerError, PiPlannerService, PlannerScenarioDto, Prepared, RankedInputDto, YieldSourceDto,
 };
 
@@ -510,6 +510,17 @@ impl PiPlannerService {
             prices,
             price_observed_at,
         } = self.prepare(workspace_id, scope, &request).await?;
+        // The solver only knows one target, with no amount, so far.
+        if scenario.targets.len() > 1
+            || scenario
+                .targets
+                .iter()
+                .any(|target| target.units_per_hour.is_some())
+        {
+            return Err(invalid(
+                "a plan can only be made for one product, without an amount",
+            ));
+        }
         let available_colonies = scenario.available_colonies();
         let radius = request.radius;
         let work = tokio::task::spawn_blocking(move || {

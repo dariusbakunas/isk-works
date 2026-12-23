@@ -10,6 +10,7 @@ mod chain;
 mod effort;
 mod inputs;
 mod rank;
+mod recommend;
 mod saved_plans;
 mod solve;
 mod template;
@@ -34,8 +35,11 @@ pub use inputs::{
     StoredPlanetSettings,
 };
 pub use rank::{
-    rank, CandidatePlanet, OutOfReach, PlannerCharacter, Prices, RankScenario, RankedInput,
-    RankedProduct, Ranking,
+    rank, CandidatePlanet, OutOfReach, PlannerCharacter, PlannerTarget, Prices, RankScenario,
+    RankedInput, RankedProduct, Ranking,
+};
+pub use recommend::{
+    recommend, Recommendations, RecommendedFactory, RecommendedPlanet, ResourcePlanets, ScanPlanet,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use saved_plans::FakePiSavedPlans;

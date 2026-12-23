@@ -471,6 +471,7 @@ fn scenario_request(radius: u8) -> PlannerScenarioDto {
         max_systems_per_character: None,
         exclusive_hotspots: false,
         estimate_unscanned: true,
+        targets: Vec::new(),
         target_type_id: None,
         market: None,
     }
@@ -938,4 +939,96 @@ async fn a_plan_saved_before_command_centers_were_listed_gets_them_on_reading() 
         .await
         .unwrap();
     assert_eq!(ticked.solution, fresh);
+}
+
+fn target(type_id: i64, units_per_week: Option<&str>) -> PlannerTargetDto {
+    PlannerTargetDto {
+        type_id,
+        units_per_week: units_per_week.map(d),
+    }
+}
+
+#[test]
+fn targets_come_per_hour_and_an_older_single_target_still_reads() {
+    let catalogue = iskworks_core::pi_planner::fixtures::catalogue();
+    let read = |targets_asked: Vec<PlannerTargetDto>, single: Option<i64>| {
+        let mut request = scenario_request(0);
+        request.targets = targets_asked;
+        request.target_type_id = single;
+        targets(&request, &catalogue).unwrap()
+    };
+    let one = |type_id, units_per_hour| PlannerTarget {
+        type_id,
+        units_per_hour,
+    };
+    assert_eq!(
+        read(
+            vec![target(ROBOTICS, Some("336")), target(WATER, None)],
+            None
+        ),
+        [one(ROBOTICS, Some(2.0)), one(WATER, None)]
+    );
+    assert_eq!(read(Vec::new(), Some(ROBOTICS)), [one(ROBOTICS, None)]);
+    assert_eq!(
+        read(vec![target(WATER, None)], Some(ROBOTICS)),
+        [one(WATER, None)]
+    );
+    assert!(read(Vec::new(), None).is_empty());
+}
+
+#[tokio::test]
+async fn products_are_every_recipe_by_tier_then_name() {
+    let (service, _) = service(FakeSde::planner());
+    let products = service.products().await.unwrap();
+    assert_eq!(products.len(), 8);
+    assert_eq!(products.last().unwrap().type_id, ROBOTICS);
+    let order = products
+        .iter()
+        .map(|product| (product.tier, product.name.clone()))
+        .collect::<Vec<_>>();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(order, sorted);
+}
+
+#[tokio::test]
+async fn a_plan_takes_one_target_without_an_amount_for_now() {
+    let (service, _) = service(FakeSde::planner());
+    for targets in [
+        vec![target(ROBOTICS, None), target(WATER, None)],
+        vec![target(ROBOTICS, Some("100"))],
+    ] {
+        let mut request = scenario_request(0);
+        request.targets = targets;
+        assert!(matches!(
+            service.solve(workspace(), scope(), request).await,
+            Err(PiPlannerError::Store(StoreError::Validation(_)))
+        ));
+    }
+    let mut request = scenario_request(0);
+    request.targets = vec![target(ROBOTICS, None)];
+    service.solve(workspace(), scope(), request).await.unwrap();
+}
+
+#[tokio::test]
+async fn recommendations_use_only_the_workspaces_own_readings() {
+    let (service, _) = service(FakeSde::planner());
+    enter_q3hs5(&service).await;
+    let sources = |workspace_id| {
+        let service = service.clone();
+        async move {
+            let mut request = scenario_request(0);
+            request.targets = vec![target(ROBOTICS, None)];
+            let found = service.recommend(workspace_id, request).await.unwrap();
+            found
+                .resources
+                .into_iter()
+                .flat_map(|resource| resource.planets)
+                .map(|planet| planet.density_pct.is_some())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(sources(workspace()).await.contains(&true));
+    let other = WorkspaceId(uuid::Uuid::from_u128(999));
+    assert!(!sources(other).await.contains(&true));
 }
