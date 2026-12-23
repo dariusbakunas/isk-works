@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiError } from "../../../../../api/workspace";
+import { planTarget } from "../../planner/__tests__/plan-fixture";
 import { SavedPlanPage } from "../saved-plan-page";
 import { SAVED } from "./saved-plans-fixture";
 
@@ -63,6 +64,22 @@ describe("SavedPlanPage", () => {
     expect(screen.queryByRole("button", { name: /Q-3HS5 I · Heavy Metals/ })).not.toBeInTheDocument();
     // Templates still copy.
     expect(screen.getAllByRole("button", { name: "Show the template for Q-3HS5 IV" })[0]).toBeInTheDocument();
+  });
+
+  test("shows how the picked products came out, with nothing to change", async () => {
+    const { plan } = SAVED.solution;
+    const targets = [planTarget({ outcome: "short", madePerWeek: "620.00" })];
+    api.getSavedPlan.mockResolvedValue({ ...SAVED, solution: { ...SAVED.solution, plan: { ...plan, targets } } });
+    renderPage();
+    const strip = await screen.findByRole("region", { name: "Your products" });
+    expect(strip).toHaveTextContent("620 of 1,000 /week");
+    expect(within(strip).queryByRole("button")).toBeNull();
+  });
+
+  test("a plan saved before products were reported has no strip", async () => {
+    renderPage();
+    await screen.findByRole("table", { name: "Colonies" });
+    expect(screen.queryByRole("region", { name: "Your products" })).toBeNull();
   });
 
   test("ticking a colony saves the whole list", async () => {

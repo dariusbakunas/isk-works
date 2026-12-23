@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import type { PlannerScenario, PlannerSolution } from "../../../../api/pi-planner";
 import { savePlan, type SavedPlanScenario } from "../../../../api/pi-plans";
 import { PlanNameDialog } from "../plans/plan-name-dialog";
-import type { ScenarioCharacter } from "./planner-format";
+import { joinNames, type ScenarioCharacter } from "./planner-format";
 
 /** The solve request as a snapshot: each character's name, and its EVE id when prefilled. */
 export function savedScenario(scenario: PlannerScenario, characters: ScenarioCharacter[]): SavedPlanScenario {
@@ -14,6 +14,15 @@ export function savedScenario(scenario: PlannerScenario, characters: ScenarioCha
     characterNames: characters.map((character) => character.name),
     eveCharacterIds: characters.map((character) => character.eveCharacterId ?? null),
   };
+}
+
+/** The picked products the plan makes. */
+function pickedProducts(solution: PlannerSolution): string | null {
+  const names = (solution.plan.targets ?? [])
+    .filter((target) => target.outcome !== "unreachable")
+    .map((target) => target.name);
+  if (names.length === 0) return null;
+  return names.length > 2 ? `${names[0]} + ${names.length - 1} more` : joinNames(names);
 }
 
 /** What the plan sells, by its top tier: trickles under 1 unit/h don't count. */
@@ -27,7 +36,7 @@ function mainProduct(solution: PlannerSolution): string | null {
 
 export function defaultPlanName(homeName: string | null, solution: PlannerSolution, now = new Date()): string {
   const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(now);
-  return [homeName, mainProduct(solution), date].filter(Boolean).join(" · ");
+  return [homeName, pickedProducts(solution) ?? mainProduct(solution), date].filter(Boolean).join(" · ");
 }
 
 /** Saves the plan on screen as a snapshot to come back to while building it. */

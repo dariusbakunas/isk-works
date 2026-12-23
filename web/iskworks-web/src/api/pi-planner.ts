@@ -369,6 +369,25 @@ export interface PlanFlow {
   crossCharacter: boolean;
 }
 
+/** How a picked product came out. */
+export interface PlanTarget {
+  typeId: number;
+  name: string;
+  tier: number;
+  wantedPerWeek: string;
+  /** The scenario named the amount; else it is one factory's output. */
+  explicit: boolean;
+  /** Sold to the market; what other targets use isn't counted. */
+  madePerWeek: string;
+  /** Its sales less its share of purchases and customs tax. */
+  iskPerMonth: string;
+  /** No market price: its sales count as nothing. */
+  unpriced: boolean;
+  outcome: "met" | "short" | "unreachable";
+  /** Why it can't be made, when it is unreachable. */
+  reason: OutOfReachReason | null;
+}
+
 export interface PiPlan {
   iskPerMonth: string;
   salesPerMonth: string;
@@ -389,6 +408,8 @@ export interface PiPlan {
   systemsByCharacter: number[];
   /** Some character visits more systems than the scenario's limit. */
   systemsOverLimit: boolean;
+  /** In the scenario's order. Absent on plans saved before they were reported. */
+  targets?: PlanTarget[];
 }
 
 export interface EffortCell {
@@ -396,6 +417,8 @@ export interface EffortCell {
   haulDays: number;
   iskPerMonth: string;
   loginsPerWeek: string;
+  /** Some target isn't met. */
+  short?: boolean;
 }
 
 export interface ScanFirst {
@@ -405,6 +428,8 @@ export interface ScanFirst {
   resourceName: string;
   source: YieldSource;
   iskPerMonth: string;
+  /** Whether a target is met hangs on it. */
+  decidesTarget?: boolean;
 }
 
 export interface PlannerSolution {
@@ -416,11 +441,14 @@ export interface PlannerSolution {
   whatIfs: {
     /** ISK/month with the first 1..=N characters. */
     perCharacter: string[];
-    perRadius: { jumps: number; iskPerMonth: string }[];
+    /** Whether each of those plans misses a target. */
+    perCharacterShort?: boolean[];
+    perRadius: { jumps: number; iskPerMonth: string; short?: boolean }[];
     grid: EffortCell[];
     scanFirst: ScanFirst[];
     /** ISK/month without the systems-per-character limit; null without one. */
     withoutSystemLimit: string | null;
+    withoutSystemLimitShort?: boolean;
   };
 }
 

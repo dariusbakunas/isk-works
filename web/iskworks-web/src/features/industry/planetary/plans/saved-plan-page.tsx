@@ -15,6 +15,7 @@ import { useLoad } from "../../../../hooks/use-load";
 import { formatDate } from "../../../../lib/formatting";
 import { PlanetarySectionTabs } from "../planetary-section-tabs";
 import { PlanPanel } from "../planner/plan-panel";
+import { PlanTargets } from "../planner/plan-targets";
 import {
   DEFAULT_CHARACTERS,
   loadCharacters,
@@ -113,6 +114,7 @@ function SavedPlanView({ plan }: { plan: SavedPlan }) {
   }
 
   const scenario = plan.scenario;
+  const targets = plan.solution.plan.targets ?? [];
   return (
     <>
       <section className="mb-3 flex flex-wrap items-start gap-3">
@@ -159,16 +161,21 @@ function SavedPlanView({ plan }: { plan: SavedPlan }) {
           This plan was saved by a newer version of ISK Works. Reload the page to update, then open it again.
         </InlineAlert>
       ) : (
-        <section aria-label="Plan" className="iw-panel min-w-0">
-          <PlanPanel
-            characterNames={scenario.characterNames}
-            haulDays={scenario.haulDays}
-            resetDays={scenario.resetDays}
-            setUp={{ indexes: setUp, onToggle: toggle }}
-            solution={plan.solution}
-            solving={false}
-          />
-        </section>
+        <>
+          {targets.length > 0 ? (
+            <PlanTargets buying={scenario.buyIntermediates} radius={scenario.radius} targets={targets} />
+          ) : null}
+          <section aria-label="Plan" className="iw-panel min-w-0">
+            <PlanPanel
+              characterNames={scenario.characterNames}
+              haulDays={scenario.haulDays}
+              resetDays={scenario.resetDays}
+              setUp={{ indexes: setUp, onToggle: toggle }}
+              solution={plan.solution}
+              solving={false}
+            />
+          </section>
+        </>
       )}
       {renaming ? (
         <PlanNameDialog

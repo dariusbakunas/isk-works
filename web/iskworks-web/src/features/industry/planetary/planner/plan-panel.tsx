@@ -140,25 +140,42 @@ function ScanFirstList({
             className={`flex w-full items-center gap-2 rounded-sm px-1 py-0.5 text-left ${onScanFirst ? "hover:bg-primary/10" : ""}`}
             onClick={onScanFirst ? () => onScanFirst(entry.planetId, entry.resourceTypeId) : undefined}
             title={
-              entry.source === "default"
-                ? `At a typical density, this reading alone adds ${formatIskSummary(entry.iskPerMonth)}/mo`
-                : `10 points lower costs ${formatIskSummary(entry.iskPerMonth)}/mo`
+              entry.decidesTarget
+                ? undefined
+                : entry.source === "default"
+                  ? `At a typical density, this reading alone adds ${formatIskSummary(entry.iskPerMonth)}/mo`
+                  : `10 points lower costs ${formatIskSummary(entry.iskPerMonth)}/mo`
             }
             type={onScanFirst ? "button" : undefined}
           >
             <span className="min-w-0 flex-1 truncate">
               {entry.planetName} · {entry.resourceName}
               {entry.source === "default" ? <span className="ml-1 text-warning">not scanned</span> : null}
+              {entry.decidesTarget ? (
+                <span className="block text-warning">Decides whether your products are met</span>
+              ) : null}
             </span>
-            <span className="font-mono text-muted">
-              {Number(entry.iskPerMonth) < 1
-                ? "0"
-                : `${entry.source === "default" ? "+" : "−"}${formatIskCompact(entry.iskPerMonth)}`}
-            </span>
+            {entry.decidesTarget ? null : (
+              <span className="font-mono text-muted">
+                {Number(entry.iskPerMonth) < 1
+                  ? "0"
+                  : `${entry.source === "default" ? "+" : "−"}${formatIskCompact(entry.iskPerMonth)}`}
+              </span>
+            )}
           </Entry>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** This what-if's plan doesn't meet the picked products, whatever it earns. */
+function ShortMark({ short }: { short: boolean | undefined }) {
+  if (!short) return null;
+  return (
+    <span className="ml-1 inline-block align-middle text-warning" title="Falls short of your products">
+      <AlertTriangle aria-label="Falls short of your products" className="h-3 w-3" role="img" />
+    </span>
   );
 }
 
@@ -172,7 +189,6 @@ export function PlanPanel({
   setUp,
   solution,
   solving,
-  targetName,
 }: {
   characterNames: string[];
   haulDays: number;
@@ -185,8 +201,6 @@ export function PlanPanel({
   setUp?: SetUpChecklist;
   solution: PlannerSolution;
   solving: boolean;
-  /** The products planned for, when the plan is not the best mix. */
-  targetName?: string | null;
 }) {
   const columns = setUp ? [SET_UP_COLUMN, ...COLUMNS] : COLUMNS;
   // A saved plan shows the grid without changing its cadence.
@@ -223,7 +237,18 @@ export function PlanPanel({
   const limitCheap =
     limitCost !== null && limitCost < Math.abs(Number(whatIfs.withoutSystemLimit)) * 0.01;
 
+  // The plan misses a product that it would make without the limit.
+  const limitDecides =
+    whatIfs.withoutSystemLimitShort === false && (plan.targets ?? []).some((target) => target.outcome !== "met");
+  const anyShort =
+    whatIfs.withoutSystemLimitShort ||
+    whatIfs.perCharacterShort?.some(Boolean) ||
+    whatIfs.perRadius.some((entry) => entry.short) ||
+    whatIfs.grid.some((cell) => cell.short);
+
   if (plan.colonies.length === 0) {
+    // Each picked product gives its own reason, in the strip above.
+    if (plan.targets?.length) return null;
     const unscanned = whatIfs.scanFirst.filter((entry) => entry.source === "default");
     if (unscanned.length > 0) {
       return (
@@ -237,10 +262,7 @@ export function PlanPanel({
     }
     return (
       <div className="p-6 text-center text-sm text-muted">
-        {targetName
-          ? `${targetName} can't be made with these characters and planets.`
-          : "No colony pays with these prices and planets."}{" "}
-        Try a wider radius or allow buying intermediates.
+        No colony pays with these prices and planets. Try a wider radius or allow buying intermediates.
       </div>
     );
   }
@@ -439,6 +461,12 @@ export function PlanPanel({
             </div>
           </div>
           <aside aria-label="What-ifs" className="grid gap-4 text-xs sm:grid-cols-2 min-[1900px]:grid-cols-1">
+            {anyShort ? (
+              <p className="flex items-center text-muted sm:col-span-2 min-[1900px]:col-span-1">
+                <AlertTriangle aria-hidden="true" className="mr-1 h-3 w-3 text-warning" />
+                <span>falls short of your products</span>
+              </p>
+            ) : null}
             <section>
               <h3 className="iw-eyebrow mb-1 text-muted">Profit vs effort</h3>
               <table className="w-full border-collapse" aria-label="Profit vs effort">
@@ -464,7 +492,7 @@ export function PlanPanel({
                         return (
                           <td className="p-0.5" key={haul}>
                             <CadenceCell
-                              aria-label={`Reset every ${reset}d, haul every ${haul}d`}
+                              aria-label={`Reset every ${reset}d, haul every ${haul}d${cell?.short ? ", falls short of your products" : ""}`}
                               aria-pressed={onCadence ? current : undefined}
                               className={`w-full rounded-sm border px-1 py-1 text-left ${
                                 current ? "border-primary bg-primary/15" : "border-border hover:border-primary/60"
@@ -473,7 +501,10 @@ export function PlanPanel({
                               title={cell ? `${formatIskSummary(cell.iskPerMonth)}/mo · ${Number(cell.loginsPerWeek).toFixed(1)} logins per week` : undefined}
                               type={onCadence ? "button" : undefined}
                             >
-                              <b className="block font-mono text-[0.7rem]">{cell ? formatIskCompact(cell.iskPerMonth) : "—"}</b>
+                              <b className="block whitespace-nowrap font-mono text-[0.7rem]">
+                                {cell ? formatIskCompact(cell.iskPerMonth) : "—"}
+                                <ShortMark short={cell?.short} />
+                              </b>
                               <span className="block text-[0.6rem] text-muted">
                                 {cell ? `${Number(cell.loginsPerWeek).toFixed(1)} logins` : ""}
                               </span>
@@ -490,15 +521,16 @@ export function PlanPanel({
               <h3 className="iw-eyebrow mb-1 text-muted">Per character</h3>
               <ol className="space-y-1">
                 {whatIfs.perCharacter.map((isk, index) => (
-                  <li className="grid grid-cols-[4.5rem_1fr_3.5rem] items-center gap-2" key={index}>
+                  <li className="grid grid-cols-[4.5rem_1fr_4.5rem] items-center gap-2" key={index}>
                     <span className="text-muted">
                       {index + 1} {index === 0 ? "character" : "chars"}
                     </span>
                     <span className="h-1.5 bg-border">
-                      <i className="block h-full bg-primary" style={{ width: `${(Number(isk) / best) * 100}%` }} />
+                      <i className="block h-full bg-primary" style={{ width: `${Math.max(0, (Number(isk) / best) * 100)}%` }} />
                     </span>
                     <span className="text-right font-mono">
                       <IskCompact value={isk} />
+                      <ShortMark short={whatIfs.perCharacterShort?.[index]} />
                     </span>
                   </li>
                 ))}
@@ -508,8 +540,9 @@ export function PlanPanel({
               <h3 className="iw-eyebrow mb-1 text-muted">Radius</h3>
               <div className="flex flex-wrap gap-1">
                 {whatIfs.perRadius.map((entry) => (
-                  <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono" key={entry.jumps}>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono" data-radius={entry.jumps} key={entry.jumps}>
                     {entry.jumps}j <IskCompact value={entry.iskPerMonth} />
+                    <ShortMark short={entry.short} />
                   </span>
                 ))}
               </div>
@@ -517,7 +550,13 @@ export function PlanPanel({
             {limitCost !== null ? (
               <section>
                 <h3 className="iw-eyebrow mb-1 text-muted">System limit</h3>
-                {limitCheap ? (
+                {limitDecides ? (
+                  <p>
+                    Without the system limit your products are met, at{" "}
+                    <IskCompact value={whatIfs.withoutSystemLimit ?? "0"} />
+                    /mo
+                  </p>
+                ) : limitCheap ? (
                   <p>The system limit costs almost nothing.</p>
                 ) : (
                   <p>
@@ -526,6 +565,7 @@ export function PlanPanel({
                       +<IskCompact value={String(limitCost)} />
                     </span>
                     /mo
+                    <ShortMark short={whatIfs.withoutSystemLimitShort} />
                   </p>
                 )}
               </section>

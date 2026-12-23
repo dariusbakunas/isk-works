@@ -1,4 +1,21 @@
-import type { ColonyTemplate, PlanColony, PlannerSolution } from "../../../../../api/pi-planner";
+import type { ColonyTemplate, PlanColony, PlannerSolution, PlanTarget } from "../../../../../api/pi-planner";
+
+/** Robotics, 1,000 a week asked for and made. */
+export function planTarget(overrides: Partial<PlanTarget> = {}): PlanTarget {
+  return {
+    typeId: 9848,
+    name: "Robotics",
+    tier: 3,
+    wantedPerWeek: "1000.00",
+    explicit: true,
+    madePerWeek: "1000.00",
+    iskPerMonth: "195300000.00",
+    unpriced: false,
+    outcome: "met",
+    reason: null,
+    ...overrides,
+  };
+}
 
 /** A hub, one factory and one extractor. */
 export const TEMPLATE: ColonyTemplate = {

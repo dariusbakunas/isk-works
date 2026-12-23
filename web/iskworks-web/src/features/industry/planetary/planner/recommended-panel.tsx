@@ -1,10 +1,11 @@
-import { ArrowRight, CircleHelp, Users } from "lucide-react";
+import { ArrowRight, Check, CircleHelp, Users } from "lucide-react";
 
 import {
   MAX_RADIUS,
   type FactoryPlanet,
   type NamedType,
   type OutOfReachReason,
+  type PiPlan,
   type PlanetRef,
   type PlannerRecommendations,
   type RecommendedPlanet,
@@ -90,11 +91,26 @@ function Reading({ planet }: { planet: RecommendedPlanet }) {
 }
 
 /** Below the tablet size the two hidden columns stack under the planet. */
-function PlanetCell({ alsoHas = [], planet }: { alsoHas?: NamedType[]; planet: PlanetRef }) {
+function PlanetCell({
+  alsoHas = [],
+  inPlan,
+  planet,
+}: {
+  alsoHas?: NamedType[];
+  /** The current plan uses the planet for what the row is about. */
+  inPlan: boolean;
+  planet: PlanetRef;
+}) {
   return (
     // Contained, so a long name never widens the table past a phone.
     <span className="grid w-full min-w-0 gap-0.5 [contain:inline-size]">
       <PlanetName planet={planet} />
+      {inPlan ? (
+        <span className="flex w-fit items-center gap-1 rounded-sm border border-positive/50 bg-positive/10 px-1 text-[0.65rem] text-positive">
+          <Check aria-hidden="true" className="h-3 w-3" />
+          In plan
+        </span>
+      ) : null}
       <span className="grid gap-0.5 sm:hidden">
         <SystemName planet={planet} />
         <ResourceChips resources={alsoHas} />
@@ -103,11 +119,11 @@ function PlanetCell({ alsoHas = [], planet }: { alsoHas?: NamedType[]; planet: P
   );
 }
 
-function factoryRows(group: string, planets: FactoryPlanet[]) {
+function factoryRows(group: string, planets: FactoryPlanet[], inPlan: (planetId: number) => boolean) {
   return planets.map((planet) => (
     <OperationalTableRow
       cells={{
-        planet: <PlanetCell planet={planet} />,
+        planet: <PlanetCell inPlan={inPlan(planet.planetId)} planet={planet} />,
         system: <SystemName planet={planet} />,
         reading: <span className="font-mono text-xs">{ratePercent(planet.customsRate)} % tax</span>,
       }}
@@ -205,6 +221,7 @@ function coverage({ resources, scanFirst }: PlannerRecommendations): string {
 export function RecommendedPanel({
   onShow,
   onTryRadius,
+  plan,
   productName,
   radius,
   recommendations,
@@ -213,6 +230,8 @@ export function RecommendedPanel({
   /** Go to a planet's empty readings in the Planets panel. */
   onShow: (planetId: number, resourceTypeIds: number[]) => void;
   onTryRadius: (radius: number) => void;
+  /** The plan for this very scenario, once it is solved. */
+  plan: PiPlan | null;
   productName: (typeId: number) => string;
   radius: number;
   recommendations: PlannerRecommendations;
@@ -220,6 +239,12 @@ export function RecommendedPanel({
   refreshing: boolean;
 }) {
   const { factories, resources, unreachable } = recommendations;
+  const extracts = (planetId: number, resourceTypeId: number) =>
+    plan?.colonies.some(
+      (colony) => colony.planetId === planetId && colony.extracts.some((extract) => extract.typeId === resourceTypeId),
+    ) ?? false;
+  const hostsFactory = (planetId: number) =>
+    plan?.colonies.some((colony) => colony.planetId === planetId && colony.role === "factory") ?? false;
   return (
     <section
       aria-busy={refreshing || undefined}
@@ -259,7 +284,13 @@ export function RecommendedPanel({
             {resource.planets.map((planet) => (
               <OperationalTableRow
                 cells={{
-                  planet: <PlanetCell alsoHas={planet.alsoHas} planet={planet} />,
+                  planet: (
+                    <PlanetCell
+                      alsoHas={planet.alsoHas}
+                      inPlan={extracts(planet.planetId, resource.typeId)}
+                      planet={planet}
+                    />
+                  ),
                   system: <SystemName planet={planet} />,
                   reading: <Reading planet={planet} />,
                   yield: (
@@ -285,7 +316,7 @@ export function RecommendedPanel({
             labelCase="normal"
             showCount={false}
           >
-            {factoryRows("factory", factories.any)}
+            {factoryRows("factory", factories.any, hostsFactory)}
           </OperationalTableGroup>
         ) : null}
         {factories.highTech.length > 0 ? (
@@ -304,7 +335,7 @@ export function RecommendedPanel({
               </span>
             }
           >
-            {factoryRows("p4", factories.highTech)}
+            {factoryRows("p4", factories.highTech, hostsFactory)}
           </OperationalTableGroup>
         ) : null}
       </OperationalTable>

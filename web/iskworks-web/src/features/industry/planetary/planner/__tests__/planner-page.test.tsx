@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PlannerPlanets, PlannerRanking, RankedProduct } from "../../../../../api/pi-planner";
 import { ApiError } from "../../../../../api/workspace";
 import { PlannerPage } from "../planner-page";
-import { SOLUTION } from "./plan-fixture";
+import { planTarget, SOLUTION } from "./plan-fixture";
 import { PRODUCTS, recommendations } from "./recommendations-fixture";
 
 const api = vi.hoisted(() => ({
@@ -532,8 +532,6 @@ describe("PlannerPage plan tab", () => {
         expect.objectContaining({ targets: [{ typeId: 9848, unitsPerWeek: null }] }),
       ),
     );
-    expect(screen.getByText("Robotics", { selector: "b" })).toBeInTheDocument();
-
     await user.click(screen.getByRole("button", { name: "Show the best mix" }));
     expect(location).not.toContain("make=");
     await waitFor(() => expect(api.solvePlan).toHaveBeenLastCalledWith(expect.objectContaining({ targets: [] })));
@@ -565,18 +563,6 @@ describe("PlannerPage plan tab", () => {
     expect(api.solvePlan).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Optimising colonies…")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Colonies" })).toBeNull();
-  });
-
-  test("a product that can't be made says so by name", async () => {
-    const user = userEvent.setup();
-    api.solvePlan.mockResolvedValue({
-      ...solution,
-      plan: { ...solution.plan, colonies: [] },
-      whatIfs: { ...solution.whatIfs, scanFirst: [] },
-    });
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Plan Robotics" }));
-    expect(await screen.findByText(/Robotics can't be made with these characters and planets\./)).toBeInTheDocument();
   });
 
   test("a resource extracted on two planets is listed once", async () => {
@@ -696,16 +682,71 @@ describe("PlannerPage with products picked", () => {
     expect(input.closest("[data-testid='density-cell']")).toHaveAttribute("data-highlighted", "true");
   });
 
-  test("an old plan= link solves for its product and names every pick", async () => {
+  test("an old plan= link solves for its product", async () => {
     api.solvePlan.mockResolvedValue(SOLUTION);
-    const first = renderPage(`/planetary/planner?system=${HOME}&plan=9848`, { view: "plan" });
+    renderPage(`/planetary/planner?system=${HOME}&plan=9848`, { view: "plan" });
     await screen.findByRole("table", { name: "Colonies" });
     expect(lastTargets(api.solvePlan)).toEqual([{ typeId: 9848, unitsPerWeek: null }]);
-    first.unmount();
+  });
 
-    renderPage(`/planetary/planner?system=${HOME}&make=9848,9832`, { view: "plan" });
+  const planned = (...targets: Parameters<typeof planTarget>[0][]) => ({
+    ...SOLUTION,
+    plan: { ...SOLUTION.plan, targets: targets.map((target) => planTarget(target)) },
+  });
+  const strip = () => screen.getByRole("region", { name: "Your products" });
+
+  test("the plan says how each pick came out, and a short one changes the scenario", async () => {
+    const user = userEvent.setup();
+    api.solvePlan.mockResolvedValue(planned({ outcome: "short", madePerWeek: "620.00" }));
+    renderPage(`/planetary/planner?system=${HOME}&make=9848:1000`, { view: "plan" });
     await screen.findByRole("table", { name: "Colonies" });
-    expect(screen.getByText("Robotics and Coolant", { selector: "b" })).toBeInTheDocument();
+    expect(strip()).toHaveTextContent("620 of 1,000 /week");
+
+    await user.click(within(strip()).getByRole("button", { name: "Try 2 jumps" }));
+    expect(location).toContain("radius=2");
+    expect(location).toContain("make=9848%3A1000");
+    await user.click(within(strip()).getByRole("button", { name: "Allow buying intermediates" }));
+    expect(location).toContain("buy=1");
+    await user.click(within(strip()).getByRole("button", { name: "Add a character" }));
+    await waitFor(() =>
+      expect((api.solvePlan.mock.lastCall?.[0] as { characters: unknown[] }).characters).toHaveLength(2),
+    );
+  });
+
+  test("when nothing can be made only the reasons show, and they lead to the scans", async () => {
+    const user = userEvent.setup();
+    const solved = planned({ outcome: "unreachable", reason: { kind: "notScanned", typeId: 2302, name: "Heavy Metals" } });
+    api.solvePlan.mockResolvedValue({ ...solved, plan: { ...solved.plan, colonies: [], flows: [] } });
+    renderPage(`/planetary/planner?system=${HOME}&make=9848`, { view: "plan" });
+    expect(await screen.findByText("Heavy Metals isn't scanned yet")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Plan" })).toBeNull();
+    expect(screen.queryByText(/Scanning these would start a plan/)).toBeNull();
+
+    await user.click(within(strip()).getByRole("button", { name: "Show planets to scan" }));
+    expect(screen.getByRole("region", { name: "Scan these first" })).toBeVisible();
+  });
+
+  test("recommended planets are tagged only while the plan answers these picks", async () => {
+    const user = userEvent.setup();
+    const solved = planned({});
+    const [colony] = solved.plan.colonies;
+    solved.plan = {
+      ...solved.plan,
+      colonies: [{ ...colony, planetId: 1, extracts: [{ typeId: 2300, name: "Base Metals", tier: 0, unitsPerHour: "1" }] }],
+    };
+    api.solvePlan.mockResolvedValue(solved);
+    renderPage(`/planetary/planner?system=${HOME}&make=9848`);
+    await screen.findByRole("table", { name: "Recommended planets" });
+    expect(screen.queryByText("In plan")).toBeNull();
+
+    const sections = screen.getByRole("tablist", { name: "Planner sections" });
+    await user.click(within(sections).getByRole("tab", { name: "Plan" }));
+    await screen.findByRole("table", { name: "Colonies" });
+    await user.click(within(sections).getByRole("tab", { name: "Scan & rank" }));
+    expect(screen.getAllByText("In plan")).toHaveLength(1);
+
+    await user.type(within(picker()).getByLabelText("Robotics amount per week"), "1000{Enter}");
+    expect(screen.queryByText("In plan")).toBeNull();
   });
 
   test("an amount is asked for once it is entered, and picks stay when the scenario changes", async () => {

@@ -34,6 +34,7 @@ import {
 } from "./planner-format";
 import { PlanetarySectionTabs } from "../planetary-section-tabs";
 import { PlanPanel } from "./plan-panel";
+import { PlanTargets } from "./plan-targets";
 import { ProductPicker } from "./product-picker";
 import { RankingPanel } from "./ranking-panel";
 import { RecommendedPanel } from "./recommended-panel";
@@ -195,12 +196,17 @@ export function PlannerPage() {
   const recommendations = useLoad(recommendKey === "" ? null : () => recommendPlanets(withTargets()), recommendKey);
   const solveKey = view === "plan" && rankKey !== "" ? `${rankKey}@${targets}` : "";
   const solution = useLoad(
-    solveKey === "" ? null : () => solvePlan(withTargets()).then((solved) => ({ targets, solved })),
+    solveKey === "" ? null : () => solvePlan(withTargets()).then((solved) => ({ key: solveKey, targets, solved })),
     solveKey,
   );
   // A plan for other products (or the best mix) answers a different
   // question: it is never shown while this one is being solved.
   const plan = solution.data?.targets === targets ? solution.data.solved : null;
+  // The one solved for the scenario and readings as they are now.
+  const currentPlan = plan !== null && solution.data?.key === `${rankKey}@${targets}` ? plan.plan : null;
+  const planTargets = plan?.plan.targets ?? [];
+  // The strip then says all there is to say.
+  const nothingToMake = planTargets.length > 0 && plan?.plan.colonies.length === 0;
   const productName = (typeId: number) =>
     products.data?.find((product) => product.typeId === typeId)?.name ?? "this product";
   const pickedNames = picks.length === 0 ? null : joinNames(picks.map((pick) => productName(pick.typeId)));
@@ -345,6 +351,7 @@ export function PlannerPage() {
                   <RecommendedPanel
                     onShow={showPlanet}
                     onTryRadius={(radius) => setSettings({ ...settings, radius })}
+                    plan={currentPlan}
                     productName={productName}
                     radius={settings.radius}
                     recommendations={recommendations.data}
@@ -385,15 +392,24 @@ export function PlannerPage() {
           {view === "plan" ? (
             <div className="min-w-0">
               {pickedNames !== null ? (
-                <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs">
-                  <span>
-                    Planning <b className="text-foreground">{pickedNames}</b> only: nothing else is sold, so colonies{" "}
-                    {picks.length === 1 ? "it" : "they"} can't use stay free.
-                  </span>
-                  <button className="ml-auto text-primary hover:underline" onClick={() => setPicks([])} type="button">
-                    Show the best mix
-                  </button>
-                </div>
+                <PlanTargets
+                  actions={{
+                    addCharacter,
+                    allowBuying: () => setSettings({ ...settings, buyIntermediates: true }),
+                    estimateUnscanned: () => setSettings({ ...settings, estimateUnscanned: true }),
+                    showScans: () => {
+                      setRightView("recommended");
+                      setView("ranking");
+                    },
+                    tryRadius: (radius) => setSettings({ ...settings, radius }),
+                  }}
+                  buying={settings.buyIntermediates}
+                  onClear={() => setPicks([])}
+                  radius={settings.radius}
+                  solving={plan !== null && solution.loading}
+                  // A failed solve leaves nothing that answers this scenario.
+                  targets={solution.error ? [] : planTargets}
+                />
               ) : null}
               {solution.error ? (
                 <InlineAlert title={isSolveTimeout(solution.error) ? "Solve timed out" : "Solve failed"}>
@@ -404,7 +420,7 @@ export function PlannerPage() {
                   <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-primary" />
                   Optimising colonies…
                 </p>
-              ) : (
+              ) : nothingToMake ? null : (
                 <section aria-label="Plan" className="iw-panel min-w-0">
                   {scenario ? (
                     <div className="flex justify-end border-b border-border px-3 py-2">
@@ -427,7 +443,6 @@ export function PlannerPage() {
                     resetDays={settings.resetDays}
                     solution={plan}
                     solving={solution.loading}
-                    targetName={pickedNames}
                   />
                 </section>
               )}

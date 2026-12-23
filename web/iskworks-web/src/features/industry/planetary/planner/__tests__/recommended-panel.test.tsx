@@ -2,17 +2,22 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { PlannerRecommendations } from "../../../../../api/pi-planner";
+import type { PiPlan, PlannerRecommendations } from "../../../../../api/pi-planner";
 import { RecommendedPanel } from "../recommended-panel";
+import { SOLUTION } from "./plan-fixture";
 import { PRODUCTS, recommendations } from "./recommendations-fixture";
 
 const actions = { onShow: vi.fn(), onTryRadius: vi.fn() };
 beforeEach(() => Object.values(actions).forEach((mock) => mock.mockReset()));
 
-function renderPanel(overrides: Partial<PlannerRecommendations> = {}, { radius = 1, refreshing = false } = {}) {
+function renderPanel(
+  overrides: Partial<PlannerRecommendations> = {},
+  { plan = null as PiPlan | null, radius = 1, refreshing = false } = {},
+) {
   render(
     <RecommendedPanel
       {...actions}
+      plan={plan}
       productName={(typeId) => PRODUCTS.find((product) => product.typeId === typeId)?.name ?? "?"}
       radius={radius}
       recommendations={recommendations(overrides)}
@@ -36,6 +41,25 @@ describe("RecommendedPanel", () => {
     expect(first).toHaveTextContent("Heavy Metals");
     expect(first).toHaveTextContent("Non-CS Crystals");
     expect(within(row("Q-3HS5 II")).getByText("160 head value")).toBeInTheDocument();
+  });
+
+  test("tags the planets the plan uses, for what it uses them", () => {
+    const { plan } = SOLUTION;
+    const [extractor, factory] = plan.colonies;
+    renderPanel({}, {
+      plan: {
+        ...plan,
+        colonies: [
+          { ...extractor, planetId: 1, extracts: [{ typeId: 2300, name: "Base Metals", tier: 0, unitsPerHour: "1" }] },
+          { ...factory, planetId: 6 },
+        ],
+      },
+    });
+    expect(within(row("Q-3HS5 I")).getByText("In plan")).toBeInTheDocument();
+    // The same planet's Heavy Metals aren't extracted.
+    expect(within(row("Q-3HS5 I", 1)).queryByText("In plan")).toBeNull();
+    expect(within(row("Q-3HS5 II")).queryByText("In plan")).toBeNull();
+    expect(within(row("Q-3HS5 VI")).getByText("In plan")).toBeInTheDocument();
   });
 
   test("an unscanned planet never shows a percentage, and its yield is marked as a guess", () => {
