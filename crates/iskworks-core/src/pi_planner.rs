@@ -34,8 +34,8 @@ pub use inputs::{
     StoredPlanetSettings,
 };
 pub use rank::{
-    rank, CandidatePlanet, OutOfReach, PlannerCharacter, Prices, RankScenario, RankedInput,
-    RankedProduct, Ranking,
+    rank, CandidatePlanet, OutOfReach, PlannerCharacter, PlannerTarget, Prices, RankScenario,
+    RankedInput, RankedProduct, Ranking,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use saved_plans::FakePiSavedPlans;

@@ -1095,7 +1095,7 @@ pub fn solve(
 ) -> Result<PiPlan, SolveError> {
     let (plan, promised) = solve_once(catalogue, scenario, planets, prices)?;
     if !scenario.buy_intermediates
-        || scenario.target.is_some()
+        || !scenario.targets.is_empty()
         || plan.isk_per_month >= promised * BUYING_SHORTFALL
     {
         return Ok(plan);
@@ -1120,12 +1120,11 @@ fn solve_once(
     prices: &Prices,
 ) -> Result<(PiPlan, f64), SolveError> {
     let targeted;
-    let prices = match scenario.target {
-        Some(product) => {
-            targeted = prices.for_target(product);
-            &targeted
-        }
-        None => prices,
+    let prices = if scenario.targets.is_empty() {
+        prices
+    } else {
+        targeted = prices.for_targets(&scenario.targets);
+        &targeted
     };
     let model = Model::new(catalogue, scenario, planets, prices);
     let best = branch_and_bound(&model)?;

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use iskworks_core::pi_planner::{
     rank, CandidatePlanet, DensityEntry, DensityWrite, EffortSettings, OutOfReach, PiCatalogue,
-    PiPlannerInputsRepository, PlanetSettingsWrite, PlannerCharacter, Prices, RankScenario,
-    SecurityBand, YieldSource, INTERVAL_DAYS,
+    PiPlannerInputsRepository, PlanetSettingsWrite, PlannerCharacter, PlannerTarget, Prices,
+    RankScenario, SecurityBand, YieldSource, INTERVAL_DAYS,
 };
 use iskworks_core::{
     summarize_scoped_orders, MarketError, MarketRepository, MarketScope, StoreError, WorkspaceId,
@@ -874,7 +874,14 @@ fn scenario(request: &PlannerScenarioDto) -> Result<RankScenario, PiPlannerError
         max_systems_per_character: request.max_systems_per_character,
         exclusive_hotspots: request.exclusive_hotspots,
         estimate_unscanned: request.estimate_unscanned,
-        target: request.target_type_id,
+        targets: request
+            .target_type_id
+            .map(|type_id| PlannerTarget {
+                type_id,
+                units_per_hour: None,
+            })
+            .into_iter()
+            .collect(),
     })
 }
 

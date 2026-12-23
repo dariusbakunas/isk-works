@@ -35,6 +35,14 @@ impl PlannerCharacter {
     }
 }
 
+/// A product the player wants made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlannerTarget {
+    pub type_id: i64,
+    /// The least to make; one factory's output when absent.
+    pub units_per_hour: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RankScenario {
     pub characters: Vec<PlannerCharacter>,
@@ -52,9 +60,9 @@ pub struct RankScenario {
     /// Unscanned resources yield the security band's default density.
     /// Off, only what the player entered is extracted.
     pub estimate_unscanned: bool,
-    /// Plan for this product: it is the only thing sold.
-    /// The ranking ignores it.
-    pub target: Option<i64>,
+    /// Plan for these products: they are the only things sold. Empty plans
+    /// the best mix. The ranking ignores them.
+    pub targets: Vec<PlannerTarget>,
 }
 
 impl RankScenario {
@@ -116,17 +124,16 @@ pub struct Prices {
 }
 
 impl Prices {
-    /// The sale price kept only for `product`. What goes into it is not
+    /// The sale prices kept only for `targets`. What goes into them is not
     /// sold: where an intermediate out-earns the product, a plan allowed to
     /// sell it would never build the product at all.
     #[must_use]
-    pub fn for_target(&self, product: i64) -> Self {
+    pub fn for_targets(&self, targets: &[PlannerTarget]) -> Self {
         Self {
-            best_buy: self
-                .best_buy
-                .get_key_value(&product)
+            best_buy: targets
+                .iter()
+                .filter_map(|target| self.best_buy.get_key_value(&target.type_id))
                 .map(|(type_id, price)| (*type_id, *price))
-                .into_iter()
                 .collect(),
             best_sell: self.best_sell.clone(),
         }
