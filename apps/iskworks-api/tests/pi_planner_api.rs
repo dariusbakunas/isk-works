@@ -1238,7 +1238,11 @@ async fn a_solved_plan_with_targets_can_be_saved() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let mut request = making(json!([{ "typeId": TOXIC_METALS }, { "typeId": ROBOTICS }]));
+    // The web app sends an amount left open as an explicit null.
+    let mut request = making(json!([
+        { "typeId": TOXIC_METALS, "unitsPerWeek": null },
+        { "typeId": ROBOTICS, "unitsPerWeek": "100" },
+    ]));
     let (status, solution) = send(
         &harness.app,
         with_json("POST", "/api/planetary/planner/solve", &request),

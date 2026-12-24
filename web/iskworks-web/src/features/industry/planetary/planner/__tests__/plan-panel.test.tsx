@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 
 import { edgeWeight, edges } from "../flow-diagram";
 import { PlanPanel } from "../plan-panel";
-import { SOLUTION } from "./plan-fixture";
+import { planTarget, SOLUTION } from "./plan-fixture";
 
 function renderPanel(solving = false, solution = SOLUTION) {
   const onCadence = vi.fn();
@@ -183,6 +183,75 @@ describe("PlanPanel", () => {
     expect(screen.getByText(/Nothing you have scanned can be planned yet/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Q-3HS5 IV · Base Metals/ }));
     expect(onScanFirst).toHaveBeenCalledWith(4, 2267);
+  });
+
+  test("an empty plan for picked products leaves the reasons to their strip", () => {
+    const { container } = render(
+      <PlanPanel
+        characterNames={["Valka"]}
+        haulDays={3}
+        resetDays={3}
+        solution={{ ...SOLUTION, plan: { ...SOLUTION.plan, colonies: [], targets: [planTarget({ outcome: "unreachable" })] } }}
+        solving={false}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  test("marks only the what-ifs that fall short of the picked products", () => {
+    const { whatIfs } = SOLUTION;
+    renderPanel(false, {
+      ...SOLUTION,
+      whatIfs: {
+        ...whatIfs,
+        perCharacterShort: [true, false],
+        perRadius: whatIfs.perRadius.map((entry) => ({ ...entry, short: entry.jumps === 0 })),
+        grid: whatIfs.grid.map((cell) => ({ ...cell, short: cell.resetDays === 7 && cell.haulDays === 14 })),
+        withoutSystemLimit: "1520000000",
+        withoutSystemLimitShort: true,
+      },
+    });
+    const aside = screen.getByRole("complementary", { name: "What-ifs" });
+    const marks = within(aside).getAllByRole("img", { name: "Falls short of your products" });
+    expect(marks.map((mark) => mark.closest("li, td, p, [data-radius]")?.textContent)).toEqual([
+      expect.stringMatching(/^1\.5B/),
+      expect.stringMatching(/^1 character/),
+      expect.stringMatching(/^0j/),
+      expect.stringMatching(/^Without the system limit/),
+    ]);
+    // Not only on hover: a phone has none.
+    expect(within(aside).getByText("falls short of your products")).toBeInTheDocument();
+  });
+
+  test("a plan saved before the flags existed has no marks", () => {
+    renderPanel();
+    expect(screen.queryByRole("img", { name: "Falls short of your products" })).toBeNull();
+    expect(screen.queryByText("falls short of your products")).toBeNull();
+  });
+
+  test("a system limit that keeps the products from being met says so", () => {
+    renderPanel(false, {
+      ...SOLUTION,
+      plan: { ...SOLUTION.plan, targets: [planTarget({ outcome: "short", madePerWeek: "10.00" })] },
+      // Meeting them costs ISK, which isn't "costs almost nothing".
+      whatIfs: { ...SOLUTION.whatIfs, withoutSystemLimit: "1300000000", withoutSystemLimitShort: false },
+    });
+    expect(screen.getByText(/Without the system limit your products are met/)).toHaveTextContent("1.3B");
+    expect(screen.queryByText(/almost nothing/)).toBeNull();
+  });
+
+  test("a loss-making what-if draws no bar", () => {
+    renderPanel(false, { ...SOLUTION, whatIfs: { ...SOLUTION.whatIfs, perCharacter: ["-5000000", "1420000000"] } });
+    const bar = screen.getByText("-5M").closest("li")?.querySelector("i") as HTMLElement;
+    expect(bar.style.width).toBe("0%");
+  });
+
+  test("a reading that decides whether the products are met says that, not its ISK", () => {
+    const [entry] = SOLUTION.whatIfs.scanFirst;
+    renderPanel(false, { ...SOLUTION, whatIfs: { ...SOLUTION.whatIfs, scanFirst: [{ ...entry, decidesTarget: true }] } });
+    const button = screen.getByRole("button", { name: /Q-3HS5 IV · Base Metals/ });
+    expect(button).toHaveTextContent("Decides whether your products are met");
+    expect(button).not.toHaveTextContent("120M");
   });
 
   test("solving dims the previous result under a spinner", () => {

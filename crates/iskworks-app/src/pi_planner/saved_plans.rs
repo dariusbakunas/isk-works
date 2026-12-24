@@ -37,12 +37,11 @@ pub struct SavePlanRequestDto {
     pub solution: Value,
 }
 
-/// What a saved scenario must parse as.
+/// What a saved scenario carries besides the solve request. Read apart from
+/// it: flattened together, serde refuses the request's null decimals.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SavedScenario {
-    #[serde(flatten)]
-    scenario: PlannerScenarioDto,
+struct SavedCharacters {
     character_names: Vec<String>,
     #[serde(default)]
     eve_character_ids: Vec<Option<i64>>,
@@ -247,14 +246,15 @@ impl PiSavedPlansService {
         request: SavePlanRequestDto,
     ) -> Result<SavedPlanDto, StoreError> {
         let name = saved_plan_name(&request.name)?;
-        let scenario: SavedScenario = serde_json::from_value(request.scenario.clone())
-            .map_err(|_| invalid("scenario is not a PI Planner scenario"))?;
-        let characters = scenario.scenario.characters.len();
-        if scenario.character_names.len() != characters {
+        let not_a_scenario = |_| invalid("scenario is not a PI Planner scenario");
+        let scenario =
+            PlannerScenarioDto::deserialize(&request.scenario).map_err(not_a_scenario)?;
+        let named = SavedCharacters::deserialize(&request.scenario).map_err(not_a_scenario)?;
+        let characters = scenario.characters.len();
+        if named.character_names.len() != characters {
             return Err(invalid("characterNames must name every character"));
         }
-        if !scenario.eve_character_ids.is_empty() && scenario.eve_character_ids.len() != characters
-        {
+        if !named.eve_character_ids.is_empty() && named.eve_character_ids.len() != characters {
             return Err(invalid("eveCharacterIds must cover every character"));
         }
         let solution: PlannerSolutionDto = serde_json::from_value(request.solution.clone())
@@ -284,7 +284,7 @@ impl PiSavedPlansService {
                     solution: request.solution,
                     isk_per_month,
                     colonies,
-                    home_system_id: scenario.scenario.home_system_id,
+                    home_system_id: scenario.home_system_id,
                     home_system_name,
                     price_observed_at: solution.price_observed_at,
                 },

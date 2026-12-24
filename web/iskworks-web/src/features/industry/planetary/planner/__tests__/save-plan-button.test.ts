@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { PlanFlow } from "../../../../../api/pi-planner";
 import { defaultPlanName } from "../save-plan-button";
-import { SOLUTION } from "./plan-fixture";
+import { planTarget, SOLUTION } from "./plan-fixture";
 
 const NOV_14 = new Date("2026-11-14T12:00:00Z");
 
@@ -27,6 +27,20 @@ describe("defaultPlanName", () => {
       sale("Enriched Uranium", 2, "19"),
     ]);
     expect(defaultPlanName("Q-3HS5", mixed, NOV_14)).toBe("Q-3HS5 · High-Tech Transmitters + 2 more · Nov 14");
+  });
+
+  test("picked products name the plan, not what else it sells", () => {
+    const named = (...targets: Parameters<typeof planTarget>[0][]) =>
+      defaultPlanName(
+        "Q-3HS5",
+        { ...SOLUTION, plan: { ...SOLUTION.plan, targets: targets.map((target) => planTarget(target)) } },
+        NOV_14,
+      );
+    expect(named({})).toBe("Q-3HS5 · Robotics · Nov 14");
+    expect(named({}, { name: "Coolant" })).toBe("Q-3HS5 · Robotics and Coolant · Nov 14");
+    expect(named({}, { name: "Coolant" }, { name: "Water" })).toBe("Q-3HS5 · Robotics + 2 more · Nov 14");
+    // One that can't be made isn't in the plan.
+    expect(named({ outcome: "unreachable" }, { name: "Coolant" })).toBe("Q-3HS5 · Coolant · Nov 14");
   });
 
   test("without a home or sales it still has a date", () => {
