@@ -27,7 +27,7 @@ export function CopyValueButton({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const reveal = revealOnHover && !copied ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : "";
+  const reveal = revealOnHover && !copied ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" : "";
   return (
     <button
       aria-label={label}
