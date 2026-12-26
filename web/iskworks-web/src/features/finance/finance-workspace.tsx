@@ -1,6 +1,6 @@
 import { WalletCards } from "lucide-react";
 import { lazy, Suspense } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 
 import { AnalyticsSkeleton } from "./analytics/analytics-skeleton";
 import { TransactionsPage } from "./transactions-page";
@@ -20,6 +20,7 @@ const tabClass = ({ isActive }: { isActive: boolean }) =>
 // Analytics. Overview / Journal / Assets are not part of the alpha, so
 // bookmarks to them land on Transactions.
 export function FinanceWorkspace() {
+  const { search } = useLocation();
   return (
     <section className="finance-workspace -mx-3 -my-3 flex h-[calc(var(--iw-viewport-h)-var(--iw-header-h)-var(--iw-footer-h,0px))] min-h-0 flex-col overflow-hidden sm:-mx-4 sm:-my-4">
       <header className="flex min-h-10 items-center gap-2 border-b border-border bg-panel px-3">
@@ -31,9 +32,10 @@ export function FinanceWorkspace() {
           <NavLink className={tabClass} to="/finance/analytics">Analytics</NavLink>
         </nav>
       </header>
+      {/* Transactions reads a link's filters once, so each link starts it anew. */}
       <Routes>
         <Route index element={<Navigate replace to="/finance/transactions" />} />
-        <Route path="transactions" element={<TransactionsPage />} />
+        <Route path="transactions" element={<TransactionsPage key={search} />} />
         <Route
           path="analytics"
           element={

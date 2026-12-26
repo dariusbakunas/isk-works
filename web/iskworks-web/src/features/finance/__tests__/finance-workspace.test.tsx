@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { FinanceWorkspace } from "../finance-workspace";
@@ -68,6 +68,22 @@ describe("FinanceWorkspace", () => {
     for (const removed of ["Overview", "Journal", "Assets"]) {
       expect(screen.queryByRole("link", { name: removed })).not.toBeInTheDocument();
     }
+  });
+
+  test("a link into Transactions applies its filters when the page is already open", async () => {
+    stubFetch();
+    render(
+      <MemoryRouter initialEntries={["/finance/transactions?typeId=34&itemLabel=Tritanium"]}>
+        <Link to="/finance/transactions?typeId=35&itemLabel=Pyerite">Record in Finance</Link>
+        <Routes>
+          <Route path="/finance/*" element={<FinanceWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Item: Tritanium")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Record in Finance" }));
+    expect(await screen.findByText("Item: Pyerite")).toBeInTheDocument();
+    expect(screen.queryByText("Item: Tritanium")).not.toBeInTheDocument();
   });
 
   test("the Analytics tab loads the analytics view on demand", async () => {
