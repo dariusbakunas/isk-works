@@ -706,6 +706,21 @@ struct FixtureSdeRepository;
 
 #[async_trait]
 impl iskworks_sde::FakeSdeRead for FixtureSdeRepository {
+    async fn resolve_npc_stations(
+        &self,
+        _: &[i64],
+    ) -> Result<Vec<iskworks_sde::NpcStationSearchResult>, SdeError> {
+        Ok(Vec::new())
+    }
+
+    async fn list_regions(&self) -> Result<Vec<iskworks_sde::RegionSummary>, SdeError> {
+        Ok(Vec::new())
+    }
+
+    async fn region_stargate_edges(&self, _: i64) -> Result<Vec<(i64, i64)>, SdeError> {
+        Ok(Vec::new())
+    }
+
     async fn active_sde(&self) -> Result<Option<ActiveSde>, SdeError> {
         Ok(Some(ActiveSde {
             import_id: uuid::Uuid::nil(),

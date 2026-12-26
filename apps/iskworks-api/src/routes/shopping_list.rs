@@ -101,11 +101,12 @@ async fn view_list(State(state): State<AppState>) -> Result<Json<ShoppingListVie
         .shopping_list_service()?
         .view(workspace_id, owner_id, default_market)
         .await?;
-    // Keeps what is left to buy priced from now on.
+    // Keeps what is left to buy priced from now on, and what is on order
+    // compared with other buyers.
     let items = view
         .items
         .iter()
-        .filter(|item| item.to_buy > 0)
+        .filter(|item| item.to_buy + item.on_order > 0)
         .map(|item| (item.type_id, item.name.clone()))
         .collect();
     register_price_coverage(&state, workspace_id, view.market.scope, items);

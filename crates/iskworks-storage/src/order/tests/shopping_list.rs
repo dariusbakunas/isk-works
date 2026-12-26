@@ -1,8 +1,9 @@
 use chrono::Duration;
 use iskworks_core::fitting::FitId;
 use iskworks_core::shopping_list::{
-    NewShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingLine, ShoppingListRepository,
-    ShoppingListSettings, SHOPPING_BUILDS_MAX, SHOPPING_LINE_MAX, SHOPPING_QUANTITY_MAX,
+    NewShoppingEntry, ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingLine,
+    ShoppingListRepository, ShoppingListSettings, SHOPPING_BUILDS_MAX, SHOPPING_LINE_MAX,
+    SHOPPING_QUANTITY_MAX,
 };
 use iskworks_core::{MarketScope, StoreError};
 
@@ -16,6 +17,11 @@ fn lines(lines: &[(i64, u64)]) -> Vec<ShoppingLine> {
         .iter()
         .map(|&(type_id, quantity)| ShoppingLine { type_id, quantity })
         .collect()
+}
+
+fn held(entry: &ShoppingEntry) -> Vec<(i64, u64)> {
+    let lines = entry.lines.iter();
+    lines.map(|line| (line.type_id, line.quantity)).collect()
 }
 
 fn new_entry(label: &str, quantity: u64, of: &[(i64, u64)]) -> NewShoppingEntry {
@@ -226,7 +232,9 @@ async fn adding_a_fit_again_replaces_its_lines_and_adds_ships(pool: PgPool) {
     assert_eq!(entries[0].fit_id, None);
     assert_eq!(entries[0].label, "Harpy v2");
     assert_eq!(entries[0].quantity, 5);
-    assert_eq!(entries[0].lines, lines(&[(34, 4)]));
+    assert_eq!(held(&entries[0]), [(34, 4)]);
+    // Its lines are as old as the entry, not as the last change.
+    assert_eq!(entries[0].lines[0].added_at, entries[0].added_at);
 }
 
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
@@ -239,6 +247,17 @@ async fn loose_items_share_one_entry(pool: PgPool) {
     assert_eq!(list.shopping_entries(workspace_id).await.unwrap(), []);
 
     list.add_shopping_items(workspace_id, lines(&[(34, 10), (35, 5)]))
+        .await
+        .unwrap();
+    let now = crate::db_now();
+    sqlx::query("UPDATE shopping_list_lines SET added_at = $1 WHERE type_id = 34")
+        .bind(now - Duration::hours(2))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE shopping_list_lines SET added_at = $1 WHERE type_id = 35")
+        .bind(now)
+        .execute(&pool)
         .await
         .unwrap();
     list.add_shopping_items(workspace_id, lines(&[(34, 7)]))
@@ -254,7 +273,9 @@ async fn loose_items_share_one_entry(pool: PgPool) {
     let entries = list.shopping_entries(workspace_id).await.unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].kind, ShoppingEntryKind::Items);
-    assert_eq!(entries[0].lines, lines(&[(34, 17), (35, 2)]));
+    assert_eq!(held(&entries[0]), [(34, 17), (35, 2)]);
+    assert!(entries[0].lines[0].added_at < now - Duration::hours(1));
+    assert!(entries[0].lines[1].added_at >= now);
     assert!(matches!(
         list.set_shopping_quantity(workspace_id, entries[0].id, 2)
             .await,
