@@ -271,6 +271,18 @@ impl From<iskworks_app::PublicContractsError> for ApiError {
     }
 }
 
+impl From<iskworks_app::ShoppingListError> for ApiError {
+    fn from(value: iskworks_app::ShoppingListError) -> Self {
+        match value {
+            iskworks_app::ShoppingListError::Store(error) => Self::Store(error),
+            iskworks_app::ShoppingListError::Inventory(error) => Self::Inventory(error),
+            iskworks_app::ShoppingListError::Industry(error) => Self::Industry(error),
+            iskworks_app::ShoppingListError::Market(error) => Self::Market(error),
+            iskworks_app::ShoppingListError::Sde(error) => error.into(),
+        }
+    }
+}
+
 impl From<iskworks_app::MarketOrdersError> for ApiError {
     fn from(value: iskworks_app::MarketOrdersError) -> Self {
         match value {

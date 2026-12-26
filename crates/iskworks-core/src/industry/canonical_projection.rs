@@ -336,6 +336,9 @@ impl IndustryService {
             }
         }
         let mut market_evidence = GraphMarketEvidence::default();
+        if self.quantities_only {
+            scopes.clear();
+        }
         for scope in scopes {
             if market_evidence.get(scope).is_none() {
                 market_evidence.set(

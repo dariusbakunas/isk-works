@@ -54,7 +54,10 @@ impl IndustryService {
         // The manual price list is only an optional fallback for items with
         // no market coverage -- market scope pricing is always primary, so
         // an unconfigured list is not an error.
-        let manual_price_list = match command.manual_price_list_id {
+        let manual_price_list = match command
+            .manual_price_list_id
+            .filter(|_| !self.quantities_only)
+        {
             Some(id) => {
                 let source = self.repository.get_price_source(workspace_id, id).await?;
                 if Some(source.revision) != command.expected_manual_price_list_revision {
@@ -164,8 +167,11 @@ impl IndustryService {
             max_runs_per_job,
             facility.as_ref(),
         )?;
-        let expansion = self
-            .expand_component_tree(
+        // The expansion only prices these same requirements.
+        let expansion = if self.quantities_only {
+            None
+        } else {
+            self.expand_component_tree(
                 workspace_id,
                 owner_id,
                 command.recipe,
@@ -176,7 +182,8 @@ impl IndustryService {
                     effective_root_requirements: &effective_root_requirements,
                 },
             )
-            .await?;
+            .await?
+        };
         let pricing_selections = crate::normalize_pricing_selections(command.pricing_selections)?;
         let (price_inputs, item_pricing_policies) =
             resolve_planner_pricing(&build, pricing_selections.clone())?;
@@ -199,25 +206,23 @@ impl IndustryService {
             market_evidence.and_then(|evidence| evidence.get(command.material_scope));
         let output_evidence =
             market_evidence.and_then(|evidence| evidence.get(command.output_scope));
-        let mut market_items = self
-            .repository
-            .derive_market_price_items(
-                workspace_id,
-                command.material_scope,
-                material_requests.clone(),
-                material_evidence,
-            )
-            .await?;
-        market_items.extend(
-            self.repository
-                .derive_market_price_items(
-                    workspace_id,
-                    command.output_scope,
-                    output_requests.clone(),
-                    output_evidence,
-                )
-                .await?,
-        );
+        let mut market_items = Vec::new();
+        if !self.quantities_only {
+            for (scope, requests, evidence) in [
+                (
+                    command.material_scope,
+                    &material_requests,
+                    material_evidence,
+                ),
+                (command.output_scope, &output_requests, output_evidence),
+            ] {
+                market_items.extend(
+                    self.repository
+                        .derive_market_price_items(workspace_id, scope, requests.clone(), evidence)
+                        .await?,
+                );
+            }
+        }
         if let Some(manual_source) = manual_price_list.as_ref() {
             let resolved: BTreeSet<i64> = market_items.iter().map(|item| item.type_id).collect();
             let manual_items: BTreeMap<i64, &PriceSourceItem> = manual_source

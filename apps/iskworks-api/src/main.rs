@@ -104,6 +104,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         as Arc<dyn iskworks_core::order::BlueprintCopyCostRepository>;
     let inventory_runway_repository = Arc::new(PgOrderRepository::new(repository.pool().clone()))
         as Arc<dyn iskworks_core::InventoryRunwayRepository>;
+    let shopping_list_repository = Arc::new(iskworks_storage::PgShoppingListRepository::new(
+        repository.pool().clone(),
+    ))
+        as Arc<dyn iskworks_core::shopping_list::ShoppingListRepository>;
     let esi_repository = Arc::new(PgEsiRepository::new(repository.pool().clone()));
     let pg_market_repository = Arc::new(PgMarketRepository::new(repository.pool().clone()));
     let market_repository = pg_market_repository.clone() as Arc<dyn MarketRepository>;
@@ -170,6 +174,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_ticket_job_repository(ticket_job_repository)
         .with_copy_cost_repository(copy_cost_repository)
         .with_inventory_runway_repository(inventory_runway_repository)
+        .with_shopping_list_repository(shopping_list_repository)
         .with_inventory_consumption_repository(
             inventory_repository.clone() as Arc<dyn iskworks_core::InventoryConsumptionRepository>
         )

@@ -200,12 +200,19 @@ impl RecordingStore for PgOrderRepository {
         .await
         .map_err(map_error)?;
 
-        if events.iter().any(|event| {
-            event.workspace_id != workspace_id.0
-                || event.owner_id != ticket_owner_id
-                || event.reversed_by_event_id.is_some()
-        }) {
+        if events
+            .iter()
+            .any(|event| event.workspace_id != workspace_id.0 || event.owner_id != ticket_owner_id)
+        {
             return Err(OrderError::RecordingEvidenceInvalid);
+        }
+        // Reversed from Inventory rather than the ticket; the check under the
+        // balance locks below catches one that commits after this read.
+        if events
+            .iter()
+            .any(|event| event.reversed_by_event_id.is_some())
+        {
+            return Err(OrderError::RecordingAlreadyReversed);
         }
         match recording.kind {
             TicketInventoryRecordingKind::Acquisition => {

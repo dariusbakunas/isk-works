@@ -256,7 +256,7 @@ fn observed_sp_per_minute(
     };
     let minutes = (entry.finish_date? - entry.start_date?).num_seconds() as f64 / 60.0;
     let sp = (entry.level_end_sp? - entry.training_start_sp?) as f64;
-    (minutes > 0.0 && sp > 0.0).then(|| (entry.skill_id, sp / minutes))
+    (minutes > 0.0 && sp > 0.0).then_some((entry.skill_id, sp / minutes))
 }
 
 #[must_use]

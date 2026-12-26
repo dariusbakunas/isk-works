@@ -31,6 +31,7 @@ mod pi_planner;
 mod planetary;
 mod public_contracts;
 mod public_market;
+mod shopping_list;
 mod skill_plans;
 mod skills_catalogue;
 mod sync_metrics;
@@ -107,6 +108,11 @@ pub use public_contracts::{
     RegionCoverage, SearchRequest,
 };
 pub use public_market::PublicMarketService;
+pub use shopping_list::{
+    ShoppingEntryView, ShoppingEpicView, ShoppingItemSourceView, ShoppingItemView,
+    ShoppingListError, ShoppingListService, ShoppingListView, ShoppingMarketView,
+    ShoppingTotalsView,
+};
 pub use skill_plans::{
     CharacterPlanProgress, ImportedSkillPlan, PlanTextPreview, SkillPlanDetail, SkillPlanEntryView,
     SkillPlanHeader, SkillPlanProgress, SkillPlanService, SkillPlanSummary,

@@ -196,6 +196,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::planetary::router())
         .merge(routes::pi_planner::router())
         .merge(routes::pi_saved_plans::router())
+        .merge(routes::shopping_list::router())
         .merge(routes::skills::router())
         .merge(routes::fittings::router())
         .merge(routes::types::router())

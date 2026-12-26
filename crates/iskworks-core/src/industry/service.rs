@@ -201,6 +201,8 @@ pub struct IndustryService {
     repository: Arc<dyn IndustryRepository>,
     pub(super) sde_repository: Arc<dyn SdeReadRepository>,
     counters: Arc<PlannerCounters>,
+    /// See [`IndustryService::quantities_only`].
+    pub(super) quantities_only: bool,
 }
 
 /// Deterministic work counters of one [`IndustryService`] instance (one per
@@ -458,7 +460,18 @@ impl IndustryService {
             repository,
             sde_repository,
             counters: Arc::new(PlannerCounters::default()),
+            quantities_only: false,
         }
+    }
+
+    /// Plans quantities without prices: skips the market and price list
+    /// reads and the per-component cost breakdown, which are most of a
+    /// projection's work. Quantities, runs and allocations are the same;
+    /// every cost comes out unpriced.
+    #[must_use]
+    pub fn quantities_only(mut self) -> Self {
+        self.quantities_only = true;
+        self
     }
 
     pub(super) fn counters(&self) -> &PlannerCounters {

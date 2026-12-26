@@ -55,6 +55,7 @@ pub mod production_dependency;
 mod production_stage;
 pub mod public_contract;
 mod retry_policy;
+pub mod shopping_list;
 pub mod skill_plans;
 pub mod skills;
 mod store_error;

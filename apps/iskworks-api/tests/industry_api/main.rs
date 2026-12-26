@@ -1534,6 +1534,7 @@ mod canonical_producers;
 mod default_blueprint;
 mod facility_defaults;
 mod optimize_sourcing;
+mod shopping_list;
 
 // ---------------------------------------------------------------------------
 // Linked-build fixtures

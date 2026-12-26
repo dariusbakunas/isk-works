@@ -25,6 +25,7 @@ pub(crate) mod pi_planner;
 pub(crate) mod pi_saved_plans;
 pub(crate) mod planetary;
 pub(crate) mod sde;
+pub(crate) mod shopping_list;
 pub(crate) mod skills;
 pub(crate) mod types;
 pub(crate) mod workspace;

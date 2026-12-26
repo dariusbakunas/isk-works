@@ -390,6 +390,24 @@ pub fn project_create_coverage(
     })
 }
 
+#[derive(Debug, Error)]
+pub enum ProductionError {
+    #[error("build was not found")]
+    BuildNotFound,
+    #[error("inventory arithmetic exceeds the supported range")]
+    ArithmeticOverflow,
+    #[error("the ESI holding changed while reconciliation policy was being updated")]
+    ReconciliationContributorChanged,
+    #[error("persistence failed: {0}")]
+    Persistence(String),
+}
+
+pub fn required_quantity(per_run: u64, runs: u64) -> Result<u64, ProductionError> {
+    per_run
+        .checked_mul(runs)
+        .ok_or(ProductionError::ArithmeticOverflow)
+}
+
 #[cfg(test)]
 mod candidate_coverage_tests {
     use super::*;
@@ -510,22 +528,4 @@ mod candidate_coverage_tests {
         assert!(coverage.complete_quantity_coverage);
         assert!(coverage.complete_cost_coverage);
     }
-}
-
-#[derive(Debug, Error)]
-pub enum ProductionError {
-    #[error("build was not found")]
-    BuildNotFound,
-    #[error("inventory arithmetic exceeds the supported range")]
-    ArithmeticOverflow,
-    #[error("the ESI holding changed while reconciliation policy was being updated")]
-    ReconciliationContributorChanged,
-    #[error("persistence failed: {0}")]
-    Persistence(String),
-}
-
-pub fn required_quantity(per_run: u64, runs: u64) -> Result<u64, ProductionError> {
-    per_run
-        .checked_mul(runs)
-        .ok_or(ProductionError::ArithmeticOverflow)
 }

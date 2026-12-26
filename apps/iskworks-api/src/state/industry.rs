@@ -32,6 +32,8 @@ pub(crate) struct IndustryDeps {
         Option<Arc<dyn iskworks_core::FinanceAnalyticsRepository>>,
     pub(super) inventory_runway_repository:
         Option<Arc<dyn iskworks_core::InventoryRunwayRepository>>,
+    pub(super) shopping_list_repository:
+        Option<Arc<dyn iskworks_core::shopping_list::ShoppingListRepository>>,
     pub(super) inventory_consumption_repository:
         Option<Arc<dyn iskworks_core::InventoryConsumptionRepository>>,
     pub(super) blueprint_library_repository:
@@ -120,6 +122,15 @@ impl AppState {
         repository: Arc<dyn iskworks_core::InventoryRunwayRepository>,
     ) -> Self {
         self.industry.inventory_runway_repository = Some(repository);
+        self
+    }
+
+    #[must_use]
+    pub fn with_shopping_list_repository(
+        mut self,
+        repository: Arc<dyn iskworks_core::shopping_list::ShoppingListRepository>,
+    ) -> Self {
+        self.industry.shopping_list_repository = Some(repository);
         self
     }
 
@@ -445,6 +456,29 @@ impl AppState {
             .ok_or(ApiError::ServiceUnavailable(
                 "Inventory runway persistence is unavailable.",
             ))
+    }
+
+    pub(crate) fn shopping_list_service(
+        &self,
+    ) -> Result<iskworks_app::ShoppingListService, ApiError> {
+        let list =
+            self.industry
+                .shopping_list_repository
+                .clone()
+                .ok_or(ApiError::ServiceUnavailable(
+                    "Shopping list persistence is unavailable.",
+                ))?;
+        let service = iskworks_app::ShoppingListService::new(
+            list,
+            self.inventory_runway_repository()?,
+            self.industry_repository()?,
+            self.sde_repository.clone(),
+            self.market_repository()?,
+        );
+        Ok(match self.character_views.fit_repository.clone() {
+            Some(fits) => service.with_fits(fits),
+            None => service,
+        })
     }
 
     pub(crate) fn inventory_consumption_repository(
