@@ -301,6 +301,42 @@ fn allocate_free_stock(facts: &RunwayFacts, lines: &mut [Line]) {
     }
 }
 
+/// What one open Epic still needs of one type, and how free stock meets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunwayEpicDemand {
+    pub order_id: OrderId,
+    pub type_id: i64,
+    /// Still to be used (`required - consumed`).
+    pub outstanding: u64,
+    /// Free (unreserved) stock this Epic gets, oldest Epic first.
+    pub free_claimed: u64,
+    /// Met by neither reservations nor free stock.
+    pub short: u64,
+}
+
+/// Every open Epic's demand after the same free-stock allocation
+/// [`build_runway`] reports, oldest Epic first, then by type.
+#[must_use]
+pub fn runway_epic_demands(facts: &RunwayFacts) -> Vec<RunwayEpicDemand> {
+    let mut lines = lines(facts, &RunwayFilter::default(), |_| MaterialCategory::Other);
+    allocate_free_stock(facts, &mut lines);
+    lines.sort_by_key(|line| {
+        let epic = &facts.epics[line.epic_index];
+        (epic.created_at, epic.order_id.0, line.type_id)
+    });
+    lines
+        .into_iter()
+        .filter(|line| line.outstanding > 0)
+        .map(|line| RunwayEpicDemand {
+            order_id: line.order_id,
+            type_id: line.type_id,
+            outstanding: line.outstanding,
+            free_claimed: line.remaining_need - line.short,
+            short: line.short,
+        })
+        .collect()
+}
+
 #[must_use]
 pub fn build_runway(facts: &RunwayFacts, filter: &RunwayFilter) -> InventoryRunway {
     let types: HashMap<i64, &RunwayTypeFact> = facts
