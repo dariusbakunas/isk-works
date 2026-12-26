@@ -7,7 +7,7 @@
 //! counted for two of them. The caller projects the Builds, which needs
 //! repositories; everything here is pure apart from the storage port.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -31,8 +31,10 @@ mod tests;
 
 /// Longest entry label, in characters.
 pub const SHOPPING_LABEL_MAX: usize = 200;
-/// Largest quantity of one line, and of one entry.
-pub const SHOPPING_QUANTITY_MAX: u64 = 1_000_000_000_000;
+/// Most units on one line.
+pub const SHOPPING_LINE_MAX: u64 = 1_000_000_000_000;
+/// Most attempts or ships on one entry.
+pub const SHOPPING_QUANTITY_MAX: u64 = 100_000;
 /// Most Builds on the list: each one is projected on every read.
 pub const SHOPPING_BUILDS_MAX: usize = 50;
 /// Most types in one write.
@@ -143,10 +145,20 @@ impl NewShoppingEntry {
     }
 }
 
+/// An entry's quantity (attempts or ships).
 pub fn validated_quantity(quantity: u64) -> Result<u64, StoreError> {
-    if quantity == 0 || quantity > SHOPPING_QUANTITY_MAX {
+    within(quantity, SHOPPING_QUANTITY_MAX)
+}
+
+/// One line's quantity.
+pub fn validated_line_quantity(quantity: u64) -> Result<u64, StoreError> {
+    within(quantity, SHOPPING_LINE_MAX)
+}
+
+fn within(quantity: u64, max: u64) -> Result<u64, StoreError> {
+    if quantity == 0 || quantity > max {
         return Err(StoreError::Validation(format!(
-            "quantity must be 1 to {SHOPPING_QUANTITY_MAX}"
+            "quantity must be 1 to {max}"
         )));
     }
     Ok(quantity)
@@ -165,7 +177,8 @@ pub fn validated_lines(lines: Vec<ShoppingLine>) -> Result<Vec<ShoppingLine>, St
             return Err(StoreError::Validation("typeId must be positive".into()));
         }
         let total = by_type.entry(line.type_id).or_default();
-        *total = validated_quantity(total.saturating_add(validated_quantity(line.quantity)?))?;
+        *total =
+            validated_line_quantity(total.saturating_add(validated_line_quantity(line.quantity)?))?;
     }
     Ok(by_type
         .into_iter()
@@ -203,8 +216,8 @@ pub trait ShoppingListRepository: Send + Sync {
         workspace_id: WorkspaceId,
     ) -> Result<Vec<ShoppingEntry>, StoreError>;
 
-    /// Puts a root Build on the list. One already there and counting is
-    /// left as it is; one an Epic has replaced counts again from now.
+    /// Puts a root Build on the list. One already there is added anew: it
+    /// counts from now, also when an Epic had replaced it.
     /// `Validation` for a Build inside another plan, or past
     /// [`SHOPPING_BUILDS_MAX`].
     async fn add_shopping_build(
@@ -214,7 +227,8 @@ pub trait ShoppingListRepository: Send + Sync {
     ) -> Result<ShoppingEntryId, StoreError>;
 
     /// Adds a fit. One already there takes the new label and lines, and
-    /// its quantity grows by the new one.
+    /// its quantity grows by the new one. `Validation` when that passes
+    /// [`SHOPPING_QUANTITY_MAX`].
     async fn add_shopping_fit(
         &self,
         workspace_id: WorkspaceId,
@@ -229,7 +243,8 @@ pub trait ShoppingListRepository: Send + Sync {
         entry: NewShoppingEntry,
     ) -> Result<ShoppingEntryId, StoreError>;
 
-    /// Adds to the loose items' quantities.
+    /// Adds to the loose items' quantities. `Validation` when one passes
+    /// [`SHOPPING_LINE_MAX`].
     async fn add_shopping_items(
         &self,
         workspace_id: WorkspaceId,

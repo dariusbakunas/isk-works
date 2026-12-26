@@ -72,6 +72,7 @@ mod sde_import;
 mod sde_invention;
 mod sde_read;
 mod sde_type_info;
+mod shopping_list;
 mod skill_plans;
 mod sql;
 mod wallet_recording;
@@ -81,6 +82,7 @@ pub use pi_planner::PgPiPlannerInputsRepository;
 pub use pi_saved_plans::PgPiSavedPlansRepository;
 pub use public_contracts::PgPublicContractRepository;
 pub use sde_import::PgSdeRepository;
+pub use shopping_list::PgShoppingListRepository;
 pub use skill_plans::PgSkillPlanRepository;
 pub use workspace::PgWorkspaceRepository;
 

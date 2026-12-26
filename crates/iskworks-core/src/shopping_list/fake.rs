@@ -2,6 +2,7 @@
 //! registered with [`FakeShoppingList::with_build`]; any other is refused.
 //! It doesn't model Epics replacing a Build: that is a storage query.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::*;
@@ -88,16 +89,10 @@ impl ShoppingListRepository for FakeShoppingList {
             .iter()
             .find(|(workspace, build, _)| *workspace == workspace_id && *build == build_id)
             .ok_or(StoreError::NotFound)?;
-        let existing = self
-            .entries
+        self.entries
             .lock()
             .unwrap()
-            .iter()
-            .find(|(_, entry)| entry.build_id == Some(build_id))
-            .map(|(_, entry)| entry.id);
-        if let Some(id) = existing {
-            return Ok(id);
-        }
+            .retain(|(_, entry)| entry.build_id != Some(build_id));
         let new = NewShoppingEntry {
             label: name.clone(),
             quantity: 1,

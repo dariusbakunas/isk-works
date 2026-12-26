@@ -268,7 +268,7 @@ fn a_new_entry_is_trimmed_and_checked() {
         new("Harpy", 1, &[]),
         new("Harpy", 1, &[(34, 0)]),
         new("Harpy", 1, &[(0, 1)]),
-        new("Harpy", 1, &[(34, SHOPPING_QUANTITY_MAX), (34, 1)]),
+        new("Harpy", 1, &[(34, SHOPPING_LINE_MAX), (34, 1)]),
     ] {
         assert!(matches!(
             invalid.validated(),
