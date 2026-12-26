@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { addShoppingFit } from "../../../api/shopping-list";
 import { AURA, FIT_ID, meta, pilots, statsView, stubFetch } from "./fixtures";
 import { location, renderPage } from "./render";
 
@@ -17,7 +18,18 @@ const tagWrites = (fetchSpy: ReturnType<typeof stubFetch>) =>
       tags: JSON.parse((init as RequestInit).body as string).tags,
     }));
 
+vi.mock("../../../api/shopping-list", () => ({ addShoppingFit: vi.fn(async () => ({ entryId: "e1" })) }));
+
 describe("Fittings › fit view", () => {
+  test("one ship of the saved fit can be added to the shopping list", async () => {
+    stubFetch();
+    window.localStorage.clear();
+    renderPage(`/fittings/${FIT_ID}`, { toolWindows: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Add to shopping list" }));
+    expect(await screen.findByRole("button", { name: "View list" })).toBeInTheDocument();
+    expect(addShoppingFit).toHaveBeenCalledWith(FIT_ID, 1);
+  });
+
   test("the ship, its modules and their loaded charges open in Type Info", async () => {
     stubFetch();
     window.localStorage.clear();

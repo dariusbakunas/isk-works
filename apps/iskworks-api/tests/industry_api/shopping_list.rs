@@ -680,3 +680,21 @@ async fn what_cannot_be_added_is_refused() {
     }
     assert_eq!(view(&app).await["items"], json!([]));
 }
+
+#[tokio::test]
+async fn the_builds_on_the_list_are_known_without_planning_them() {
+    let app = list_of(vec![plan("Rifter")], |_| RunwayFacts::default()).await;
+    let builds = "/api/shopping-list/builds";
+    let (status, listed) = send(&app, "GET", builds, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = &view(&app).await["entries"][0];
+    assert_eq!(listed, json!({ "buildIds": [entry["buildId"]] }));
+
+    let entry = format!(
+        "/api/shopping-list/entries/{}",
+        entry["id"].as_str().unwrap()
+    );
+    send(&app, "DELETE", &entry, Value::Null).await;
+    let (_, listed) = send(&app, "GET", builds, Value::Null).await;
+    assert_eq!(listed, json!({ "buildIds": [] }));
+}

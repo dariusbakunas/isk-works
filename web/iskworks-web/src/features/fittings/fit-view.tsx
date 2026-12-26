@@ -14,7 +14,9 @@ import {
   type FlyabilityStatus,
   type SlotKind,
 } from "../../api/fittings";
+import { addShoppingFit } from "../../api/shopping-list";
 import { EveTypeImage } from "../../components/eve-type-image";
+import { AddToShoppingList } from "../../components/shopping-list/add-to-shopping-list";
 import { TypeInfoButton } from "../../components/type-info/type-info-button";
 import { ConfirmDialog, InlineAlert } from "../../components/primitives";
 import { PRIVATE_ATTR } from "../../observability/private";
@@ -206,6 +208,7 @@ function Header({
             Copy for in-game import
           </button>
           {copied ? <span className="text-xs text-positive" role="status">Copied</span> : null}
+          {editing ? null : <AddToShoppingList add={() => addShoppingFit(fit.id, 1)} />}
           <button
             className="iw-button-secondary gap-1.5"
             onClick={() =>

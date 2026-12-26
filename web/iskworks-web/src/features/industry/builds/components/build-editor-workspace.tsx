@@ -11,6 +11,7 @@ import {
 import { EmptyState, InlineAlert, PageHeader, Panel, StatusBadge } from "../../../../components/primitives";
 import { apiMessage } from "../../../../api/api-error";
 import { Field } from "../../../../components/field";
+import { AddBuildToShoppingList } from "../../../../components/shopping-list/add-to-shopping-list";
 import { BuildPlanner } from "../planner/build-planner";
 import {
   CreateCandidateResults,
@@ -469,6 +470,9 @@ export function BuildEditorWorkspace({
               >
                 Optimize sourcing
               </button>
+            ) : null}
+            {selectedEpicId === null ? (
+              <AddBuildToShoppingList buildId={initialBuild.id} save={editor.queueSaveIfChanged} />
             ) : null}
             {selectedEpicId ? (
               // An Epic is shown: add work to it rather than freeze another.

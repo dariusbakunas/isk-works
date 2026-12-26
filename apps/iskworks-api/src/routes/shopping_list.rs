@@ -61,6 +61,12 @@ struct AddEntryResponse {
     entry_id: ShoppingEntryId,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedBuildsResponse {
+    build_ids: Vec<BuildId>,
+}
+
 #[derive(Debug, Deserialize)]
 struct QuantityRequest {
     quantity: u64,
@@ -77,6 +83,7 @@ struct SettingsRequest {
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/shopping-list", get(view_list).delete(clear_list))
+        .route("/api/shopping-list/builds", get(listed_builds))
         .route("/api/shopping-list/entries", post(add_entry))
         .route(
             "/api/shopping-list/entries/:id",
@@ -103,6 +110,18 @@ async fn view_list(State(state): State<AppState>) -> Result<Json<ShoppingListVie
         .collect();
     register_price_coverage(&state, workspace_id, view.market.scope, items);
     Ok(Json(view))
+}
+
+/// Which Builds are on the list, without working out what they need.
+async fn listed_builds(
+    State(state): State<AppState>,
+) -> Result<Json<ListedBuildsResponse>, ApiError> {
+    let (workspace_id, _) = workspace_context(&state).await?;
+    let build_ids = state
+        .shopping_list_service()?
+        .listed_builds(workspace_id)
+        .await?;
+    Ok(Json(ListedBuildsResponse { build_ids }))
 }
 
 async fn clear_list(State(state): State<AppState>) -> Result<StatusCode, ApiError> {

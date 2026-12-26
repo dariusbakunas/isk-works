@@ -2,12 +2,14 @@ import { ClipboardCopy, Truck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { InventionOption, InventionQuote, ScienceJobFee } from "../../../api/invention";
+import { addShoppingInvention } from "../../../api/shopping-list";
 import { IskCompact } from "../../../components/money";
 import { PlannerInspectorShell } from "../../../components/planner-inspector-shell";
 import { SHIPPING_KIND, shippingStateWith } from "../../../components/shipping/shipping-state";
+import { AddToShoppingList } from "../../../components/shopping-list/add-to-shopping-list";
 import { useToolWindows } from "../../../components/tool-windows/tool-windows-context";
 import { formatDuration, formatPercent } from "../../../lib/formatting";
-import { formatChance, gapLabel, optionKey, optionName, shoppingLines, shoppingListText } from "./invention-format";
+import { formatChance, gapLabel, optionKey, optionName, shoppingEntry, shoppingLines, shoppingListText } from "./invention-format";
 
 /** One option in full: what an attempt costs, what it yields, and what to
  * have on hand for the target runs. */
@@ -116,6 +118,13 @@ export function InventionInspector({
                 <ClipboardCopy aria-hidden="true" className="mr-1.5 inline h-3.5 w-3.5" />
                 {copied ? "Copied" : "Copy shopping list"}
               </button>
+              <div className="mt-1 flex flex-col gap-1">
+                <AddToShoppingList
+                  add={() => addShoppingInvention(shoppingEntry(quote, option))}
+                  className="iw-button-secondary min-h-7 w-full"
+                  key={`${quote.productTypeId}:${optionKey(option)}:${option.attempts.confident}`}
+                />
+              </div>
               {windows ? (
                 <button
                   className="iw-button-secondary mt-1 min-h-7 w-full"

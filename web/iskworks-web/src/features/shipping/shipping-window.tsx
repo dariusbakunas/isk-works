@@ -1,9 +1,10 @@
-import { ClipboardCopy, ClipboardPaste, Plus, Trash2, X } from "lucide-react";
+import { ClipboardCopy, ClipboardPaste, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { resolveTypes, searchTypes, type TypeSearchResult } from "../../api/sde";
+import { resolveTypes } from "../../api/sde";
 import { CopyValueButton } from "../../components/copy-value-button";
 import { EveTypeImage } from "../../components/eve-type-image";
+import { AddItem, PasteList, itemInputClass } from "../../components/item-entry";
 import {
   applyResolved,
   clampQuantity,
@@ -11,7 +12,6 @@ import {
   namesToResolve,
   normalizeShipping,
   parseHold,
-  parseItemList,
   planShipments,
   shipmentText,
   toMicro,
@@ -21,11 +21,8 @@ import {
 } from "../../components/shipping/shipping-state";
 import type { ToolWindowRenderProps } from "../../components/tool-windows/tool-windows-context";
 import { TypeInfoButton } from "../../components/type-info/type-info-button";
-import { useDebouncedLookup } from "../../hooks/use-debounced-lookup";
 
 const DIVIDER = "border-[#171f2c]";
-const input =
-  "h-7 min-w-0 border border-border bg-background px-2 text-[11px] text-foreground placeholder:text-subtle focus:border-primary focus:outline-none";
 const sectionTitle = "text-[8px] font-semibold uppercase tracking-[.14em] text-subtle";
 
 /** Looks up the window's pending lines and folds them into its items. */
@@ -52,135 +49,6 @@ function usePendingLookup(state: ShippingState, setState: (next: ShippingState) 
   }, [state.pending, attempt]);
 
   return { failed, retry: () => setAttempt((count) => count + 1) };
-}
-
-function AddItem({ onAdd }: { onAdd: (line: PendingLine) => void }) {
-  const [query, setQuery] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [searchFailed, setSearchFailed] = useState(false);
-  const lookup = useDebouncedLookup<TypeSearchResult>(query, searchTypes, () => setSearchFailed(true));
-
-  // Picking an item only chooses it: the quantity comes next, then Add.
-  const [picked, setPicked] = useState<TypeSearchResult | null>(null);
-  const nameInput = useRef<HTMLInputElement>(null);
-  const quantityInput = useRef<HTMLInputElement>(null);
-
-  function pick(type: TypeSearchResult) {
-    setPicked(type);
-    setQuery(type.typeName);
-    quantityInput.current?.focus();
-    quantityInput.current?.select();
-  }
-
-  function add() {
-    if (!picked) return;
-    onAdd({ name: picked.typeName, quantity: Math.max(1, clampQuantity(Number(quantity))) });
-    setPicked(null);
-    setQuery("");
-    setQuantity("1");
-    nameInput.current?.focus();
-  }
-
-  return (
-    <div className="relative flex gap-1">
-      <input
-        aria-label="Add an item"
-        className={`${input} flex-1`}
-        onChange={(event) => {
-          setSearchFailed(false);
-          setPicked(null);
-          setQuery(event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
-          if (picked) add();
-          else if (lookup.results[0]) pick(lookup.results[0]);
-        }}
-        placeholder="Add an item…"
-        ref={nameInput}
-        value={query}
-      />
-      <input
-        aria-label="Quantity to add"
-        className={`${input} w-20 text-right font-mono tabular-nums`}
-        inputMode="numeric"
-        onChange={(event) => setQuantity(event.target.value.replace(/\D/g, ""))}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") add();
-        }}
-        ref={quantityInput}
-        value={quantity}
-      />
-      <button
-        className="iw-button-primary min-h-7 gap-1 px-2 text-[10px]"
-        disabled={!picked}
-        onClick={add}
-        title={picked ? `Add ${picked.typeName}` : "Pick an item first"}
-        type="button"
-      >
-        <Plus aria-hidden="true" className="h-3 w-3" />
-        Add
-      </button>
-      {!picked && query.trim().length >= 2 ? (
-        <ul
-          aria-label="Matching items"
-          className="absolute left-0 right-0 top-full z-10 mt-px max-h-56 overflow-y-auto border border-border bg-[#151b23] shadow-2xl"
-        >
-          {lookup.results.map((type) => (
-            <li key={type.typeId}>
-              <button
-                className="flex h-7 w-full items-center gap-2 px-2 text-left text-[10px] hover:bg-[#1a222c] focus-visible:bg-[#1a222c] focus-visible:outline-none"
-                onClick={() => pick(type)}
-                type="button"
-              >
-                <EveTypeImage size={18} typeId={type.typeId} typeName={type.typeName} />
-                <span className="truncate text-foreground">{type.typeName}</span>
-                {type.groupName ? <span className="ml-auto shrink-0 text-[9px] text-subtle">{type.groupName}</span> : null}
-              </button>
-            </li>
-          ))}
-          {lookup.results.length === 0 ? (
-            <li className="px-2 py-1.5 text-[10px] text-subtle">
-              {searchFailed ? "Couldn't search items." : lookup.searching ? "Searching…" : "No items match."}
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-function PasteList({ onAdd, onClose }: { onAdd: (lines: PendingLine[]) => void; onClose: () => void }) {
-  const [text, setText] = useState("");
-  const lines = useMemo(() => parseItemList(text), [text]);
-  return (
-    <div className="mt-1 border border-border bg-background p-2">
-      <textarea
-        aria-label="Item list"
-        autoFocus
-        className="h-28 w-full resize-y border border-border bg-panel p-2 font-mono text-[10px] text-foreground placeholder:text-subtle focus:border-primary focus:outline-none"
-        onChange={(event) => setText(event.target.value)}
-        placeholder={"Tritanium 12000\nDatacore - Mechanical Engineering 40\n\nor rows copied from an inventory or multibuy window"}
-        value={text}
-      />
-      <div className="mt-1 flex items-center justify-end gap-1">
-        <button className="iw-button-secondary min-h-7 text-[10px]" onClick={onClose} type="button">
-          Cancel
-        </button>
-        <button
-          className="iw-button-primary min-h-7 text-[10px]"
-          disabled={lines.length === 0}
-          onClick={() => {
-            onAdd(lines);
-            onClose();
-          }}
-          type="button"
-        >
-          {lines.length > 0 ? `Add ${lines.length.toLocaleString("en-US")} ${lines.length === 1 ? "line" : "lines"}` : "Add items"}
-        </button>
-      </div>
-    </div>
-  );
 }
 
 function ShipmentCard({ index, shipment, holdMicro }: { index: number; shipment: Shipment; holdMicro: number }) {
@@ -247,7 +115,7 @@ export function ShippingWindow({ state: stored, setState }: ToolWindowRenderProp
       <section aria-label="Items">
         <div className="flex gap-1">
           <div className="min-w-0 flex-1">
-            <AddItem onAdd={(line) => queue([line])} />
+            <AddItem onAdd={(type, quantity) => queue([{ name: type.typeName, quantity }])} />
           </div>
           <button
             aria-expanded={pasting}
@@ -313,7 +181,7 @@ export function ShippingWindow({ state: stored, setState }: ToolWindowRenderProp
                     </span>
                     <input
                       aria-label={`Quantity: ${item.name}`}
-                      className={`${input} h-6 w-full text-right font-mono tabular-nums`}
+                      className={`${itemInputClass} h-6 w-full text-right font-mono tabular-nums`}
                       inputMode="numeric"
                       onChange={(event) => setQuantity(item.typeId, clampQuantity(Number(event.target.value.replace(/\D/g, ""))))}
                       value={item.quantity === 0 ? "" : item.quantity.toLocaleString("en-US")}
@@ -369,7 +237,7 @@ export function ShippingWindow({ state: stored, setState }: ToolWindowRenderProp
           <span className={sectionTitle}>Cargo hold</span>
           <input
             aria-label="Cargo hold in m³"
-            className={`${input} ml-auto w-28 text-right font-mono tabular-nums`}
+            className={`${itemInputClass} ml-auto w-28 text-right font-mono tabular-nums`}
             inputMode="decimal"
             onChange={(event) => setState({ ...state, holdM3: event.target.value })}
             placeholder="e.g. 62,500"

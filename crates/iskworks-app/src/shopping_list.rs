@@ -243,6 +243,15 @@ impl ShoppingListService {
         })
     }
 
+    /// The Builds on the list that still count, without projecting them.
+    pub async fn listed_builds(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<BuildId>, ShoppingListError> {
+        let entries = self.list.shopping_entries(workspace_id).await?;
+        Ok(entries.iter().filter_map(|entry| entry.build_id).collect())
+    }
+
     /// A Build's demand, or why it has none. The pool changes only when the
     /// projection succeeds, so a broken Build can't hold on to stock.
     async fn build_demands(

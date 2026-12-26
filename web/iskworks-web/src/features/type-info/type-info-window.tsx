@@ -13,8 +13,10 @@ import {
   type UsedInPage,
   type UsedWithView,
 } from "../../api/types";
+import { addShoppingItems } from "../../api/shopping-list";
 import { ApiError } from "../../api/workspace";
 import { formatIskCompact, formatIskSummary } from "../../components/money";
+import { AddToShoppingList } from "../../components/shopping-list/add-to-shopping-list";
 import type { ToolWindowRenderProps } from "../../components/tool-windows/tool-windows-context";
 import { useToolWindows } from "../../components/tool-windows/tool-windows-context";
 import { useLoad, type Loaded } from "../../hooks/use-load";
@@ -219,7 +221,7 @@ function Header({ info, owned }: { info: TypeInfo; owned: OwnedBlueprint | undef
         ) : null}
         {blueprint && owned ? <OwnedBlueprintLine owned={owned} /> : null}
         {info.published || plan ? (
-          <div className="mt-2 flex gap-1">
+          <div className="mt-2 flex flex-wrap items-center gap-1">
             {info.published ? (
               <Link className={actionClass} to={`/market?${new URLSearchParams({ typeId: String(info.typeId), name: info.name })}`}>
                 Open in Market
@@ -229,6 +231,13 @@ function Header({ info, owned }: { info: TypeInfo; owned: OwnedBlueprint | undef
               <Link className={actionClass} to={plan}>
                 Plan a build
               </Link>
+            ) : null}
+            {info.published ? (
+              <AddToShoppingList
+                add={() => addShoppingItems([{ typeId: info.typeId, quantity: 1 }])}
+                className={actionClass}
+                key={info.typeId}
+              />
             ) : null}
           </div>
         ) : null}
