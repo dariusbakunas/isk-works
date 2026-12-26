@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pricing::{next_price_step, PriceDirection};
 use super::{CharacterMarketOrder, OrderRange};
-use crate::MarketOrderSide;
+use crate::{MarketOrderSide, MarketOrderView};
 
 /// How long the game blocks another price change after one.
 // Check against current game rules if CCP changes the modification timer.
@@ -27,6 +27,23 @@ pub struct BookOrder {
     pub location_id: i64,
     pub solar_system_id: i64,
     pub issued_at: DateTime<Utc>,
+}
+
+impl BookOrder {
+    /// `None` when the order's range or volume isn't one the game has.
+    #[must_use]
+    pub fn from_view(order: &MarketOrderView) -> Option<Self> {
+        Some(Self {
+            order_id: order.order_id,
+            side: order.side,
+            price: order.price.0,
+            volume_remain: i64::try_from(order.remaining_volume).ok()?,
+            range: OrderRange::from_db_i32(order.order_range)?,
+            location_id: order.location_id,
+            solar_system_id: order.solar_system_id,
+            issued_at: order.issued_at,
+        })
+    }
 }
 
 /// How much of the competition the books could show.
@@ -118,59 +135,28 @@ pub struct OrderStanding {
     pub outbid_since: Option<DateTime<Utc>>,
 }
 
-/// Whether a competing buy order reaches the order's location.
-enum Reach {
-    Yes,
-    No,
-    Unknown,
-}
-
-fn buy_reach(input: &CompetitionInput<'_>, competitor: &BookOrder) -> Reach {
-    if competitor.location_id == input.order.location_id {
-        return Reach::Yes;
+/// Whether a buy order in the same region covers a location, given the
+/// location's system and the jumps from it. `None` when that can't be
+/// checked: the system is unknown, or no stargates are imported.
+#[must_use]
+pub fn buy_order_reaches(
+    buy: &BookOrder,
+    location_id: i64,
+    location_system_id: Option<i64>,
+    jump_distances: Option<&HashMap<i64, u8>>,
+) -> Option<bool> {
+    if buy.location_id == location_id || buy.range == OrderRange::Region {
+        return Some(true);
     }
-    let Some(system) = input.location_system_id else {
-        return match competitor.range {
-            OrderRange::Region => Reach::Yes,
-            _ => Reach::Unknown,
-        };
-    };
-    match competitor.range {
-        OrderRange::Station => Reach::No,
-        OrderRange::SolarSystem => {
-            if competitor.solar_system_id == system {
-                Reach::Yes
-            } else {
-                Reach::No
-            }
-        }
-        OrderRange::Region => Reach::Yes,
-        OrderRange::Jumps(jumps) => {
-            if competitor.solar_system_id == system {
-                return Reach::Yes;
-            }
-            match input.jump_distances {
-                None => Reach::Unknown,
-                Some(distances) => match distances.get(&competitor.solar_system_id) {
-                    Some(distance) if *distance <= jumps => Reach::Yes,
-                    _ => Reach::No,
-                },
-            }
-        }
-    }
-}
-
-fn reach(input: &CompetitionInput<'_>, other: &BookOrder) -> Reach {
-    match other.side {
-        // A sell order only sells to buyers standing at its own location.
-        MarketOrderSide::Sell => {
-            if other.location_id == input.order.location_id {
-                Reach::Yes
-            } else {
-                Reach::No
-            }
-        }
-        MarketOrderSide::Buy => buy_reach(input, other),
+    let same_system = buy.solar_system_id == location_system_id?;
+    match buy.range {
+        OrderRange::Station => Some(false),
+        OrderRange::Jumps(jumps) if !same_system => Some(
+            jump_distances?
+                .get(&buy.solar_system_id)
+                .is_some_and(|distance| *distance <= jumps),
+        ),
+        _ => Some(same_system),
     }
 }
 
@@ -179,10 +165,15 @@ fn reach(input: &CompetitionInput<'_>, other: &BookOrder) -> Reach {
 /// checked (no stargates imported).
 #[must_use]
 pub fn trades_at_location(input: &CompetitionInput<'_>, other: &BookOrder) -> Option<bool> {
-    match reach(input, other) {
-        Reach::Yes => Some(true),
-        Reach::No => Some(false),
-        Reach::Unknown => None,
+    match other.side {
+        // A sell order only sells to buyers standing at its own location.
+        MarketOrderSide::Sell => Some(other.location_id == input.order.location_id),
+        MarketOrderSide::Buy => buy_order_reaches(
+            other,
+            input.order.location_id,
+            input.location_system_id,
+            input.jump_distances,
+        ),
     }
 }
 
@@ -245,10 +236,10 @@ pub fn evaluate_order(input: &CompetitionInput<'_>) -> OrderStanding {
     for competitor in input.book.iter().filter(|competitor| {
         competitor.side == side && !input.own_order_ids.contains(&competitor.order_id)
     }) {
-        match reach(input, competitor) {
-            Reach::Yes => certain.push(competitor),
-            Reach::No => {}
-            Reach::Unknown => {
+        match trades_at_location(input, competitor) {
+            Some(true) => certain.push(competitor),
+            Some(false) => {}
+            None => {
                 if better(side, competitor.price, price).is_ge() {
                     undecided_better = true;
                 }
