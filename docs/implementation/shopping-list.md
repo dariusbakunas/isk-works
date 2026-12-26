@@ -2,7 +2,7 @@
 
 One list per workspace of what is left to buy, across Builds, open Epics,
 invention, fits and loose items. What is already bought or on order is taken
-off. The API returns that detail; the window doesn't show it yet.
+off. The window shows how much; the API also returns each order and purchase.
 
 - Calculations and the storage port: `crates/iskworks-core/src/shopping_list.rs`,
   with purchases, orders and the buy price in `shopping_list/tracking.rs`

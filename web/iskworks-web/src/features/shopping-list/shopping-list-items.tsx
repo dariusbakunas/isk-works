@@ -111,6 +111,8 @@ export function ItemRow({
         <span className="col-span-3 pl-[30px] text-muted">
           {count(item.needed)} needed
           {item.fromStock > 0 ? ` · ${count(item.fromStock)} in stock` : ""}
+          {item.bought > 0 ? ` · ${count(item.bought)} bought` : ""}
+          {item.onOrder > 0 ? ` · ${count(item.onOrder)} on order` : ""}
         </span>
       </div>
       {open ? (

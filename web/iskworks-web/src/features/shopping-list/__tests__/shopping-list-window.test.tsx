@@ -60,7 +60,7 @@ function list(over: Partial<ShoppingList> = {}): ShoppingList {
         ],
       }),
       item(2, "Nanotransistors", { needed: 175, toBuy: 175 }),
-      item(3, "Tritanium", { needed: 500, fromStock: 500 }),
+      item(3, "Tritanium", { needed: 500, fromStock: 200, bought: 100, onOrder: 200 }),
     ],
     totals: { itemsToBuy: 2, estimatedCost: "107000000", volumeM3: "61.46", unpricedCount: 1, incomplete: false },
     ...over,
@@ -96,6 +96,7 @@ test("shows what is left to buy, what it is for, and what is covered", async () 
   const morphite = await within(dialog).findByRole("listitem", { name: "Morphite" });
   expect(morphite).toHaveTextContent("3,050");
   expect(morphite).toHaveTextContent("4,200 needed · 1,150 in stock");
+  expect(morphite).not.toHaveTextContent(/bought|on order/);
   expect(morphite).toHaveTextContent("≥ 107M");
   expect(within(dialog).getByText("1 without a price")).toBeInTheDocument();
   expect(within(dialog).getByText("61.5 m³")).toBeInTheDocument();
@@ -107,7 +108,9 @@ test("shows what is left to buy, what it is for, and what is covered", async () 
   // Covered items are counted but folded away.
   expect(within(dialog).queryByRole("listitem", { name: "Tritanium" })).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: /Nothing to buy · 1/ }));
-  expect(within(dialog).getByRole("listitem", { name: "Tritanium" })).toBeInTheDocument();
+  expect(within(dialog).getByRole("listitem", { name: "Tritanium" })).toHaveTextContent(
+    "500 needed · 200 in stock · 100 bought · 200 on order",
+  );
 
   fireEvent.click(within(dialog).getByRole("button", { name: /What it’s for/ }));
   expect(within(dialog).getByText("1 Epic, 1 build, 1 invention")).toBeInTheDocument();
@@ -204,7 +207,7 @@ test("a Build that can't be planned is named and links to it", async () => {
   const alert = await within(dialog).findByRole("alert");
   expect(alert).toHaveTextContent(`Harpy isn't counted. ${problem}`);
   expect(within(alert).getByRole("link", { name: "Open build" })).toHaveAttribute("href", "/builds/b1");
-  expect(within(dialog).queryByText("Everything is in stock.")).not.toBeInTheDocument();
+  expect(within(dialog).queryByText("Everything is in stock, bought or on order.")).not.toBeInTheDocument();
 });
 
 test("an empty list says how to fill it", async () => {
