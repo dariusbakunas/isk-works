@@ -3,28 +3,37 @@
 //! and loose items, and priced in the list's market. The arithmetic is
 //! `iskworks_core::shopping_list`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use iskworks_core::build_materials::PlanningInventory;
+use iskworks_core::build_materials::{MaterialSource, PlanningInventory};
 use iskworks_core::fitting::{fit_needs, FitId, FitRepository};
 use iskworks_core::industry::BuildMaterialsProjectionOutcome;
+use iskworks_core::market_orders::{
+    BookOrder, CharacterMarketOrderRepository, JumpGraph, WorkspaceMarketOrder,
+};
 use iskworks_core::order::OrderId;
 use iskworks_core::shopping_list::{
-    build_demands, epic_sources, line_demands, shopping_estimate, shopping_items, shopping_pool,
-    validated_line_quantity, validated_lines, validated_quantity, NewShoppingEntry, ShoppingDemand,
-    ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingItem, ShoppingLine,
-    ShoppingListRepository, ShoppingListSettings, ShoppingSource, ShoppingSourceId,
+    build_demands, epic_sources, line_demands, shopping_buy_price, shopping_estimate,
+    shopping_items, shopping_pool, validated_line_quantity, validated_lines, validated_quantity,
+    BuyLocation, CharacterTradeSync, NewShoppingEntry, ShoppingBuyPrice, ShoppingEntry,
+    ShoppingEntryId, ShoppingEntryKind, ShoppingItem, ShoppingItemSource, ShoppingLine,
+    ShoppingListRepository, ShoppingListSettings, ShoppingPurchase, ShoppingSource,
+    ShoppingSourceId,
 };
 use iskworks_core::{
     material_category, BuildId, FacilityError, IndustryError, IndustryRepository, IndustryService,
-    InventoryError, InventoryRunwayRepository, MarketError, MarketRepository, MarketScope,
-    MaterialCategory, Money, OwnerId, StoreError, WorkspaceId,
+    InventoryError, InventoryRunwayRepository, MarketError, MarketLocationClassification,
+    MarketOrderSide, MarketOrderView, MarketRepository, MarketScope, MaterialCategory, Money,
+    OwnerId, StoreError, WorkspaceId,
 };
 use iskworks_sde::{SdeError, SdeReadRepository};
 use rust_decimal::Decimal;
 use serde::Serialize;
+
+mod items;
+use items::synced;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShoppingListError {
@@ -84,6 +93,29 @@ pub struct ShoppingItemSourceView {
     pub no_build_yet: bool,
 }
 
+/// An open buy order of one of the workspace's characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingOrderView {
+    pub order_id: i64,
+    pub character_name: String,
+    pub location_name: Option<String>,
+    pub price: Money,
+    pub volume_remain: u64,
+}
+
+/// A buy that isn't in Inventory yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingPurchaseView {
+    /// The wallet transaction, as Finance refers to it.
+    pub observation_id: uuid::Uuid,
+    pub character_name: String,
+    pub quantity: u64,
+    pub unit_price: Money,
+    pub transacted_at: DateTime<Utc>,
+}
+
 /// `needed = from_stock + bought + on_order + to_buy`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,9 +125,9 @@ pub struct ShoppingItemView {
     pub category: MaterialCategory,
     pub needed: u64,
     pub from_stock: u64,
-    /// Always 0 until purchases are tracked.
+    /// Part of what is missing that `purchases` cover.
     pub bought: u64,
-    /// Always 0 until buy orders are tracked.
+    /// Part of the rest that `orders` cover.
     pub on_order: u64,
     pub to_buy: u64,
     pub unit_volume_m3: Option<Decimal>,
@@ -103,7 +135,16 @@ pub struct ShoppingItemView {
     pub estimated_cost: Option<Money>,
     /// Fewer are for sale than needed: the cost covers only those.
     pub partial_estimate: bool,
+    /// What a new buy order at the list's station or structure would need
+    /// to come first. `None` when an own order leads, no other order
+    /// competes, or the market is a whole region.
+    pub suggested_buy_price: Option<Money>,
+    pub own_order_leads: bool,
     pub sources: Vec<ShoppingItemSourceView>,
+    /// Every open buy order for it, also beyond what is needed.
+    pub orders: Vec<ShoppingOrderView>,
+    /// Every purchase counted, also beyond what is needed. Newest first.
+    pub purchases: Vec<ShoppingPurchaseView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -118,6 +159,18 @@ pub struct ShoppingTotalsView {
     pub incomplete: bool,
 }
 
+/// How current the orders and purchases are. Each time is the character's
+/// that synced longest ago; `None` when none has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingSyncedView {
+    pub orders: Option<DateTime<Utc>>,
+    pub transactions: Option<DateTime<Utc>>,
+    /// Characters whose orders aren't counted, because they never allowed
+    /// ISK Works to read them.
+    pub orders_not_allowed: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShoppingListView {
@@ -128,6 +181,7 @@ pub struct ShoppingListView {
     pub epics: Vec<ShoppingEpicView>,
     pub items: Vec<ShoppingItemView>,
     pub totals: ShoppingTotalsView,
+    pub synced: ShoppingSyncedView,
 }
 
 pub struct ShoppingListService {
@@ -138,6 +192,13 @@ pub struct ShoppingListService {
     sde: Arc<dyn SdeReadRepository>,
     market: Arc<dyn MarketRepository>,
     fits: Option<Arc<dyn FitRepository>>,
+    orders: Option<Arc<dyn CharacterMarketOrderRepository>>,
+}
+
+/// What the items' numbers and prices are worked out from.
+struct Trades {
+    buy_orders: Vec<WorkspaceMarketOrder>,
+    syncs: Vec<CharacterTradeSync>,
 }
 
 impl ShoppingListService {
@@ -157,7 +218,15 @@ impl ShoppingListService {
             sde,
             market,
             fits: None,
+            orders: None,
         }
+    }
+
+    /// Counts the characters' own open buy orders.
+    #[must_use]
+    pub fn with_orders(mut self, orders: Arc<dyn CharacterMarketOrderRepository>) -> Self {
+        self.orders = Some(orders);
+        self
     }
 
     #[must_use]
@@ -173,10 +242,11 @@ impl ShoppingListService {
         owner_id: OwnerId,
         default_market: MarketScope,
     ) -> Result<ShoppingListView, ShoppingListError> {
-        let (settings, entries, facts) = tokio::try_join!(
+        let (settings, entries, facts, trades) = tokio::try_join!(
             async { Ok(self.list.shopping_settings(workspace_id).await?) },
             async { Ok(self.list.shopping_entries(workspace_id).await?) },
             async { Ok::<_, ShoppingListError>(self.runway.runway_facts(workspace_id).await?) },
+            self.trades(workspace_id),
         )?;
         let market = settings.market.unwrap_or(default_market);
 
@@ -207,10 +277,10 @@ impl ShoppingListService {
         let mut entry_views = Vec::with_capacity(entries.len());
         for entry in entries {
             let demands = match entry.build_id {
-                Some(build_id) => {
-                    self.build_demands(workspace_id, owner_id, build_id, &mut pool, &mut names)
-                        .await
-                }
+                Some(build_id) => self
+                    .build_sources(workspace_id, owner_id, build_id, &mut pool, &mut names)
+                    .await
+                    .map(|sources| build_demands(&sources, entry.added_at)),
                 None => Ok(line_demands(&entry, &mut pool)),
             };
             let (demands, problem) = match demands {
@@ -227,7 +297,13 @@ impl ShoppingListService {
         }
 
         let items = self
-            .priced_items(workspace_id, market, shopping_items(&sources), &names)
+            .item_views(
+                workspace_id,
+                market,
+                shopping_items(&sources),
+                &names,
+                &trades,
+            )
             .await?;
         let incomplete = entry_views.iter().any(|entry| entry.problem.is_some());
         Ok(ShoppingListView {
@@ -240,6 +316,7 @@ impl ShoppingListService {
             epics,
             totals: totals(&items, incomplete)?,
             items,
+            synced: synced(trades.syncs),
         })
     }
 
@@ -252,16 +329,31 @@ impl ShoppingListService {
         Ok(entries.iter().filter_map(|entry| entry.build_id).collect())
     }
 
-    /// A Build's demand, or why it has none. The pool changes only when the
-    /// projection succeeds, so a broken Build can't hold on to stock.
-    async fn build_demands(
+    async fn trades(&self, workspace_id: WorkspaceId) -> Result<Trades, ShoppingListError> {
+        let (mut buy_orders, syncs) = tokio::try_join!(
+            async {
+                match &self.orders {
+                    Some(orders) => orders.open_market_orders(workspace_id).await,
+                    None => Ok(Vec::new()),
+                }
+            },
+            self.list.trade_syncs(workspace_id),
+        )?;
+        buy_orders
+            .retain(|row| row.order.side == MarketOrderSide::Buy && !row.order.is_corporation);
+        Ok(Trades { buy_orders, syncs })
+    }
+
+    /// A Build's leaf materials, or why it has none. The pool changes only
+    /// when the projection succeeds, so a broken Build can't hold on to stock.
+    async fn build_sources(
         &self,
         workspace_id: WorkspaceId,
         owner_id: OwnerId,
         build_id: BuildId,
         pool: &mut PlanningInventory,
         names: &mut BTreeMap<i64, String>,
-    ) -> Result<Vec<ShoppingDemand>, String> {
+    ) -> Result<Vec<MaterialSource>, String> {
         let mut trial = pool.clone();
         let outcome = match self
             .project(workspace_id, owner_id, build_id, &mut trial)
@@ -282,7 +374,7 @@ impl ShoppingListService {
                         .entry(source.type_id)
                         .or_insert_with(|| source.type_name.clone());
                 }
-                return Ok(build_demands(&aggregate.sources));
+                return Ok(aggregate.sources);
             }
             BuildMaterialsProjectionOutcome::Incomplete { missing_nodes } => {
                 tracing::warn!(?build_id, ?missing_nodes, "shopping list: incomplete plan");
@@ -321,86 +413,6 @@ impl ShoppingListService {
             .project_build_materials(workspace_id, owner_id, &command, pool, Utc::now(), false)
             .await?;
         Ok(Some(projection.outcome))
-    }
-
-    async fn priced_items(
-        &self,
-        workspace_id: WorkspaceId,
-        market: MarketScope,
-        items: Vec<ShoppingItem>,
-        names: &BTreeMap<i64, String>,
-    ) -> Result<Vec<ShoppingItemView>, ShoppingListError> {
-        if items.is_empty() {
-            return Ok(Vec::new());
-        }
-        let type_ids: Vec<i64> = items.iter().map(|item| item.type_id).collect();
-        let to_buy: Vec<i64> = items
-            .iter()
-            .filter(|item| item.to_buy > 0)
-            .map(|item| item.type_id)
-            .collect();
-        let mut references = self.sde.type_reference(&type_ids).await?;
-        let books = if to_buy.is_empty() {
-            BTreeMap::new()
-        } else {
-            self.market
-                .scoped_order_books(workspace_id, market, &to_buy)
-                .await?
-        };
-        let mut views = items
-            .into_iter()
-            .map(|item| {
-                let reference = references.remove(&item.type_id).unwrap_or_default();
-                let orders = books.get(&item.type_id).map_or(&[][..], Vec::as_slice);
-                let estimate = shopping_estimate(orders, item.to_buy)?;
-                Ok(ShoppingItemView {
-                    type_id: item.type_id,
-                    name: reference
-                        .type_name
-                        .or_else(|| names.get(&item.type_id).cloned())
-                        .unwrap_or_else(|| format!("Type {}", item.type_id)),
-                    category: material_category(
-                        reference.group_name.as_deref(),
-                        reference.category_name.as_deref(),
-                    ),
-                    needed: item.needed,
-                    from_stock: item.from_stock,
-                    bought: 0,
-                    on_order: 0,
-                    to_buy: item.to_buy,
-                    unit_volume_m3: reference.packaged_volume_m3,
-                    estimated_cost: estimate.map(|estimate| estimate.cost),
-                    partial_estimate: estimate.is_some_and(|estimate| estimate.partial),
-                    sources: item
-                        .sources
-                        .into_iter()
-                        .map(|source| {
-                            let (entry_id, order_id) = match source.id {
-                                ShoppingSourceId::Entry(id) => (Some(id), None),
-                                ShoppingSourceId::Epic(id) => (None, Some(id)),
-                            };
-                            ShoppingItemSourceView {
-                                entry_id,
-                                order_id,
-                                label: source.label,
-                                needed: source.needed,
-                                from_stock: source.from_stock,
-                                no_build_yet: source.no_build_yet,
-                            }
-                        })
-                        .collect(),
-                })
-            })
-            .collect::<Result<Vec<_>, ShoppingListError>>()?;
-        views.sort_by(|a, b| {
-            (a.to_buy == 0, a.category, &a.name, a.type_id).cmp(&(
-                b.to_buy == 0,
-                b.category,
-                &b.name,
-                b.type_id,
-            ))
-        });
-        Ok(views)
     }
 
     async fn market_name(

@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use chrono::TimeZone;
 
 use super::*;
+use crate::market_orders::{BookOrder, CharacterMarketOrder, OrderRange};
 use crate::{FulfillmentScope, MarketOrderSide, RunwayEpic, RunwayRequirement, RunwayStockPool};
 
 const OWNER: OwnerId = OwnerId(Uuid::from_u128(1));
@@ -13,7 +16,7 @@ fn epic(id: u128, owner_id: OwnerId, day: u32) -> RunwayEpic {
         order_id: OrderId(Uuid::from_u128(id)),
         owner_id,
         display_name: format!("Epic {id}"),
-        created_at: Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap(),
+        created_at: self::day(day),
     }
 }
 
@@ -37,6 +40,10 @@ fn stock(owner_id: OwnerId, type_id: i64, on_hand: u64, active_reserved: u64) ->
     }
 }
 
+fn day(day: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap()
+}
+
 fn entry(id: u128, quantity: u64, lines: &[(i64, u64)]) -> ShoppingEntry {
     ShoppingEntry {
         id: ShoppingEntryId(Uuid::from_u128(id)),
@@ -45,10 +52,14 @@ fn entry(id: u128, quantity: u64, lines: &[(i64, u64)]) -> ShoppingEntry {
         fit_id: None,
         label: format!("Entry {id}"),
         quantity,
-        added_at: Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap(),
+        added_at: day(20),
         lines: lines
             .iter()
-            .map(|&(type_id, quantity)| ShoppingLine { type_id, quantity })
+            .map(|&(type_id, quantity)| ShoppingEntryLine {
+                type_id,
+                quantity,
+                added_at: day(20),
+            })
             .collect(),
     }
 }
@@ -59,6 +70,7 @@ fn demand(type_id: i64, needed: u64, from_stock: u64) -> ShoppingDemand {
         needed,
         from_stock,
         no_build_yet: false,
+        since: day(20),
     }
 }
 
@@ -103,9 +115,10 @@ fn open_epics_draw_stock_before_entries_and_oldest_first() {
         ShoppingSourceId::Epic(OrderId(Uuid::from_u128(9)))
     );
     assert_eq!(epics[0].label, "Epic 9");
-    assert_eq!(epics[0].demands, [demand(MORPHITE, 50, 50)]);
+    let from = |demand, since| ShoppingDemand { since, ..demand };
+    assert_eq!(epics[0].demands, [from(demand(MORPHITE, 50, 50), day(2))]);
     assert_eq!(epics[0].short_items(), 0);
-    assert_eq!(epics[1].demands, [demand(MORPHITE, 80, 50)]);
+    assert_eq!(epics[1].demands, [from(demand(MORPHITE, 80, 50), day(9))]);
     assert_eq!(epics[1].short_items(), 1);
     assert_eq!(pool.remaining(MORPHITE), 0);
 }
@@ -160,11 +173,14 @@ fn leaf(type_id: i64, required: u64, allocated: u64, provisional: bool) -> Mater
 
 #[test]
 fn a_builds_leaves_add_up_by_type() {
-    let demands = build_demands(&[
-        leaf(MORPHITE, 40, 10, false),
-        leaf(TRITANIUM, 5, 5, false),
-        leaf(MORPHITE, 60, 0, true),
-    ]);
+    let demands = build_demands(
+        &[
+            leaf(MORPHITE, 40, 10, false),
+            leaf(TRITANIUM, 5, 5, false),
+            leaf(MORPHITE, 60, 0, true),
+        ],
+        day(20),
+    );
 
     assert_eq!(
         demands,
@@ -250,14 +266,17 @@ fn a_new_entry_is_trimmed_and_checked() {
     let new = |label: &str, quantity, lines: &[(i64, u64)]| NewShoppingEntry {
         label: label.into(),
         quantity,
-        lines: entry(1, 1, lines).lines,
+        lines: lines
+            .iter()
+            .map(|&(type_id, quantity)| ShoppingLine { type_id, quantity })
+            .collect(),
     };
 
     let valid = new("  Harpy  ", 2, &[(35, 1), (34, 2), (35, 3)])
         .validated()
         .unwrap();
     assert_eq!(valid.label, "Harpy");
-    assert_eq!(valid.lines, entry(1, 1, &[(34, 2), (35, 4)]).lines);
+    assert_eq!(valid.lines, new("", 1, &[(34, 2), (35, 4)]).lines);
 
     let too_many = SHOPPING_QUANTITY_MAX + 1;
     for invalid in [
@@ -275,4 +294,136 @@ fn a_new_entry_is_trimmed_and_checked() {
             Err(StoreError::Validation(_))
         ));
     }
+}
+
+#[test]
+fn what_is_bought_and_on_order_covers_no_more_than_is_missing() {
+    let covered = |bought, on_order| {
+        let mut item = shopping_items(&[source(1, vec![demand(MORPHITE, 100, 40)])]).remove(0);
+        item.cover(bought, on_order);
+        assert_eq!(
+            item.needed,
+            item.from_stock + item.bought + item.on_order + item.to_buy
+        );
+        (item.bought, item.on_order, item.to_buy)
+    };
+
+    assert_eq!(covered(0, 0), (0, 0, 60));
+    assert_eq!(covered(10, 20), (10, 20, 30));
+    assert_eq!(covered(10, 500), (10, 50, 0));
+    assert_eq!(covered(500, 500), (60, 0, 0));
+}
+
+#[test]
+fn a_purchase_counts_from_when_the_first_source_needed_it() {
+    let since = |demand, since| ShoppingDemand { since, ..demand };
+    let item = shopping_items(&[
+        source(1, vec![since(demand(MORPHITE, 1, 0), day(12))]),
+        source(2, vec![since(demand(MORPHITE, 1, 0), day(10))]),
+    ])
+    .remove(0);
+    let bought = |type_id, transacted_at| ShoppingPurchase {
+        observation_id: Uuid::nil(),
+        type_id,
+        character_name: "Aura".into(),
+        quantity: 1,
+        unit_price: Money::zero(),
+        transacted_at,
+    };
+
+    assert!(item.counts(&bought(MORPHITE, day(10))));
+    assert!(!item.counts(&bought(MORPHITE, day(9))));
+    assert!(!item.counts(&bought(TRITANIUM, day(11))));
+}
+
+const JITA_4_4: i64 = 60_003_760;
+const JITA: i64 = 30_000_142;
+const PERIMETER: i64 = 30_000_144;
+
+fn buy(order_id: i64, price: &str, issued: u32) -> BookOrder {
+    BookOrder {
+        order_id,
+        side: MarketOrderSide::Buy,
+        price: price.parse().unwrap(),
+        volume_remain: 10,
+        range: OrderRange::Station,
+        location_id: JITA_4_4,
+        solar_system_id: JITA,
+        issued_at: day(issued),
+    }
+}
+
+fn own(order_id: i64, price: &str, issued: u32) -> CharacterMarketOrder {
+    CharacterMarketOrder {
+        order_id,
+        type_id: MORPHITE,
+        region_id: 10_000_002,
+        location_id: JITA_4_4,
+        side: MarketOrderSide::Buy,
+        is_corporation: false,
+        price: price.parse().unwrap(),
+        volume_total: 10,
+        volume_remain: 10,
+        min_volume: 1,
+        range: OrderRange::Station,
+        issued_at: day(issued),
+        duration_days: 90,
+        escrow: None,
+    }
+}
+
+/// The suggested price and whether an own order leads, at Jita 4-4.
+fn price_at_jita(book: &[BookOrder], own: &[CharacterMarketOrder]) -> (Option<String>, bool) {
+    let at = BuyLocation {
+        location_id: JITA_4_4,
+        solar_system_id: Some(JITA),
+        jump_distances: Some(HashMap::from([(JITA, 0), (PERIMETER, 1)])),
+    };
+    let price = shopping_buy_price(book, &own.iter().collect::<Vec<_>>(), &at);
+    (
+        price.suggested.map(|money| money.0.normalize().to_string()),
+        price.own_order_leads,
+    )
+}
+
+#[test]
+fn the_suggested_price_is_one_step_above_the_best_buy_order_that_reaches() {
+    let perimeter = |range| BookOrder {
+        range,
+        location_id: 1,
+        solar_system_id: PERIMETER,
+        ..buy(2, "48900", 1)
+    };
+    let sell = BookOrder {
+        side: MarketOrderSide::Sell,
+        ..buy(3, "50000", 1)
+    };
+
+    let short = [buy(1, "48500", 1), perimeter(OrderRange::Station), sell];
+    assert_eq!(price_at_jita(&short, &[]), (Some("48510".into()), false));
+    let far = [buy(1, "48500", 1), perimeter(OrderRange::Jumps(1))];
+    assert_eq!(price_at_jita(&far, &[]), (Some("48910".into()), false));
+    assert_eq!(price_at_jita(&[], &[]), (None, false));
+}
+
+#[test]
+fn own_orders_never_compete_and_can_already_lead() {
+    let rival = buy(1, "48500", 5);
+    // Repriced in game since the last character sync.
+    let book = [rival.clone(), buy(2, "48600", 6)];
+    assert_eq!(price_at_jita(&book, &[own(2, "48000", 1)]), (None, true));
+    // Not in the book yet.
+    let book = std::slice::from_ref(&rival);
+    assert_eq!(price_at_jita(book, &[own(2, "48600", 6)]), (None, true));
+    assert_eq!(
+        price_at_jita(book, &[own(2, "48000", 6)]),
+        (Some("48510".into()), false)
+    );
+    // At the same price the older order is served first.
+    assert_eq!(price_at_jita(book, &[own(2, "48500", 4)]), (None, true));
+    assert_eq!(
+        price_at_jita(book, &[own(2, "48500", 6)]),
+        (Some("48510".into()), false)
+    );
+    assert_eq!(price_at_jita(&[], &[own(2, "1", 1)]), (None, true));
 }

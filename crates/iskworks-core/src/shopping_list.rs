@@ -26,6 +26,10 @@ use crate::{
 mod fake;
 #[cfg(any(test, feature = "test-support"))]
 pub use fake::FakeShoppingList;
+mod tracking;
+pub use tracking::{
+    shopping_buy_price, BuyLocation, CharacterTradeSync, ShoppingBuyPrice, ShoppingPurchase,
+};
 #[cfg(test)]
 mod tests;
 
@@ -87,6 +91,16 @@ pub struct ShoppingLine {
     pub quantity: u64,
 }
 
+/// A line of an entry on the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShoppingEntryLine {
+    pub type_id: i64,
+    pub quantity: u64,
+    /// When the need appeared: each loose item has its own time, any other
+    /// entry's lines share the entry's.
+    pub added_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingEntry {
     pub id: ShoppingEntryId,
@@ -100,7 +114,7 @@ pub struct ShoppingEntry {
     pub quantity: u64,
     pub added_at: DateTime<Utc>,
     /// Per unit of `quantity`; empty for a Build, which is projected.
-    pub lines: Vec<ShoppingLine>,
+    pub lines: Vec<ShoppingEntryLine>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,6 +289,21 @@ pub trait ShoppingListRepository: Send + Sync {
 
     /// Removes every entry; the settings stay.
     async fn clear_shopping_list(&self, workspace_id: WorkspaceId) -> Result<(), StoreError>;
+
+    /// The connected characters' personal buys of `type_ids` from `since`
+    /// on that aren't in Inventory, newest first.
+    async fn unrecorded_purchases(
+        &self,
+        workspace_id: WorkspaceId,
+        type_ids: &[i64],
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ShoppingPurchase>, StoreError>;
+
+    /// Every connected character, by name.
+    async fn trade_syncs(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<CharacterTradeSync>, StoreError>;
 }
 
 /// What one Epic or entry needs of a type, and the stock it was given.
@@ -285,6 +314,8 @@ pub struct ShoppingDemand {
     pub from_stock: u64,
     /// Meant to be produced, but no Build exists for it yet.
     pub no_build_yet: bool,
+    /// When this need appeared.
+    pub since: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +383,7 @@ pub fn epic_sources(
                         needed: demand.outstanding,
                         from_stock: demand.outstanding - demand.short,
                         no_build_yet: false,
+                        since: epic.created_at,
                     }
                 })
                 .collect();
@@ -377,14 +409,15 @@ pub fn line_demands(entry: &ShoppingEntry, pool: &mut PlanningInventory) -> Vec<
                 needed,
                 from_stock: pool.take(line.type_id, needed),
                 no_build_yet: false,
+                since: line.added_at,
             }
         })
         .collect()
 }
 
-/// A projected Build's leaf demand, one per type.
+/// The leaf demand of a projected Build added at `since`, one per type.
 #[must_use]
-pub fn build_demands(sources: &[MaterialSource]) -> Vec<ShoppingDemand> {
+pub fn build_demands(sources: &[MaterialSource], since: DateTime<Utc>) -> Vec<ShoppingDemand> {
     let mut by_type: BTreeMap<i64, ShoppingDemand> = BTreeMap::new();
     for source in sources {
         let demand = by_type.entry(source.type_id).or_insert(ShoppingDemand {
@@ -392,6 +425,7 @@ pub fn build_demands(sources: &[MaterialSource]) -> Vec<ShoppingDemand> {
             needed: 0,
             from_stock: 0,
             no_build_yet: false,
+            since,
         });
         demand.needed = demand.needed.saturating_add(source.required_quantity);
         demand.from_stock = demand.from_stock.saturating_add(source.allocated_quantity);
@@ -410,13 +444,20 @@ pub struct ShoppingItemSource {
     pub no_build_yet: bool,
 }
 
-/// One type across every source: `needed = from_stock + to_buy`.
+/// One type across every source:
+/// `needed = from_stock + bought + on_order + to_buy`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingItem {
     pub type_id: i64,
     pub needed: u64,
     pub from_stock: u64,
+    /// Bought but not in Inventory yet; 0 until [`ShoppingItem::cover`].
+    pub bought: u64,
+    /// In open buy orders; 0 until [`ShoppingItem::cover`].
+    pub on_order: u64,
     pub to_buy: u64,
+    /// When the first source needed it.
+    pub since: DateTime<Utc>,
     pub sources: Vec<ShoppingItemSource>,
 }
 
@@ -430,12 +471,15 @@ pub fn shopping_items(sources: &[ShoppingSource]) -> Vec<ShoppingItem> {
                 type_id: demand.type_id,
                 needed: 0,
                 from_stock: 0,
+                bought: 0,
+                on_order: 0,
                 to_buy: 0,
+                since: demand.since,
                 sources: Vec::new(),
             });
             item.needed = item.needed.saturating_add(demand.needed);
             item.from_stock = item.from_stock.saturating_add(demand.from_stock);
-            item.to_buy = item.needed.saturating_sub(item.from_stock);
+            item.since = item.since.min(demand.since);
             item.sources.push(ShoppingItemSource {
                 id: source.id,
                 label: source.label.clone(),
@@ -445,7 +489,11 @@ pub fn shopping_items(sources: &[ShoppingSource]) -> Vec<ShoppingItem> {
             });
         }
     }
-    by_type.into_values().collect()
+    let mut items: Vec<_> = by_type.into_values().collect();
+    for item in &mut items {
+        item.cover(0, 0);
+    }
+    items
 }
 
 /// What buying from the sell orders on the market costs.

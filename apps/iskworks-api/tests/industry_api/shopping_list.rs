@@ -1,9 +1,13 @@
 use super::*;
 use iskworks_core::fitting::{Fit, FitDraft, FitId, FitItem, FitRepository, ModuleState, SlotKind};
-use iskworks_core::shopping_list::FakeShoppingList;
+use iskworks_core::market_orders::{
+    CharacterMarketOrder, CharacterMarketOrderRepository, OrderRange, WorkspaceMarketOrder,
+};
+use iskworks_core::shopping_list::{CharacterTradeSync, FakeShoppingList, ShoppingPurchase};
 use iskworks_core::{
-    MarketError, MarketOrderSide, MarketOrderView, MarketScope, Money, RunwayEpic, RunwayFacts,
-    RunwayRequirement, RunwayStockPool, StoreError, WorkspaceId,
+    ConnectedCharacterId, MarketError, MarketLocationClassification, MarketOrderSide,
+    MarketOrderView, MarketScope, Money, RunwayEpic, RunwayFacts, RunwayRequirement,
+    RunwayStockPool, StoreError, WorkspaceId,
 };
 use serde_json::{json, Value};
 
@@ -167,7 +171,7 @@ impl iskworks_core::InventoryRunwayRepository for Runway {
     }
 }
 
-/// Sells 500 Tritanium at 5 ISK, and nothing else.
+/// Sells 500 Tritanium at 5 ISK in Jita 4-4 and buys it at 4, nothing else.
 struct Market;
 
 #[async_trait]
@@ -175,10 +179,10 @@ impl iskworks_core::FakeMarketRepository for Market {
     async fn scoped_order_books(
         &self,
         _: WorkspaceId,
-        _: MarketScope,
+        scope: MarketScope,
         type_ids: &[i64],
     ) -> Result<std::collections::BTreeMap<i64, Vec<MarketOrderView>>, MarketError> {
-        let order = MarketOrderView {
+        let sell = MarketOrderView {
             observation_id: None,
             import_batch_id: None,
             imported_file_id: None,
@@ -200,11 +204,36 @@ impl iskworks_core::FakeMarketRepository for Market {
             region_id: 10_000_002,
             jumps: 0,
         };
+        let buy = MarketOrderView {
+            order_id: 2,
+            side: MarketOrderSide::Buy,
+            price: Money::parse("4").unwrap(),
+            ..sell.clone()
+        };
+        // From Perimeter, reaching the whole region: only in its book.
+        let regional = MarketOrderView {
+            order_id: 3,
+            price: Money::parse("4.5").unwrap(),
+            location_id: 60_000_001,
+            solar_system_id: 30_000_144,
+            ..buy.clone()
+        };
+        let mut orders = vec![sell, buy];
+        if scope.location_id.is_none() {
+            orders.push(regional);
+        }
         Ok(type_ids
             .iter()
             .filter(|id| **id == TRITANIUM)
-            .map(|id| (*id, vec![order.clone()]))
+            .map(|id| (*id, orders.clone()))
             .collect())
+    }
+    async fn classify_location(
+        &self,
+        _: WorkspaceId,
+        _: i64,
+    ) -> Result<MarketLocationClassification, MarketError> {
+        Ok(MarketLocationClassification::NpcStation)
     }
     async fn resolve_order_location_names(
         &self,
@@ -314,10 +343,84 @@ fn plan(name: &str) -> (FixtureIndustryRepository, BuildId) {
     (plan, root_id)
 }
 
+#[derive(Default)]
+struct Trades {
+    orders: Vec<WorkspaceMarketOrder>,
+    purchases: Vec<ShoppingPurchase>,
+    syncs: Vec<CharacterTradeSync>,
+}
+
+struct OwnOrders(Vec<WorkspaceMarketOrder>);
+
+#[async_trait]
+impl CharacterMarketOrderRepository for OwnOrders {
+    async fn replace_open_orders(
+        &self,
+        _: ConnectedCharacterId,
+        _: &[CharacterMarketOrder],
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), StoreError> {
+        unimplemented!()
+    }
+    async fn open_market_orders(
+        &self,
+        _: WorkspaceId,
+    ) -> Result<Vec<WorkspaceMarketOrder>, StoreError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Aura's order for 200 Tritanium at 3 ISK in Jita 4-4.
+fn own_buy(order_id: i64) -> WorkspaceMarketOrder {
+    let now = chrono::Utc::now();
+    WorkspaceMarketOrder {
+        order: CharacterMarketOrder {
+            order_id,
+            type_id: TRITANIUM,
+            region_id: 10_000_002,
+            location_id: 60_003_760,
+            side: MarketOrderSide::Buy,
+            is_corporation: false,
+            price: "3".parse().unwrap(),
+            volume_total: 1_000,
+            volume_remain: 200,
+            min_volume: 1,
+            range: OrderRange::Station,
+            issued_at: now,
+            duration_days: 90,
+            escrow: None,
+        },
+        connection_id: ConnectedCharacterId(uuid::Uuid::from_u128(1)),
+        eve_character_id: 1,
+        character_name: "Aura".into(),
+        first_seen_at: now,
+        last_seen_at: now,
+    }
+}
+
+fn bought(quantity: u64, transacted_at: chrono::DateTime<chrono::Utc>) -> ShoppingPurchase {
+    ShoppingPurchase {
+        observation_id: uuid::Uuid::from_u128(u128::from(quantity)),
+        type_id: TRITANIUM,
+        character_name: "Aura".into(),
+        quantity,
+        unit_price: Money::parse("4").unwrap(),
+        transacted_at,
+    }
+}
+
 /// A list over `plans`, with their roots already on it in order.
 async fn list_of(
     plans: Vec<(FixtureIndustryRepository, BuildId)>,
     facts: impl FnOnce(OwnerId) -> RunwayFacts,
+) -> axum::Router {
+    list_with(plans, facts, Trades::default()).await
+}
+
+async fn list_with(
+    plans: Vec<(FixtureIndustryRepository, BuildId)>,
+    facts: impl FnOnce(OwnerId) -> RunwayFacts,
+    trades: Trades,
 ) -> axum::Router {
     let owner_id = OwnerId::new();
     let workspace = configured_workspace_owned_by("Shopping", owner_id);
@@ -331,7 +434,9 @@ async fn list_of(
         .iter()
         .find(|(plan, _)| plan.build.as_ref().unwrap().name == UNREADABLE)
         .map(|(_, root)| *root);
-    let mut list = FakeShoppingList::default();
+    let mut list = FakeShoppingList::default()
+        .with_purchases(trades.purchases)
+        .with_trade_syncs(trades.syncs);
     let mut repositories = Vec::new();
     let mut roots = Vec::new();
     for (mut plan, root) in plans {
@@ -358,6 +463,7 @@ async fn list_of(
             .with_inventory_runway_repository(Arc::new(Runway(facts(owner_id))))
             .with_market_repository(Arc::new(Market))
             .with_fit_repository(Arc::new(OneFit(fit())))
+            .with_character_market_orders(Arc::new(OwnOrders(trades.orders)))
             .with_shopping_list_repository(Arc::new(list)),
     );
     for root in roots {
@@ -697,4 +803,95 @@ async fn the_builds_on_the_list_are_known_without_planning_them() {
     send(&app, "DELETE", &entry, Value::Null).await;
     let (_, listed) = send(&app, "GET", builds, Value::Null).await;
     assert_eq!(listed, json!({ "buildIds": [] }));
+}
+
+#[tokio::test]
+async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
+    let now = chrono::Utc::now();
+    let hour = chrono::Duration::hours(1);
+    let mut sell = own_buy(11);
+    sell.order.side = MarketOrderSide::Sell;
+    let mut corporation = own_buy(12);
+    corporation.order.is_corporation = true;
+    let sync = |name: &str, orders_allowed, hours| CharacterTradeSync {
+        character_name: name.into(),
+        orders_allowed,
+        orders_synced_at: orders_allowed.then(|| now - hour * hours),
+        purchases_synced_at: Some(now - hour * hours),
+    };
+    let trades = Trades {
+        orders: vec![own_buy(10), sell, corporation],
+        // The second is from before the Build was added.
+        purchases: vec![bought(300, now + hour), bought(500, now - hour)],
+        syncs: vec![
+            sync("Aura", true, 1),
+            sync("Kael", true, 2),
+            sync("Vex", false, 3),
+        ],
+    };
+    let app = list_with(
+        vec![plan("Rifter")],
+        |owner| stock(owner, &[(TRITANIUM, 100)]),
+        trades,
+    )
+    .await;
+
+    let list = view(&app).await;
+
+    let tritanium = item(&list, TRITANIUM);
+    let parts = ["needed", "fromStock", "bought", "onOrder", "toBuy"];
+    assert_eq!(
+        parts.map(|part| tritanium[part].as_u64().unwrap()),
+        [1_100, 100, 300, 200, 500]
+    );
+    // 500 at 5 ISK are for sale, and just enough now.
+    assert_eq!(tritanium["estimatedCost"], "2500.0000");
+    assert_eq!(tritanium["partialEstimate"], false);
+    assert_eq!(
+        tritanium["orders"],
+        json!([{
+            "orderId": 10, "characterName": "Aura", "locationName": "Station 60003760",
+            "price": "3", "volumeRemain": 200
+        }])
+    );
+    assert_eq!(tritanium["purchases"].as_array().unwrap().len(), 1);
+    assert_eq!(tritanium["purchases"][0]["quantity"], 300);
+    // One step above the 4.50 order that reaches Jita from Perimeter.
+    assert_eq!(tritanium["suggestedBuyPrice"], "4.51");
+    assert_eq!(tritanium["ownOrderLeads"], false);
+    // What the Build itself is short of doesn't change.
+    assert_eq!(list["entries"][0]["shortItems"], 1);
+
+    let synced = &list["synced"];
+    assert_eq!(synced["orders"], json!(now - hour * 2));
+    assert_eq!(synced["transactions"], json!(now - hour * 3));
+    assert_eq!(synced["ordersNotAllowed"], json!(["Vex"]));
+}
+
+#[tokio::test]
+async fn an_order_for_everything_leaves_nothing_to_buy_and_can_lead() {
+    let mut order = own_buy(10);
+    order.order.price = "4.6".parse().unwrap();
+    order.order.volume_remain = 5_000;
+    let trades = Trades {
+        orders: vec![order],
+        ..Trades::default()
+    };
+    let app = list_with(vec![plan("Rifter")], |_| RunwayFacts::default(), trades).await;
+
+    let list = view(&app).await;
+
+    let tritanium = item(&list, TRITANIUM);
+    assert_eq!(tritanium["onOrder"], 1_100);
+    assert_eq!(tritanium["toBuy"], 0);
+    assert_eq!(tritanium["orders"][0]["volumeRemain"], 5_000);
+    assert_eq!(tritanium["ownOrderLeads"], true);
+    assert_eq!(tritanium["suggestedBuyPrice"], Value::Null);
+    assert_eq!(list["totals"]["itemsToBuy"], 0);
+
+    // A whole region has no single place to compare prices at.
+    let settings = json!({ "market": { "regionId": 10_000_002 }, "includeEpics": true });
+    let (status, _) = send(&app, "PUT", "/api/shopping-list/settings", settings).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(item(&view(&app).await, TRITANIUM)["ownOrderLeads"], false);
 }

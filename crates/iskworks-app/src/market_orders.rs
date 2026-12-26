@@ -401,7 +401,7 @@ impl MarketOrdersService {
             {
                 observed.push(book.effective_observed_at());
                 for view in &book.orders {
-                    let Some(copy) = book_order(view) else {
+                    let Some(copy) = BookOrder::from_view(view) else {
                         continue;
                     };
                     let fetched = view.effective_observed_at();
@@ -808,19 +808,6 @@ fn status_rank(status: StandingStatus) -> u8 {
         StandingStatus::Tied => 2,
         StandingStatus::Best => 3,
     }
-}
-
-fn book_order(order: &iskworks_core::MarketOrderView) -> Option<BookOrder> {
-    Some(BookOrder {
-        order_id: order.order_id,
-        side: order.side,
-        price: order.price.0,
-        volume_remain: i64::try_from(order.remaining_volume).ok()?,
-        range: OrderRange::from_db_i32(order.order_range)?,
-        location_id: order.location_id,
-        solar_system_id: order.solar_system_id,
-        issued_at: order.issued_at,
-    })
 }
 
 #[cfg(test)]

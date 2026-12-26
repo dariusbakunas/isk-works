@@ -175,6 +175,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_copy_cost_repository(copy_cost_repository)
         .with_inventory_runway_repository(inventory_runway_repository)
         .with_shopping_list_repository(shopping_list_repository)
+        .with_character_market_orders(esi_repository.clone())
         .with_inventory_consumption_repository(
             inventory_repository.clone() as Arc<dyn iskworks_core::InventoryConsumptionRepository>
         )

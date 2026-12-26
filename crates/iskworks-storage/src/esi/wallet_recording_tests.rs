@@ -3,6 +3,7 @@
 //! These prove the ONE-source-of-truth contract: Finance and generic ledger
 //! reversal both move the same provenance rows.
 
+use iskworks_core::shopping_list::{CharacterTradeSync, ShoppingListRepository};
 use iskworks_core::{
     adjustment_posting, purchase_posting, CostInputQuality, FinanceInventoryState,
     FinanceTransactionFilter, FinanceTransactionSort, InventoryEventKind, InventoryRepository,
@@ -1040,4 +1041,96 @@ async fn a_recorded_sale_is_not_an_inventory_buy(pool: PgPool) {
     assert!(!ids.contains(&buy));
     assert!(ids.contains(&sell));
     assert_eq!(fx.balance(TRITANIUM).await.unwrap().quantity, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+async fn the_shopping_list_sees_buys_until_they_are_in_inventory(pool: PgPool) {
+    let fx = fx(pool).await;
+    let list = crate::PgShoppingListRepository::new(fx.pool.clone());
+    let before = Utc::now() - chrono::Duration::hours(1);
+    let buy = fx.import(1, TRITANIUM, 500, price("4.5"), true).await;
+    fx.import(2, TRITANIUM, 70, price("5"), false).await;
+    let corporate = fx.import(3, TRITANIUM, 80, price("5"), true).await;
+    sqlx::query("UPDATE esi_wallet_transactions SET is_personal = false WHERE id = $1")
+        .bind(corporate)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    fx.import(4, PYERITE, 90, price("5"), true).await;
+    let seen = |workspace_id, since| {
+        let list = &list;
+        async move {
+            list.unrecorded_purchases(workspace_id, &[TRITANIUM], since)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|purchase| (purchase.observation_id, purchase.quantity))
+                .collect::<Vec<_>>()
+        }
+    };
+
+    assert_eq!(seen(fx.workspace_id, before).await, [(buy, 500)]);
+    let later = Utc::now() + chrono::Duration::hours(1);
+    assert_eq!(seen(fx.workspace_id, later).await, []);
+    assert_eq!(seen(WorkspaceId::new(), before).await, []);
+
+    let (recording, _) = fx
+        .esi
+        .record_wallet_transaction(fx.workspace_id, buy)
+        .await
+        .unwrap();
+    assert_eq!(seen(fx.workspace_id, before).await, []);
+    fx.esi
+        .revert_wallet_transaction_recording(fx.workspace_id, buy, recording.recording_id.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(seen(fx.workspace_id, before).await, [(buy, 500)]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+async fn trade_syncs_tell_when_each_character_was_read_and_who_does_not_allow_it(pool: PgPool) {
+    let fx = fx(pool).await;
+    let list = crate::PgShoppingListRepository::new(fx.pool.clone());
+    let synced_at = crate::db_now();
+    let id = fx.connection.id.0;
+    sqlx::query("UPDATE eve_connections SET granted_scopes = $2 WHERE id = $1")
+        .bind(id)
+        .bind(vec![iskworks_core::esi_scope::MARKET_ORDERS_SCOPE])
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO character_source_sync_state (connection_id, source_kind, observed_at) \
+         VALUES ($1, 'market_orders', $2) \
+         ON CONFLICT (connection_id, source_kind) DO UPDATE SET observed_at = excluded.observed_at",
+    )
+    .bind(id)
+    .bind(synced_at)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let other = fixture_connection(&fx.pool, fx.workspace_id, fx.owner_id, "Alt").await;
+    sqlx::query("UPDATE eve_connections SET granted_scopes = '{}' WHERE id = $1")
+        .bind(other.id.0)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let syncs = list.trade_syncs(fx.workspace_id).await.unwrap();
+
+    let sync = |name: &str, orders_allowed, orders_synced_at| CharacterTradeSync {
+        character_name: name.into(),
+        orders_allowed,
+        orders_synced_at,
+        purchases_synced_at: None,
+    };
+    assert_eq!(
+        syncs,
+        [
+            sync("Alt", false, None),
+            sync("Buyer", true, Some(synced_at))
+        ]
+    );
 }

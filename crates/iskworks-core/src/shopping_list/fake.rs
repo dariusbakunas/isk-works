@@ -12,12 +12,27 @@ pub struct FakeShoppingList {
     settings: Mutex<HashMap<WorkspaceId, ShoppingListSettings>>,
     entries: Mutex<Vec<(WorkspaceId, ShoppingEntry)>>,
     builds: Vec<(WorkspaceId, BuildId, String)>,
+    purchases: Vec<ShoppingPurchase>,
+    syncs: Vec<CharacterTradeSync>,
 }
 
 impl FakeShoppingList {
     #[must_use]
     pub fn with_build(mut self, workspace_id: WorkspaceId, build_id: BuildId, name: &str) -> Self {
         self.builds.push((workspace_id, build_id, name.to_string()));
+        self
+    }
+
+    /// Buys that aren't in Inventory, in any workspace.
+    #[must_use]
+    pub fn with_purchases(mut self, purchases: Vec<ShoppingPurchase>) -> Self {
+        self.purchases = purchases;
+        self
+    }
+
+    #[must_use]
+    pub fn with_trade_syncs(mut self, syncs: Vec<CharacterTradeSync>) -> Self {
+        self.syncs = syncs;
         self
     }
 
@@ -28,7 +43,19 @@ impl FakeShoppingList {
     }
 }
 
+fn held(lines: Vec<ShoppingLine>, added_at: DateTime<Utc>) -> Vec<ShoppingEntryLine> {
+    lines
+        .into_iter()
+        .map(|line| ShoppingEntryLine {
+            type_id: line.type_id,
+            quantity: line.quantity,
+            added_at,
+        })
+        .collect()
+}
+
 fn entry(kind: ShoppingEntryKind, new: NewShoppingEntry) -> ShoppingEntry {
+    let added_at = Utc::now();
     ShoppingEntry {
         id: ShoppingEntryId(Uuid::new_v4()),
         kind,
@@ -36,8 +63,8 @@ fn entry(kind: ShoppingEntryKind, new: NewShoppingEntry) -> ShoppingEntry {
         fit_id: None,
         label: new.label,
         quantity: new.quantity,
-        added_at: Utc::now(),
-        lines: new.lines,
+        added_at,
+        lines: held(new.lines, added_at),
     }
 }
 
@@ -121,7 +148,7 @@ impl ShoppingListRepository for FakeShoppingList {
             .find(|(workspace, entry)| *workspace == workspace_id && entry.fit_id == Some(fit_id))
         {
             existing.label = new.label;
-            existing.lines = new.lines;
+            existing.lines = held(new.lines, existing.added_at);
             existing.quantity += new.quantity;
             return Ok(existing.id);
         }
@@ -183,9 +210,13 @@ impl ShoppingListRepository for FakeShoppingList {
             entries.len() - 1
         });
         let lines = &mut entries[position].1.lines;
+        let since = lines
+            .iter()
+            .find(|line| line.type_id == type_id)
+            .map_or_else(Utc::now, |line| line.added_at);
         lines.retain(|line| line.type_id != type_id);
         if quantity > 0 {
-            lines.push(ShoppingLine { type_id, quantity });
+            lines.extend(held(vec![ShoppingLine { type_id, quantity }], since));
         }
         if lines.is_empty() {
             entries.remove(position);
@@ -231,5 +262,23 @@ impl ShoppingListRepository for FakeShoppingList {
             .unwrap()
             .retain(|(workspace, _)| *workspace != workspace_id);
         Ok(())
+    }
+
+    async fn unrecorded_purchases(
+        &self,
+        _: WorkspaceId,
+        type_ids: &[i64],
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ShoppingPurchase>, StoreError> {
+        Ok(self
+            .purchases
+            .iter()
+            .filter(|buy| type_ids.contains(&buy.type_id) && buy.transacted_at >= since)
+            .cloned()
+            .collect())
+    }
+
+    async fn trade_syncs(&self, _: WorkspaceId) -> Result<Vec<CharacterTradeSync>, StoreError> {
+        Ok(self.syncs.clone())
     }
 }

@@ -284,7 +284,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
             {toBuy.length === 0 && !list.totals.incomplete ? (
               <p className="flex items-center gap-2 border-b border-border px-3 py-2">
                 <Check aria-hidden="true" className="h-4 w-4 text-positive" />
-                Everything is in stock.
+                Everything is in stock, bought or on order.
               </p>
             ) : null}
             <ul>{toBuy.map(row)}</ul>

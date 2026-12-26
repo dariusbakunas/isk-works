@@ -9,8 +9,8 @@ mod margin;
 mod pricing;
 
 pub use competition::{
-    evaluate_order, trades_at_location, BookOrder, BookVisibility, CompetitionInput, FreshSource,
-    OrderStanding, StandingStatus, MODIFY_COOLDOWN,
+    buy_order_reaches, evaluate_order, trades_at_location, BookOrder, BookVisibility,
+    CompetitionInput, FreshSource, OrderStanding, StandingStatus, MODIFY_COOLDOWN,
 };
 pub use depth::{depth, DepthOrder, OrderDepth};
 pub use margin::{sell_margin, SellMargin};

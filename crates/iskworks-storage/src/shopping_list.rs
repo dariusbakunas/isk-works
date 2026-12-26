@@ -4,13 +4,16 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use iskworks_core::esi_scope::MARKET_ORDERS_SCOPE;
 use iskworks_core::fitting::FitId;
 use iskworks_core::shopping_list::{
-    fixed_quantity, validated_line_quantity, validated_quantity, NewShoppingEntry, ShoppingEntry,
-    ShoppingEntryId, ShoppingEntryKind, ShoppingLine, ShoppingListRepository, ShoppingListSettings,
+    fixed_quantity, validated_line_quantity, validated_quantity, CharacterTradeSync,
+    NewShoppingEntry, ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingEntryLine,
+    ShoppingLine, ShoppingListRepository, ShoppingListSettings, ShoppingPurchase,
     SHOPPING_BUILDS_MAX,
 };
-use iskworks_core::{BuildId, MarketScope, StoreError, WorkspaceId};
+use iskworks_core::{BuildId, CharacterSourceKind, MarketScope, Money, StoreError, WorkspaceId};
+use rust_decimal::Decimal;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -100,6 +103,16 @@ struct EntryRow {
     added_at: DateTime<Utc>,
 }
 
+#[derive(sqlx::FromRow)]
+struct PurchaseRow {
+    id: Uuid,
+    type_id: i64,
+    character_name: String,
+    quantity: i64,
+    unit_price: Decimal,
+    transacted_at: DateTime<Utc>,
+}
+
 #[async_trait]
 impl ShoppingListRepository for PgShoppingListRepository {
     async fn shopping_settings(
@@ -165,19 +178,22 @@ impl ShoppingListRepository for PgShoppingListRepository {
         .await
         .map_err(persistence)?;
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let line_rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-            "SELECT entry_id, type_id, quantity FROM shopping_list_lines \
-             WHERE entry_id = ANY($1) ORDER BY type_id",
+        let line_rows: Vec<(Uuid, i64, i64, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT l.entry_id, l.type_id, l.quantity, \
+               CASE WHEN e.kind = 'items' THEN l.added_at ELSE e.added_at END \
+             FROM shopping_list_lines l JOIN shopping_list_entries e ON e.id = l.entry_id \
+             WHERE l.entry_id = ANY($1) ORDER BY l.type_id",
         )
         .bind(&ids)
         .fetch_all(&self.pool)
         .await
         .map_err(persistence)?;
-        let mut lines: HashMap<Uuid, Vec<ShoppingLine>> = HashMap::new();
-        for (entry_id, type_id, quantity) in line_rows {
-            lines.entry(entry_id).or_default().push(ShoppingLine {
+        let mut lines: HashMap<Uuid, Vec<ShoppingEntryLine>> = HashMap::new();
+        for (entry_id, type_id, quantity, added_at) in line_rows {
+            lines.entry(entry_id).or_default().push(ShoppingEntryLine {
                 type_id,
                 quantity: from_db(quantity)?,
+                added_at,
             });
         }
         rows.into_iter()
@@ -428,5 +444,82 @@ impl ShoppingListRepository for PgShoppingListRepository {
             .await
             .map_err(persistence)?;
         Ok(())
+    }
+
+    async fn unrecorded_purchases(
+        &self,
+        workspace_id: WorkspaceId,
+        type_ids: &[i64],
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ShoppingPurchase>, StoreError> {
+        // Disconnected characters are left out, as in Finance, which is
+        // where a purchase gets recorded.
+        let rows: Vec<PurchaseRow> = sqlx::query_as(
+            "SELECT w.id, w.type_id, c.character_name, w.quantity, w.unit_price, w.transacted_at \
+             FROM esi_wallet_transactions w JOIN eve_connections c ON c.id = w.connection_id \
+             WHERE c.workspace_id = $1 AND c.disconnected_at IS NULL \
+               AND w.is_buy AND w.is_personal \
+               AND w.type_id = ANY($2) AND w.transacted_at >= $3 \
+               AND NOT EXISTS (SELECT 1 FROM inventory_event_sources s \
+                 WHERE s.observation_id = w.id AND s.accounting_effect_kind = 'purchase' \
+                   AND s.reverted_at IS NULL) \
+             ORDER BY w.transacted_at DESC, w.id",
+        )
+        .bind(workspace_id.0)
+        .bind(type_ids)
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(persistence)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(ShoppingPurchase {
+                    observation_id: row.id,
+                    type_id: row.type_id,
+                    character_name: row.character_name,
+                    quantity: from_db(row.quantity)?,
+                    unit_price: Money(row.unit_price),
+                    transacted_at: row.transacted_at,
+                })
+            })
+            .collect()
+    }
+
+    async fn trade_syncs(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Vec<CharacterTradeSync>, StoreError> {
+        type Row = (String, bool, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT c.character_name, $2 = ANY(c.granted_scopes), \
+               orders.observed_at, purchases.observed_at \
+             FROM eve_connections c \
+             LEFT JOIN character_source_sync_state orders \
+               ON orders.connection_id = c.id AND orders.source_kind = $3 \
+             LEFT JOIN character_source_sync_state purchases \
+               ON purchases.connection_id = c.id AND purchases.source_kind = $4 \
+             WHERE c.workspace_id = $1 AND c.disconnected_at IS NULL \
+             ORDER BY c.character_name, c.id",
+        )
+        .bind(workspace_id.0)
+        .bind(MARKET_ORDERS_SCOPE)
+        .bind(CharacterSourceKind::MarketOrders.as_db_str())
+        .bind(CharacterSourceKind::WalletTransactions.as_db_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(persistence)?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(character_name, orders_allowed, orders_synced_at, purchases_synced_at)| {
+                    CharacterTradeSync {
+                        character_name,
+                        orders_allowed,
+                        orders_synced_at,
+                        purchases_synced_at,
+                    }
+                },
+            )
+            .collect())
     }
 }

@@ -1,11 +1,13 @@
 # Shopping list
 
 One list per workspace of what is left to buy, across Builds, open Epics,
-invention, fits and loose items. The tracking of buy orders and purchases
-follows.
+invention, fits and loose items. What is already bought or on order is taken
+off. The window shows how much; the API also returns each order and purchase.
 
-- Calculations and the storage port: `crates/iskworks-core/src/shopping_list.rs`
-- Service: `crates/iskworks-app/src/shopping_list.rs`
+- Calculations and the storage port: `crates/iskworks-core/src/shopping_list.rs`,
+  with purchases, orders and the buy price in `shopping_list/tracking.rs`
+- Service: `crates/iskworks-app/src/shopping_list.rs`, with the items in
+  `shopping_list/items.rs`
 - Storage: `crates/iskworks-storage/src/shopping_list.rs`, tables
   `shopping_lists`, `shopping_list_entries` and `shopping_list_lines`
 - Routes: `apps/iskworks-api/src/routes/shopping_list.rs`
@@ -39,8 +41,30 @@ Every read starts from one pool: the owner's stock minus active reservations.
 So two Builds that need 100 each with 100 in stock are 100 short together. A
 component with Full scope ignores stock, as in the planner.
 
-For every item, `needed = fromStock + bought + onOrder + toBuy`. `bought` and
-`onOrder` are 0 until tracking is added.
+For every item, `needed = fromStock + bought + onOrder + toBuy`.
+
+## What is bought or on order
+
+What stock leaves missing is covered by purchases first, then by open buy
+orders. Neither covers more than is missing, so extra units show only in the
+item's `purchases` and `orders`. Both are known per item, not per entry, so
+they don't change an entry's or Epic's `shortItems`.
+
+- **Bought** (`unrecorded_purchases`): personal market buys that aren't in
+  Inventory, because they were never recorded or the recording was reverted.
+  Only buys since the item was first needed count: the earliest `added_at` of
+  the entries that need it, or `created_at` of the Epics. A loose item has its
+  own time, which adding more of it doesn't change. Recording the purchase in
+  Finance moves it from `bought` to `fromStock`.
+- **On order**: what remains on open personal buy orders, at any location.
+
+Corporation orders and purchases aren't counted. With Epics hidden, purchases
+and orders cover only what is still shown, so `toBuy` can look too low.
+
+Orders sync every 20 minutes and purchases every 30, so right after an order
+fills its units can be in both or in neither. `synced` gives the time of the
+character that synced longest ago. `synced.ordersNotAllowed` names the
+characters that never granted access to their orders.
 
 ## When a Build becomes an Epic
 
@@ -66,7 +90,15 @@ The list has its own market, which is the workspace's default until one is
 set. The estimated cost walks the sell orders for `toBuy` units. With too few
 for sale, the cost covers only those and `partialEstimate` is true. With none,
 it is null and the item is counted in `unpricedCount`. Reading the list
-registers what is left to buy for market coverage, like a fit's cost does.
+registers what is left to buy or on order for market coverage, like a fit's
+cost does.
+
+`suggestedBuyPrice` is one price step above the best buy order that reaches the
+list's station or structure (`shopping_buy_price`). It reads the whole region's
+orders, since a buy order elsewhere can reach that far, with the same range
+rule as Market Orders. The characters' own orders never compete. If one of them
+already comes first, `ownOrderLeads` is true and there is no suggestion. There
+is none either without a competing order, or when the market is a whole region.
 
 ## The window
 
