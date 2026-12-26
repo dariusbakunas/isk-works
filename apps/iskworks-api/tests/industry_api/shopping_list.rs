@@ -12,11 +12,15 @@ const PYERITE: i64 = 35;
 const HULL_SECTION: i64 = 90_001;
 
 /// Several root plans, each served by its own single-root fixture.
-struct Plans(Vec<FixtureIndustryRepository>);
+struct Plans {
+    plans: Vec<FixtureIndustryRepository>,
+    /// A plan whose stored records can't be read.
+    unreadable: Option<BuildId>,
+}
 
 impl Plans {
     fn owning(&self, build_id: BuildId) -> Result<&FixtureIndustryRepository, IndustryError> {
-        self.0
+        self.plans
             .iter()
             .find(|plan| plan.all_builds().iter().any(|build| build.id == build_id))
             .ok_or(IndustryError::BuildNotFound)
@@ -51,6 +55,9 @@ impl IndustryRepository for Plans {
         workspace_id: WorkspaceId,
         root_build_id: BuildId,
     ) -> Result<iskworks_core::production_dependency::RootPlanRecords, IndustryError> {
+        if self.unreadable == Some(root_build_id) {
+            return Err(IndustryError::Persistence("bad edge row".into()));
+        }
         self.owning(root_build_id)?
             .load_root_plan(workspace_id, root_build_id)
             .await
@@ -62,7 +69,14 @@ impl IndustryRepository for Plans {
         _: Vec<iskworks_core::MarketPriceRequest>,
         _: Option<&iskworks_core::MarketScopeEvidence>,
     ) -> Result<Vec<iskworks_core::PriceSourceItem>, IndustryError> {
-        Ok(Vec::new())
+        panic!("the list needs a Build's quantities, not its prices")
+    }
+    async fn resolve_market_evidence(
+        &self,
+        _: WorkspaceId,
+        _: MarketScope,
+    ) -> Result<iskworks_core::MarketScopeEvidence, IndustryError> {
+        panic!("the list needs a Build's quantities, not its prices")
     }
     async fn create_build(&self, _: NewBuild) -> Result<Build, IndustryError> {
         unimplemented!()
@@ -204,6 +218,9 @@ impl iskworks_core::FakeMarketRepository for Market {
     }
 }
 
+/// The name of a plan whose stored records can't be read.
+const UNREADABLE: &str = "Unreadable";
+
 /// One saved fit, in any workspace.
 struct OneFit(iskworks_core::fitting::Fit);
 
@@ -310,6 +327,10 @@ async fn list_of(
         .workspace
         .unwrap()
         .id;
+    let unreadable = plans
+        .iter()
+        .find(|(plan, _)| plan.build.as_ref().unwrap().name == UNREADABLE)
+        .map(|(_, root)| *root);
     let mut list = FakeShoppingList::default();
     let mut repositories = Vec::new();
     let mut roots = Vec::new();
@@ -329,7 +350,10 @@ async fn list_of(
     }
     let app = build_router(
         AppState::new(Arc::new(workspace))
-            .with_industry_repository(Arc::new(Plans(repositories)))
+            .with_industry_repository(Arc::new(Plans {
+                plans: repositories,
+                unreadable,
+            }))
             .with_sde_repository(Arc::new(FixtureSdeRepository))
             .with_inventory_runway_repository(Arc::new(Runway(facts(owner_id))))
             .with_market_repository(Arc::new(Market))
@@ -550,7 +574,12 @@ async fn a_build_that_cannot_be_planned_leaves_the_rest_alone() {
     let (mut unplanned, unplanned_id) = plan("Unplanned");
     unplanned.build.as_mut().unwrap().draft_planning = None;
     let app = list_of(
-        vec![(broken, broken_id), (unplanned, unplanned_id), plan("Good")],
+        vec![
+            (broken, broken_id),
+            (unplanned, unplanned_id),
+            plan(UNREADABLE),
+            plan("Good"),
+        ],
         |owner| stock(owner, &[(TRITANIUM, 1_100)]),
     )
     .await;
@@ -563,7 +592,10 @@ async fn a_build_that_cannot_be_planned_leaves_the_rest_alone() {
         .iter()
         .map(|entry| entry["problem"].is_string())
         .collect();
-    assert_eq!(problems, [true, true, false], "{list}");
+    assert_eq!(problems, [true, true, true, false], "{list}");
+    // What storage said stays in the log.
+    let unreadable = list["entries"][2]["problem"].as_str().unwrap();
+    assert!(!unreadable.contains("bad edge row"), "{unreadable}");
     assert_eq!(list["totals"]["incomplete"], true);
     // The good Build still gets all the stock.
     assert_eq!(item(&list, TRITANIUM)["fromStock"], 1_100);

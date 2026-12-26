@@ -152,7 +152,7 @@ impl ShoppingListService {
         Self {
             list,
             runway,
-            industry: IndustryService::new(industry.clone(), sde.clone()),
+            industry: IndustryService::new(industry.clone(), sde.clone()).quantities_only(),
             builds: industry,
             sde,
             market,
@@ -209,7 +209,7 @@ impl ShoppingListService {
             let demands = match entry.build_id {
                 Some(build_id) => {
                     self.build_demands(workspace_id, owner_id, build_id, &mut pool, &mut names)
-                        .await?
+                        .await
                 }
                 None => Ok(line_demands(&entry, &mut pool)),
             };
@@ -252,16 +252,18 @@ impl ShoppingListService {
         build_id: BuildId,
         pool: &mut PlanningInventory,
         names: &mut BTreeMap<i64, String>,
-    ) -> Result<Result<Vec<ShoppingDemand>, String>, ShoppingListError> {
+    ) -> Result<Vec<ShoppingDemand>, String> {
         let mut trial = pool.clone();
         let outcome = match self
             .project(workspace_id, owner_id, build_id, &mut trial)
             .await
         {
             Ok(Some(outcome)) => outcome,
-            Ok(None) => return Ok(Err("This Build has no saved plan yet.".to_string())),
-            Err(error) if is_outage(&error) => return Err(error.into()),
-            Err(error) => return Ok(Err(format!("This Build can't be planned: {error}"))),
+            Ok(None) => return Err("This Build has no saved plan yet.".to_string()),
+            Err(error) => {
+                tracing::warn!(?build_id, %error, "shopping list: a Build can't be planned");
+                return Err(problem_of(&error));
+            }
         };
         let reason = match outcome {
             BuildMaterialsProjectionOutcome::Complete(aggregate) => {
@@ -271,7 +273,7 @@ impl ShoppingListService {
                         .entry(source.type_id)
                         .or_insert_with(|| source.type_name.clone());
                 }
-                return Ok(Ok(build_demands(&aggregate.sources)));
+                return Ok(build_demands(&aggregate.sources));
             }
             BuildMaterialsProjectionOutcome::Incomplete { missing_nodes } => {
                 tracing::warn!(?build_id, ?missing_nodes, "shopping list: incomplete plan");
@@ -286,7 +288,7 @@ impl ShoppingListService {
                 "its production plan is invalid"
             }
         };
-        Ok(Err(format!("This Build can't be planned: {reason}.")))
+        Err(format!("This Build can't be planned: {reason}."))
     }
 
     async fn project(
@@ -553,17 +555,18 @@ impl ShoppingListService {
     }
 }
 
-/// A failure of storage or static data rather than of one Build: the whole
-/// list fails, instead of blaming the Build.
-fn is_outage(error: &IndustryError) -> bool {
-    matches!(
-        error,
+/// What to tell the user. Storage and static data errors stay in the log. One
+/// here is most likely this Build's own data: the list's other reads worked.
+fn problem_of(error: &IndustryError) -> String {
+    match error {
         IndustryError::Persistence(_)
-            | IndustryError::StaticData(_)
-            | IndustryError::NoActiveSde
-            | IndustryError::Market(MarketError::Persistence(_))
-            | IndustryError::Facility(FacilityError::Persistence(_))
-    )
+        | IndustryError::StaticData(_)
+        | IndustryError::Market(MarketError::Persistence(_))
+        | IndustryError::Facility(FacilityError::Persistence(_)) => {
+            "This Build couldn't be loaded.".to_string()
+        }
+        error => format!("This Build can't be planned: {error}."),
+    }
 }
 
 fn entry_view(

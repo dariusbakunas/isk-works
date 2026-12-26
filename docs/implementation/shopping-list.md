@@ -52,8 +52,11 @@ of the response and are deleted when the list is cleared.
 
 The entry gets a `problem`, adds nothing, and `totals.incomplete` is true. The
 projection runs on a copy of the pool that is kept only on success, so a broken
-Build never holds on to stock. A database or static data failure fails the
-whole request instead.
+Build never holds on to stock. A Build whose data can't be read counts as
+one of these; the storage error goes to the log only.
+
+The projection runs with `IndustryService::quantities_only`, which skips the
+price lookups the planner would otherwise do for every step.
 
 ## Prices
 
