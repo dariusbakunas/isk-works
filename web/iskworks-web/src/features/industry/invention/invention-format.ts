@@ -116,3 +116,11 @@ export function shoppingListText(quote: InventionQuote, option: InventionOption)
     .map((line) => `${line.name} ${line.quantity}`)
     .join("\n");
 }
+
+/** The option as a shopping list entry: the confident attempts, and what one
+ * attempt uses up. */
+export function shoppingEntry(quote: InventionQuote, option: InventionOption) {
+  const lines = quote.materials.map(({ typeId, quantity }) => ({ typeId, quantity }));
+  if (option.decryptor) lines.push({ typeId: option.decryptor.typeId, quantity: 1 });
+  return { label: `${quote.productName} · ${optionName(option)}`, attempts: option.attempts?.confident ?? 0, lines };
+}

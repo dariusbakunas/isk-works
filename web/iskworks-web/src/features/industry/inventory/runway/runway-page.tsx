@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { MATERIAL_CATEGORIES } from "../../../../api/inventory-analytics";
 import { DropdownMenu } from "../../../../components/dropdown-menu";
+import { OpenShoppingListButton } from "../../../../components/shopping-list/add-to-shopping-list";
 import { EmptyState, InlineAlert, PageHeader, Panel } from "../../../../components/primitives";
 import { Private } from "../../../../observability/private";
 import { InventorySectionTabs } from "../inventory-section-tabs";
@@ -73,25 +74,28 @@ export function RunwayPage() {
             {MATERIAL_CATEGORIES.map((option) => <option key={option} value={option}>{option}</option>)}
           </select>
         </label>
-        <DropdownMenu
-          align="end"
-          icon={<Download aria-hidden="true" className="h-4 w-4" />}
-          items={[
-            {
-              key: "csv",
-              label: "Export CSV",
-              icon: <Download aria-hidden="true" className="h-4 w-4" />,
-              onSelect: downloadCsv,
-            },
-            {
-              key: "multibuy",
-              label: "Copy as EVE multibuy",
-              icon: <ClipboardCopy aria-hidden="true" className="h-4 w-4" />,
-              onSelect: () => void copyMultibuy(),
-            },
-          ]}
-          label="Shopping list"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <OpenShoppingListButton />
+          <DropdownMenu
+            align="end"
+            icon={<Download aria-hidden="true" className="h-4 w-4" />}
+            items={[
+              {
+                key: "csv",
+                label: "Export CSV",
+                icon: <Download aria-hidden="true" className="h-4 w-4" />,
+                onSelect: downloadCsv,
+              },
+              {
+                key: "multibuy",
+                label: "Copy as EVE multibuy",
+                icon: <ClipboardCopy aria-hidden="true" className="h-4 w-4" />,
+                onSelect: () => void copyMultibuy(),
+              },
+            ]}
+            label="Shopping list"
+          />
+        </div>
       </div>
       {exportNotice ? (
         <div className="mb-3">

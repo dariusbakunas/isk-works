@@ -364,6 +364,7 @@ export function useBuildWorksheetEditor(initialBuild: Build | null) {
     rootFacilitySelection,
     buildLinkedComponent: linked.buildLinkedComponent,
     queueSave: saving.queueSave,
+    queueSaveIfChanged: saving.queueSaveIfChanged,
     bumpPreview,
     navigate,
     renameBuild,

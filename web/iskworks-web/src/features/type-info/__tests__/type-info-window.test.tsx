@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { SkillNode, TypeInfo, UsedInPage } from "../../../api/types";
+import { addShoppingItems } from "../../../api/shopping-list";
 import { ApiError } from "../../../api/workspace";
 import { ToolWindowLayer } from "../../../components/tool-windows/tool-window-layer";
 import { ToolWindowsProvider, useToolWindows } from "../../../components/tool-windows/tool-windows-context";
@@ -284,7 +285,16 @@ async function openInfo(name: string) {
   return dialog;
 }
 
+vi.mock("../../../api/shopping-list", () => ({ addShoppingItems: vi.fn(async () => undefined) }));
+
 describe("Type Info window", () => {
+  test("one unit of the item can be added to the shopping list", async () => {
+    const dialog = await openInfo("Missile Range Disruption Script");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to shopping list" }));
+    expect(await within(dialog).findByRole("button", { name: "View list" })).toBeInTheDocument();
+    expect(addShoppingItems).toHaveBeenCalledWith([{ typeId: SCRIPT, quantity: 1 }]);
+  });
+
   test("the header shows the item, its classification and price; only tabs with content show", async () => {
     const dialog = await openInfo("Missile Range Disruption Script");
 

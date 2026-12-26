@@ -12,6 +12,8 @@ import {
   type InventionQuote,
 } from "../../../../api/invention";
 import type { Ticket } from "../../../../api/industry";
+import { addShoppingInvention } from "../../../../api/shopping-list";
+import { WithToolWindows } from "../../../../test/tool-windows";
 import { InventionPage } from "../invention-page";
 import { ACCELERANT, PROCESS, quote } from "./invention-fixtures";
 
@@ -21,6 +23,7 @@ vi.mock("../../../../api/invention", async (importOriginal) => ({
   searchInventableProducts: vi.fn(),
   createInventionTicket: vi.fn(),
 }));
+vi.mock("../../../../api/shopping-list", () => ({ addShoppingInvention: vi.fn(async () => ({ entryId: "e1" })) }));
 vi.mock("../../../../api/characters", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../../api/characters")>(),
   listCharacters: vi.fn(),
@@ -47,12 +50,15 @@ function LocationProbe() {
   return null;
 }
 
-function renderPage(path = "/invention?product=2185") {
+function renderPage(path = "/invention?product=2185", { toolWindows = false } = {}) {
+  const routes = (
+    <Routes>
+      <Route path="/invention" element={<><InventionPage /><LocationProbe /></>} />
+    </Routes>
+  );
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/invention" element={<><InventionPage /><LocationProbe /></>} />
-      </Routes>
+      {toolWindows ? <WithToolWindows>{routes}</WithToolWindows> : routes}
     </MemoryRouter>,
   );
 }
@@ -411,6 +417,19 @@ describe("InventionPage", () => {
     );
     expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  test("adds the confident attempts to the shopping list, as what one attempt uses", async () => {
+    const user = userEvent.setup();
+    renderPage(`/invention?product=2185&option=${PROCESS}`, { toolWindows: true });
+
+    await user.click(await screen.findByRole("button", { name: "Add to shopping list" }));
+
+    const entry = vi.mocked(addShoppingInvention).mock.calls[0][0];
+    expect(entry.label).toBe(`${quote().productName} · Process Decryptor`);
+    expect(entry.attempts).toBe(27);
+    expect(entry.lines.map((line) => line.quantity)).toEqual([2, 2, 1]);
+    expect(await screen.findByText("Added")).toBeInTheDocument();
   });
 
   test("an unpriced option's details name what is missing", async () => {
