@@ -2,7 +2,7 @@
 
 One list per workspace of what is left to buy, across Builds, open Epics,
 invention, fits and loose items. What is already bought or on order is taken
-off. The window shows how much; the API also returns each order and purchase.
+off.
 
 - Calculations and the storage port: `crates/iskworks-core/src/shopping_list.rs`,
   with purchases, orders and the buy price in `shopping_list/tracking.rs`
@@ -111,6 +111,11 @@ so a page's add button and the open window stay in step.
 
 - **Copy for Multibuy** copies `Name<TAB>quantity` for each item with something
   left to buy. **Send to shipping calculator** sends the same items.
+- An opened item shows the suggested price and the quantity to copy into a buy
+  order, who needs it, its open orders, and its purchases. **Record in Finance**
+  opens Transactions filtered to the item, from the oldest purchase counted.
+- The footer shows `synced`. Characters in `ordersNotAllowed` are named in a
+  hint with **Refresh permissions**.
 - **Done** takes an entry off the list. An invention, fit or item entry stays
   until then, because the list can't tell that its materials were used up.
 - Items added by hand have no row under "What it's for". Their quantity is

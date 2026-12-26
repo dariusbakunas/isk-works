@@ -7,16 +7,12 @@ import { IskCompact } from "../../components/money";
 import { TypeInfoButton } from "../../components/type-info/type-info-button";
 import { Private } from "../../observability/private";
 import { QuantityInput } from "./quantity-input";
+import { count, focusRing } from "./shopping-list-format";
+import { BuyOrder, DetailHeading, OrdersAndPurchases } from "./shopping-list-item-detail";
 
 /** The API's limit for one loose item. */
 const LINE_MAX = 1_000_000_000_000;
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_104px_88px] items-center gap-x-2";
-export const focusRing =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary";
-
-export function count(value: number): string {
-  return value.toLocaleString("en-US");
-}
 
 export function ItemsHeader({ updating }: { updating: boolean }) {
   return (
@@ -64,18 +60,24 @@ function SourceLine({ item, source, own, onSet }: { item: ShoppingItem; source: 
   );
 }
 
-/** One item: what is left to buy, and opened, who needs it. */
+/** One item: what is left to buy, and opened, how to order it, who needs it
+ * and what is already bought or on order. */
 export function ItemRow({
   item,
   itemsEntryId,
+  nowMs,
   open,
+  stationMarket,
   onToggle,
   onSet,
 }: {
   item: ShoppingItem;
   /** The entry that holds the items added by hand. */
   itemsEntryId: string | undefined;
+  nowMs: number;
   open: boolean;
+  /** The list's market is one station, so there are orders to outbid. */
+  stationMarket: boolean;
   onToggle: () => void;
   onSet: (quantity: number) => void;
 }) {
@@ -117,7 +119,8 @@ export function ItemRow({
       </div>
       {open ? (
         <div className="border-t border-border bg-background px-3 py-2">
-          <h4 className="border-b border-border pb-1 text-xs font-semibold uppercase tracking-wide text-muted">Needed for</h4>
+          <BuyOrder item={item} stationMarket={stationMarket} />
+          <DetailHeading>Needed for</DetailHeading>
           <ul>
             {item.sources.map((source) => (
               <SourceLine
@@ -129,6 +132,7 @@ export function ItemRow({
               />
             ))}
           </ul>
+          <OrdersAndPurchases item={item} nowMs={nowMs} />
         </div>
       ) : null}
     </li>

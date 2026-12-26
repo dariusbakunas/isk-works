@@ -36,6 +36,24 @@ export interface ShoppingItemSource {
   noBuildYet: boolean;
 }
 
+/** An open personal buy order. */
+export interface ShoppingOrder {
+  orderId: number;
+  characterName: string;
+  locationName: string | null;
+  price: string;
+  volumeRemain: number;
+}
+
+/** A market buy that isn't in Inventory yet. */
+export interface ShoppingPurchase {
+  observationId: string;
+  characterName: string;
+  quantity: number;
+  unitPrice: string;
+  transactedAt: string;
+}
+
 /** `needed = fromStock + bought + onOrder + toBuy`. */
 export interface ShoppingItem {
   typeId: number;
@@ -51,6 +69,14 @@ export interface ShoppingItem {
   estimatedCost: string | null;
   /** Too few for sale: the cost covers only those. */
   partialEstimate: boolean;
+  /** One step above the best competing buy order; `null` when there is none,
+   * an own order leads, or the market is a whole region. */
+  suggestedBuyPrice: string | null;
+  ownOrderLeads: boolean;
+  /** All of them, so their units can add up to more than `onOrder`. */
+  orders: ShoppingOrder[];
+  /** Newest first; their units can add up to more than `bought`. */
+  purchases: ShoppingPurchase[];
   sources: ShoppingItemSource[];
 }
 
@@ -68,6 +94,13 @@ export interface ShoppingList {
     unpricedCount: number;
     /** An entry has a problem, so its needs are missing. */
     incomplete: boolean;
+  };
+  synced: {
+    /** When the character that synced longest ago did so. */
+    orders: string | null;
+    transactions: string | null;
+    /** Characters that never granted access to their orders. */
+    ordersNotAllowed: string[];
   };
 }
 
