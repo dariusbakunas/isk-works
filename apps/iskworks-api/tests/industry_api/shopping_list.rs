@@ -516,7 +516,7 @@ async fn a_fit_adds_its_hull_modules_and_cargo_per_ship() {
     let list = view(&app).await;
 
     assert_eq!(list["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(list["entries"][0]["label"], "Tackle Rifter");
+    assert_eq!(list["entries"][0]["label"], "Rifter · Tackle Rifter");
     assert_eq!(list["entries"][0]["quantity"], 3);
     assert_eq!(item(&list, 5_876)["needed"], 3);
     assert_eq!(item(&list, HULL_SECTION)["needed"], 3);

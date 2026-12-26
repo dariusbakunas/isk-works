@@ -439,10 +439,15 @@ impl ShoppingListService {
             .fit(workspace_id, fit_id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        let hull = self
+            .sde
+            .type_names(&[fit.ship_type_id])
+            .await?
+            .remove(&fit.ship_type_id);
+        let name = fit.name.trim();
+        let label = hull.map_or_else(|| name.to_string(), |hull| format!("{hull} · {name}"));
         let entry = NewShoppingEntry {
-            label: fit
-                .name
-                .trim()
+            label: label
                 .chars()
                 .take(iskworks_core::shopping_list::SHOPPING_LABEL_MAX)
                 .collect(),
