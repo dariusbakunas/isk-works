@@ -446,6 +446,56 @@ async fn ticket_and_generic_reversal_race_never_leaks_a_unique_constraint(pool: 
     );
 }
 
+/// The same race with the generic reversal already committed.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_recording_reversed_through_inventory_is_already_reversed(pool: PgPool) {
+    let (workspace_id, owner_id, import_id) = fixture_workspace(&pool).await;
+    seed_sde_type(&pool, import_id, 34, "Tritanium").await;
+    let orders = PgOrderRepository::new(pool.clone());
+    let inventory = PgInventoryRepository::new(pool.clone());
+    let (ticket, _) = orders
+        .create_ticket(new_acquisition_ticket_no_estimate(
+            workspace_id,
+            owner_id,
+            34,
+            "Tritanium",
+            100,
+        ))
+        .await
+        .unwrap();
+    let recording = orders
+        .record_ticket_acquisition(workspace_id, ticket.id, acquisition_input(100, Some("4")))
+        .await
+        .unwrap()
+        .recording;
+    let key = InventoryItemKey {
+        workspace_id,
+        owner_id,
+        type_id: 34,
+    };
+    let history = inventory.get_history(&key).await.unwrap();
+    inventory
+        .reverse_latest(
+            &key,
+            history.events.last().unwrap().id,
+            history.balance.revision,
+            "Correction".to_string(),
+        )
+        .await
+        .unwrap();
+
+    let error = orders
+        .revert_ticket_inventory_recording(workspace_id, ticket.id, recording.id)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, OrderError::RecordingAlreadyReversed),
+        "{error:?}"
+    );
+}
+
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
 async fn revert_ticket_inventory_recording_rejects_downstream_use_without_partial_changes(
