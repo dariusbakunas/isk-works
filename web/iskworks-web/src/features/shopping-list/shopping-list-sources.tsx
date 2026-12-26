@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import type { ShoppingEntry, ShoppingList } from "../../api/shopping-list";
 import { Private } from "../../observability/private";
 import { QuantityInput } from "./quantity-input";
-import { focusRing } from "./shopping-list-items";
+import { focusRing } from "./shopping-list-format";
 
 /** The API's limit for attempts and ships. */
 const ENTRY_QUANTITY_MAX = 100_000;

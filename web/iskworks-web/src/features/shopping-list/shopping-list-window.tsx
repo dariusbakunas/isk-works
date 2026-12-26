@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronRight, Clipboar
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
+import { beginAuthorization } from "../../api/esi";
 import type { MarketScope } from "../../api/industry";
 import { resolveTypes } from "../../api/sde";
 import {
@@ -27,8 +28,11 @@ import {
 } from "../../components/shipping/shipping-state";
 import { normalizeShoppingListState, type ShoppingListWindowState } from "../../components/shopping-list/shopping-list-state";
 import { useToolWindows, type ToolWindowRenderProps } from "../../components/tool-windows/tool-windows-context";
-import { Private } from "../../observability/private";
-import { ItemRow, ItemsHeader, ItemsSkeleton, count, focusRing } from "./shopping-list-items";
+import { CharacterName, Private } from "../../observability/private";
+import { useNow } from "../jobs/use-jobs";
+import { ago } from "../market-orders/market-orders-format";
+import { count, focusRing } from "./shopping-list-format";
+import { ItemRow, ItemsHeader, ItemsSkeleton } from "./shopping-list-items";
 import { ShoppingListSources } from "./shopping-list-sources";
 import { useShoppingList } from "./use-shopping-list";
 
@@ -119,6 +123,42 @@ function Notice({ tone, onDismiss, dismissLabel, children }: { tone: "warning" |
 
 const linkClass = `text-primary hover:underline ${focusRing}`;
 
+async function reauthorize() {
+  const started = await beginAuthorization();
+  if (!started.fixtureMode) window.location.assign(started.authorizationUrl);
+}
+
+/** Named one by one up to this many, then counted. */
+const NAMES_SHOWN = 3;
+
+function OrdersNotAllowed({ names }: { names: string[] }) {
+  const shown = names.length > NAMES_SHOWN + 1 ? names.slice(0, NAMES_SHOWN) : names;
+  const others = names.length - shown.length;
+  return (
+    <p className="border-b border-border bg-primary/5 px-3 py-1.5 text-muted" role="status">
+      {shown.map((name, index) => (
+        <span key={name}>
+          {index === 0 ? "" : index === shown.length - 1 && others === 0 ? " and " : ", "}
+          <CharacterName className="text-foreground" name={name} />
+        </span>
+      ))}
+      {others > 0 ? ` and ${count(others)} others` : ""} {names.length === 1 ? "hasn't" : "haven't"} allowed access to market orders, so their
+      orders aren't counted.{" "}
+      <button className={linkClass} onClick={() => void reauthorize()} type="button">Refresh permissions</button>
+    </p>
+  );
+}
+
+function SyncTimes({ synced, nowMs }: { synced: ShoppingList["synced"]; nowMs: number }) {
+  return (
+    <span className="mr-auto text-muted">
+      {synced.orders ? `Orders synced ${ago(synced.orders, nowMs)}` : "Orders not synced yet"}
+      {" · "}
+      {synced.transactions ? `Purchases ${ago(synced.transactions, nowMs)}` : "Purchases not synced yet"}
+    </span>
+  );
+}
+
 /** The shopping list: what is left to buy for Epics, Builds, invention runs,
  * fits and loose items together. */
 export function ShoppingListWindow({ state: stored, setState, width }: ToolWindowRenderProps<ShoppingListWindowState>) {
@@ -129,6 +169,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
   const [unmatched, setUnmatched] = useState<string[]>([]);
   const [clearing, setClearing] = useState(false);
   const narrow = width < NARROW;
+  const nowMs = useNow();
 
   const toBuy = list?.items.filter((item) => item.toBuy > 0) ?? [];
   const covered = list?.items.filter((item) => item.toBuy === 0) ?? [];
@@ -159,9 +200,11 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
       item={item}
       itemsEntryId={itemsEntryId}
       key={item.typeId}
+      nowMs={nowMs}
       onSet={(quantity) => change(() => setShoppingItem(item.typeId, quantity))}
       onToggle={() => toggleItem(item.typeId)}
       open={state.openItems.includes(item.typeId)}
+      stationMarket={list?.market.locationId != null}
     />
   );
 
@@ -239,6 +282,8 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
           </Notice>
         ))}
 
+        {list && list.synced.ordersNotAllowed.length > 0 ? <OrdersNotAllowed names={list.synced.ordersNotAllowed} /> : null}
+
         {list ? (
           <>
             <ShoppingListSources
@@ -307,7 +352,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
       </div>
 
       <footer className="shrink-0 border-t border-border bg-panel-strong px-3 py-1 md:pr-6">
-        {list && list.entries.length > 0 ? (
+        {list ? (
           clearing ? (
             <div aria-label="Clear the list?" className="flex min-h-7 flex-wrap items-center justify-end gap-2" role="group">
               <span className="mr-auto text-muted">Remove everything you added? Open Epics stay.</span>
@@ -324,8 +369,11 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
               </button>
             </div>
           ) : (
-            <div className="flex min-h-7 items-center justify-end">
-              <button className={linkClass} onClick={() => setClearing(true)} type="button">Clear list</button>
+            <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-3">
+              <SyncTimes nowMs={nowMs} synced={list.synced} />
+              {list.entries.length > 0 ? (
+                <button className={linkClass} onClick={() => setClearing(true)} type="button">Clear list</button>
+              ) : null}
             </div>
           )
         ) : null}

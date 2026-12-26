@@ -19,9 +19,14 @@ const api = vi.hoisted(() => ({
   clearShoppingList: vi.fn(),
   saveShoppingSettings: vi.fn(),
 }));
+const esi = vi.hoisted(() => ({ beginAuthorization: vi.fn() }));
 const sde = vi.hoisted(() => ({ resolveTypes: vi.fn(), searchTypes: vi.fn() }));
 
 vi.mock("../../../api/shopping-list", () => api);
+vi.mock("../../../api/esi", async () => ({
+  ...(await vi.importActual<typeof import("../../../api/esi")>("../../../api/esi")),
+  ...esi,
+}));
 vi.mock("../../../api/sde", async () => ({
   ...(await vi.importActual<typeof import("../../../api/sde")>("../../../api/sde")),
   ...sde,
@@ -35,11 +40,14 @@ vi.mock("../../../components/market-scope-selector", () => ({
 function item(typeId: number, name: string, over: Partial<ShoppingItem>): ShoppingItem {
   return {
     typeId, name, category: "Minerals", needed: 0, fromStock: 0, bought: 0, onOrder: 0, toBuy: 0,
-    unitVolumeM3: "0.01", estimatedCost: null, partialEstimate: false, sources: [], ...over,
+    unitVolumeM3: "0.01", estimatedCost: null, partialEstimate: false, sources: [],
+    suggestedBuyPrice: null, ownOrderLeads: false, orders: [], purchases: [], ...over,
   };
 }
 
 const ENTRY = { quantity: 1, buildId: null, fitId: null, addedAt: "2026-12-26T12:00:00Z", shortItems: 0, problem: null };
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 1000).toISOString();
 
 function list(over: Partial<ShoppingList> = {}): ShoppingList {
   return {
@@ -63,6 +71,7 @@ function list(over: Partial<ShoppingList> = {}): ShoppingList {
       item(3, "Tritanium", { needed: 500, fromStock: 200, bought: 100, onOrder: 200 }),
     ],
     totals: { itemsToBuy: 2, estimatedCost: "107000000", volumeM3: "61.46", unpricedCount: 1, incomplete: false },
+    synced: { orders: minutesAgo(12), transactions: minutesAgo(24), ordersNotAllowed: [] },
     ...over,
   };
 }
@@ -71,7 +80,7 @@ const copied = vi.fn();
 
 beforeEach(() => {
   window.localStorage.clear();
-  for (const mock of [...Object.values(api), ...Object.values(sde)]) mock.mockReset().mockResolvedValue(undefined);
+  for (const mock of [...Object.values(api), ...Object.values(esi), ...Object.values(sde)]) mock.mockReset().mockResolvedValue(undefined);
   api.getShoppingList.mockResolvedValue(list());
   sde.searchTypes.mockResolvedValue([]);
   copied.mockReset().mockResolvedValue(undefined);
@@ -244,4 +253,96 @@ test("a list that can't be loaded offers another try", async () => {
   expect(await within(dialog).findByText("Couldn't load the shopping list.")).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
   expect(await within(dialog).findByRole("listitem", { name: "Morphite" })).toBeInTheDocument();
+});
+
+/** Opens the window with one item, already expanded. */
+async function openItem(over: Partial<ShoppingItem>, market = list().market) {
+  api.getShoppingList.mockResolvedValue(list({ market, items: [item(1, "Morphite", { needed: 3050, toBuy: 2050, onOrder: 1000, ...over })] }));
+  const dialog = await open();
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Expand Morphite" }));
+  return within(dialog).getByRole("listitem", { name: "Morphite" });
+}
+
+test("an item offers the price and quantity for a buy order", async () => {
+  const morphite = await openItem({ suggestedBuyPrice: "48510.5000" });
+  const order = within(morphite).getByRole("region", { name: "Place a buy order" });
+  expect(order).toHaveTextContent("Suggested price48,510.5");
+  fireEvent.click(within(order).getByRole("button", { name: "Copy suggested price of Morphite" }));
+  expect(copied).toHaveBeenLastCalledWith("48510.5");
+  fireEvent.click(within(order).getByRole("button", { name: "Copy order quantity of Morphite" }));
+  expect(copied).toHaveBeenLastCalledWith("2050");
+});
+
+test("with everything on order, only the price is offered", async () => {
+  api.getShoppingList.mockResolvedValue(list({
+    items: [item(3, "Tritanium", { needed: 500, onOrder: 500, suggestedBuyPrice: "4.51" })],
+  }));
+  const dialog = await open();
+  fireEvent.click(await within(dialog).findByRole("button", { name: /Nothing to buy/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Expand Tritanium" }));
+  const order = within(dialog).getByRole("region", { name: "Your buy order" });
+  expect(order).toHaveTextContent("Suggested price4.51");
+  expect(order).not.toHaveTextContent("Quantity");
+});
+
+test.each([
+  ["Your order leads", { ownOrderLeads: true }, 60003760],
+  ["No buy orders here to compare with.", {}, 60003760],
+  ["Pick a station as the market to get a suggested price.", {}, null],
+])("without a price to copy it says why: %s", async (text, over, locationId) => {
+  const morphite = await openItem(over, { regionId: 10000002, locationId, name: "Jita" });
+  expect(within(morphite).getByText(text)).toBeInTheDocument();
+  expect(within(morphite).queryByRole("button", { name: /suggested price/ })).not.toBeInTheDocument();
+});
+
+test("an item fully in stock has nothing to order", async () => {
+  api.getShoppingList.mockResolvedValue(list({ items: [item(3, "Tritanium", { needed: 500, fromStock: 500 })] }));
+  const dialog = await open();
+  fireEvent.click(await within(dialog).findByRole("button", { name: /Nothing to buy/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Expand Tritanium" }));
+  expect(within(dialog).queryByRole("region", { name: "Place a buy order" })).not.toBeInTheDocument();
+});
+
+test("an item lists its orders and purchases, with a link to record them", async () => {
+  const morphite = await openItem({
+    orders: [{ orderId: 7, characterName: "Aura Starfall", locationName: "Jita IV - Moon 4", price: "48400.0000", volumeRemain: 1000 }],
+    purchases: [
+      { observationId: "p2", characterName: "Aura Starfall", quantity: 20, unitPrice: "97400", transactedAt: minutesAgo(120) },
+      { observationId: "p1", characterName: "Aura Starfall", quantity: 5, unitPrice: "4.51", transactedAt: "2026-10-02T23:30:00Z" },
+    ],
+  });
+  expect(within(morphite).getByRole("region", { name: "On order" })).toHaveTextContent(
+    "Aura Starfall · Jita IV - Moon 41,000 left at 48,400",
+  );
+  const bought = within(morphite).getByRole("region", { name: "Bought, not in inventory yet" });
+  expect(bought).toHaveTextContent("Aura Starfall20 at 97,400 · 2h 0m ago");
+  expect(bought).toHaveTextContent("5 at 4.51");
+  const link = new URL(within(bought).getByRole("link", { name: "Record in Finance" }).getAttribute("href")!, "http://x");
+  expect(link.pathname).toBe("/finance/transactions");
+  expect(Object.fromEntries(link.searchParams)).toMatchObject({
+    typeId: "1", itemLabel: "Morphite", direction: "expense", dateFrom: "2026-10-02",
+  });
+});
+
+test("the footer says when orders and purchases were synced", async () => {
+  const dialog = await open();
+  expect(await within(dialog).findByText("Orders synced 12m ago · Purchases 24m ago")).toBeInTheDocument();
+  api.getShoppingList.mockResolvedValue(list({ synced: { orders: null, transactions: null, ordersNotAllowed: [] } }));
+  act(() => shoppingListChanged());
+  expect(await within(dialog).findByText("Orders not synced yet · Purchases not synced yet")).toBeInTheDocument();
+});
+
+test.each([
+  [["Aura"], "Aura hasn't allowed access"],
+  [["Aura", "Bo"], "Aura and Bo haven't allowed access"],
+  [["Aura", "Bo", "Cy", "Di"], "Aura, Bo, Cy and Di haven't allowed access"],
+  [["Aura", "Bo", "Cy", "Di", "Ed"], "Aura, Bo, Cy and 2 others haven't allowed access"],
+])("names the characters whose orders can't be read: %j", async (ordersNotAllowed, text) => {
+  esi.beginAuthorization.mockResolvedValue({ fixtureMode: true, authorizationUrl: "" });
+  api.getShoppingList.mockResolvedValue(list({ synced: { orders: null, transactions: null, ordersNotAllowed } }));
+  const dialog = await open();
+  const refresh = await within(dialog).findByRole("button", { name: "Refresh permissions" });
+  expect(refresh.parentElement).toHaveTextContent(`${text} to market orders, so their orders aren't counted.`);
+  fireEvent.click(refresh);
+  expect(esi.beginAuthorization).toHaveBeenCalled();
 });
