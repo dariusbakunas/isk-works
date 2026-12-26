@@ -94,6 +94,8 @@ export function ToolWindow({
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "Escape") return;
+    // A popover the content put elsewhere on the page closes itself.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     event.stopPropagation();
     if (isTyping(event.target)) {
       event.target.blur();

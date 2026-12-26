@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Calculator } from "lucide-react";
+import { createPortal } from "react-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ToolWindowLayer } from "../tool-window-layer";
@@ -182,6 +183,27 @@ describe("tool windows", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "2 more windows" }));
     expect(screen.getByRole("menu", { name: "More windows" })).toBeInTheDocument();
     expect(within(screen.getByRole("menu")).getAllByRole("menuitem")).toHaveLength(2);
+  });
+
+  test("Esc in a popover the window opened elsewhere on the page leaves the window alone", () => {
+    const portaled: ToolWindowKind<CounterState> = {
+      ...counter,
+      title: () => "Portaled",
+      render: () => createPortal(<button type="button">In the popover</button>, document.body),
+    };
+    function Open() {
+      const windows = useToolWindows();
+      return <button onClick={() => windows?.open("counter", { label: "", count: 0 })} type="button">Open</button>;
+    }
+    render(
+      <ToolWindowsProvider kinds={[portaled]}>
+        <Open />
+        <ToolWindowLayer />
+      </ToolWindowsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "In the popover" }), { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Portaled" })).toBeInTheDocument();
   });
 
   test("Esc closes the window, but first only blurs an input inside it", () => {
