@@ -79,6 +79,35 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("tool windows", () => {
+  test("a window that crashes offers a reload and leaves the page and other windows alone", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const crashing: ToolWindowKind<CounterState> = {
+      ...counter,
+      render: (props) => {
+        if (props.state.label === "Merlin") throw new Error("old page, new API");
+        return counter.render(props);
+      },
+    };
+    render(
+      <ToolWindowsProvider kinds={[crashing]}>
+        <Opener />
+        <ToolWindowLayer />
+      </ToolWindowsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Harpy" }));
+    fireEvent.click(screen.getByRole("button", { name: "New Merlin" }));
+
+    const crashed = screen.getByRole("dialog", { name: "Merlin" });
+    expect(within(crashed).getByRole("alert")).toHaveTextContent("Something went wrong here");
+    expect(within(crashed).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Harpy" })).getByText("Count 0")).toBeInTheDocument();
+
+    fireEvent.click(within(crashed).getByRole("button", { name: "Close Merlin" }));
+    expect(screen.queryByRole("dialog", { name: "Merlin" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Harpy" })).toBeInTheDocument();
+    logged.mockRestore();
+  });
+
   test("a window is a labelled, non-modal dialog showing its kind's content", () => {
     renderWindows();
     fireEvent.click(screen.getByRole("button", { name: "Open Harpy" }));

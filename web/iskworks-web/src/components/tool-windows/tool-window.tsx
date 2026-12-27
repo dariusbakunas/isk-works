@@ -1,6 +1,7 @@
 import { Grip, Minus, X } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
+import { ErrorBoundary } from "../error-boundary";
 import type { ToolWindow as ToolWindowModel } from "./model";
 import type { AnyToolWindowKind, ToolWindowsApi } from "./tool-windows-context";
 
@@ -33,6 +34,11 @@ function isTyping(target: EventTarget | null): target is HTMLElement {
 /** Small screens get a full-screen sheet: no dragging or resizing there. */
 function isSheet(): boolean {
   return window.matchMedia?.("(max-width: 767px)").matches === true;
+}
+
+/** Renders inside the error boundary, so that it catches a throwing `render`. */
+function Content({ render }: { render: () => ReactNode }) {
+  return render();
 }
 
 type Gesture = { kind: "move" | "resize"; startX: number; startY: number; x: number; y: number; w: number; h: number };
@@ -158,7 +164,11 @@ export function ToolWindow({
           </TitleButton>
         </div>
       </div>
-      <div className={`min-h-0 flex-1 ${kind.scrollsOwnContent ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>{kind.render(props)}</div>
+      <div className={`min-h-0 flex-1 ${kind.scrollsOwnContent ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>
+        <ErrorBoundary>
+          <Content render={() => kind.render(props)} />
+        </ErrorBoundary>
+      </div>
       <div
         aria-label={`Resize ${title}`}
         aria-orientation="horizontal"
