@@ -14,7 +14,7 @@ function priceText(value: string): string {
   return fractionalPart ? `${integerPart}.${fractionalPart}` : integerPart;
 }
 
-/** Finance's list of this item's purchases, from the oldest one counted. */
+/** Finance's list of this item's purchases, from the oldest one shown. */
 function recordLink(item: ShoppingItem): string {
   const oldest = item.purchases.reduce((first, { transactedAt }) => Math.min(first, Date.parse(transactedAt)), Date.now());
   const params = new URLSearchParams({
@@ -48,7 +48,7 @@ function CopyField({ label, shown, value, copyLabel, title }: { label: string; s
 
 /** What to type into a buy order: the price to beat the others, and how many. */
 export function BuyOrder({ item, stationMarket }: { item: ShoppingItem; stationMarket: boolean }) {
-  if (item.toBuy === 0 && item.onOrder === 0) return null;
+  if (item.toBuy === 0 && item.orders.length === 0) return null;
   const price = item.suggestedBuyPrice === null ? null : priceText(item.suggestedBuyPrice);
   // With nothing left to buy, the price is only good for an order already up.
   const heading = item.toBuy > 0 ? "Place a buy order" : "Your buy order";
@@ -107,7 +107,7 @@ function PurchaseLine({ purchase, nowMs }: { purchase: ShoppingPurchase; nowMs: 
   );
 }
 
-/** The open buy orders and unrecorded purchases that cover part of the need. */
+/** The open buy orders and the purchases not recorded yet. */
 export function OrdersAndPurchases({ item, nowMs }: { item: ShoppingItem; nowMs: number }) {
   return (
     <>

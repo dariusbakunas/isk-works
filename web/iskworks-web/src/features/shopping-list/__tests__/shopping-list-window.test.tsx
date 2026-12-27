@@ -13,11 +13,11 @@ import { shoppingListKind } from "../shopping-list-kind";
 const api = vi.hoisted(() => ({
   getShoppingList: vi.fn(),
   addShoppingItems: vi.fn(),
-  setShoppingItem: vi.fn(),
-  setShoppingEntryQuantity: vi.fn(),
+  setShoppingLine: vi.fn(),
+  setShoppingBought: vi.fn(),
   removeShoppingEntry: vi.fn(),
   clearShoppingList: vi.fn(),
-  saveShoppingSettings: vi.fn(),
+  saveShoppingMarket: vi.fn(),
 }));
 const esi = vi.hoisted(() => ({ beginAuthorization: vi.fn() }));
 const sde = vi.hoisted(() => ({ resolveTypes: vi.fn(), searchTypes: vi.fn() }));
@@ -39,38 +39,39 @@ vi.mock("../../../components/market-scope-selector", () => ({
 
 function item(typeId: number, name: string, over: Partial<ShoppingItem>): ShoppingItem {
   return {
-    typeId, name, category: "Minerals", needed: 0, fromStock: 0, bought: 0, onOrder: 0, toBuy: 0,
+    typeId, name, category: "Minerals", quantity: 0, bought: 0, toBuy: 0,
     unitVolumeM3: "0.01", estimatedCost: null, partialEstimate: false, sources: [],
     suggestedBuyPrice: null, ownOrderLeads: false, orders: [], purchases: [], ...over,
   };
 }
 
-const ENTRY = { quantity: 1, buildId: null, fitId: null, addedAt: "2026-12-26T12:00:00Z", shortItems: 0, problem: null };
+const ENTRY = { quantity: 1, buildId: null, fitId: null, orderId: null, addedAt: "2026-12-26T12:00:00Z", items: 1, itemsToBuy: 1 };
+
+const NO_TOTALS = { itemsToBuy: 0, estimatedCost: "0", volumeM3: "0", unpricedCount: 0 };
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 1000).toISOString();
 
 function list(over: Partial<ShoppingList> = {}): ShoppingList {
   return {
     market: { regionId: 10000002, locationId: 60003760, name: "Jita" },
-    includeEpics: true,
     entries: [
-      { ...ENTRY, id: "e-build", kind: "build", label: "Harpy", buildId: "b1", shortItems: 1 },
-      { ...ENTRY, id: "e-inv", kind: "invention", label: "Hammerhead II · Parity Decryptor", quantity: 28, shortItems: 2 },
+      { ...ENTRY, id: "e-build", kind: "build", label: "Harpy", buildId: "b1", quantity: 2 },
+      { ...ENTRY, id: "e-inv", kind: "invention", label: "Hammerhead II · Parity Decryptor", quantity: 28, items: 2, itemsToBuy: 0 },
+      { ...ENTRY, id: "e-epic", kind: "epic", label: "Revelation batch", orderId: "o1", items: 0, itemsToBuy: 0 },
       { ...ENTRY, id: "e-items", kind: "items", label: "Items" },
     ],
-    epics: [{ orderId: "o1", displayName: "Revelation batch", shortItems: 0 }],
     items: [
       item(1, "Morphite", {
-        needed: 4200, fromStock: 1150, toBuy: 3050, estimatedCost: "107000000", partialEstimate: true,
+        quantity: 4200, bought: 1150, toBuy: 3050, estimatedCost: "107000000", partialEstimate: true,
         sources: [
-          { entryId: "e-build", orderId: null, label: "Harpy", needed: 4100, fromStock: 1150, noBuildYet: true },
-          { entryId: "e-items", orderId: null, label: "Items", needed: 100, fromStock: 0, noBuildYet: false },
+          { entryId: "e-build", label: "Harpy", quantity: 4100 },
+          { entryId: "e-items", label: "Items", quantity: 100 },
         ],
       }),
-      item(2, "Nanotransistors", { needed: 175, toBuy: 175 }),
-      item(3, "Tritanium", { needed: 500, fromStock: 200, bought: 100, onOrder: 200 }),
+      item(2, "Nanotransistors", { quantity: 175, toBuy: 175 }),
+      item(3, "Tritanium", { quantity: 500, bought: 500 }),
     ],
-    totals: { itemsToBuy: 2, estimatedCost: "107000000", volumeM3: "61.46", unpricedCount: 1, incomplete: false },
+    totals: { itemsToBuy: 2, estimatedCost: "107000000", volumeM3: "61.46", unpricedCount: 1 },
     synced: { orders: minutesAgo(12), transactions: minutesAgo(24), ordersNotAllowed: [] },
     ...over,
   };
@@ -100,29 +101,44 @@ async function open() {
   return screen.findByRole("dialog", { name: "Shopping list" });
 }
 
-test("shows what is left to buy, what it is for, and what is covered", async () => {
+test("shows what is left to buy, what it is for, and what is bought", async () => {
   const dialog = await open();
   const morphite = await within(dialog).findByRole("listitem", { name: "Morphite" });
   expect(morphite).toHaveTextContent("3,050");
-  expect(morphite).toHaveTextContent("4,200 needed · 1,150 in stock");
-  expect(morphite).not.toHaveTextContent(/bought|on order/);
+  expect(morphite).toHaveTextContent("1,150 ticked off");
   expect(morphite).toHaveTextContent("≥ 107M");
   expect(within(dialog).getByText("1 without a price")).toBeInTheDocument();
   expect(within(dialog).getByText("61.5 m³")).toBeInTheDocument();
 
-  expect(within(dialog).getByRole("link", { name: "Revelation batch" })).toHaveAttribute("href", "/board?epic=o1");
+  const source = (name: string) => within(dialog).getByRole("button", { name: `Remove ${name}` }).closest("li")!;
+  expect(source("Harpy")).toHaveTextContent("Harpy× 21 item to buy");
   expect(within(dialog).getByRole("link", { name: "Harpy" })).toHaveAttribute("href", "/builds/b1");
-  expect(within(dialog).getByText("1 item short")).toBeInTheDocument();
+  expect(source("Hammerhead II · Parity Decryptor")).toHaveTextContent("28 attemptsBought");
+  expect(source("Revelation batch")).toHaveTextContent("Covered by stock");
+  expect(within(dialog).getByRole("link", { name: "Revelation batch" })).toHaveAttribute("href", "/board?epic=o1");
 
-  // Covered items are counted but folded away.
+  // Bought items are counted but folded away.
   expect(within(dialog).queryByRole("listitem", { name: "Tritanium" })).not.toBeInTheDocument();
-  fireEvent.click(within(dialog).getByRole("button", { name: /Nothing to buy · 1/ }));
-  expect(within(dialog).getByRole("listitem", { name: "Tritanium" })).toHaveTextContent(
-    "500 needed · 200 in stock · 100 bought · 200 on order",
-  );
+  fireEvent.click(within(dialog).getByRole("button", { name: /Bought · 1/ }));
+  expect(within(dialog).getByRole("listitem", { name: "Tritanium" })).toHaveTextContent("500");
 
   fireEvent.click(within(dialog).getByRole("button", { name: /What it’s for/ }));
   expect(within(dialog).getByText("1 Epic, 1 build, 1 invention")).toBeInTheDocument();
+});
+
+test("items are ticked off as bought, put back, or ticked off all at once", async () => {
+  const dialog = await open();
+  fireEvent.click(await within(dialog).findByRole("checkbox", { name: "Morphite bought" }));
+  await waitFor(() => expect(api.setShoppingBought).toHaveBeenLastCalledWith([1], true));
+
+  fireEvent.click(within(dialog).getByRole("button", { name: /Bought · 1/ }));
+  const tritanium = within(dialog).getByRole("checkbox", { name: "Tritanium bought" });
+  expect(tritanium).toBeChecked();
+  fireEvent.click(tritanium);
+  await waitFor(() => expect(api.setShoppingBought).toHaveBeenLastCalledWith([3], false));
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Mark all bought" }));
+  await waitFor(() => expect(api.setShoppingBought).toHaveBeenLastCalledWith([1, 2], true));
 });
 
 test("copies for Multibuy and sends the same items to Shipping", async () => {
@@ -137,51 +153,41 @@ test("copies for Multibuy and sends the same items to Shipping", async () => {
   await waitFor(() => expect(sde.resolveTypes).toHaveBeenCalledWith(["Morphite", "Nanotransistors"]));
 });
 
-test("an item opens into who needs it; the part added by hand can be changed", async () => {
+test("an item opens into what it is for, where each quantity can be changed", async () => {
   const dialog = await open();
   fireEvent.click(await within(dialog).findByRole("button", { name: "Expand Morphite" }));
   const morphite = within(dialog).getByRole("listitem", { name: "Morphite" });
-  expect(morphite).toHaveTextContent("4,100 needed · 1,150 from stock · no build yet");
 
-  const own = within(morphite).getByLabelText("Quantity added by you: Morphite");
-  expect(own).toHaveValue("100");
-  fireEvent.change(own, { target: { value: "250" } });
-  expect(api.setShoppingItem).not.toHaveBeenCalled();
-  fireEvent.blur(own);
-  await waitFor(() => expect(api.setShoppingItem).toHaveBeenCalledWith(1, 250));
+  const build = within(morphite).getByLabelText("Morphite for Harpy");
+  expect(build).toHaveValue("4,100");
+  fireEvent.change(build, { target: { value: "250" } });
+  expect(api.setShoppingLine).not.toHaveBeenCalled();
+  fireEvent.blur(build);
+  await waitFor(() => expect(api.setShoppingLine).toHaveBeenCalledWith("e-build", 1, 250));
   await waitFor(() => expect(api.getShoppingList).toHaveBeenCalledTimes(2));
 
-  fireEvent.click(within(morphite).getByRole("button", { name: "Remove your Morphite" }));
-  await waitFor(() => expect(api.setShoppingItem).toHaveBeenCalledWith(1, 0));
+  fireEvent.click(within(morphite).getByRole("button", { name: "Remove Morphite for Added by you" }));
+  await waitFor(() => expect(api.setShoppingLine).toHaveBeenCalledWith("e-items", 1, 0));
 });
 
-test("attempts can be changed, entries marked done, Epics hidden and the market picked", async () => {
+test("an entry can be removed and the market picked", async () => {
   const dialog = await open();
-  const attempts = await within(dialog).findByLabelText("Attempts: Hammerhead II · Parity Decryptor");
-  attempts.focus();
-  fireEvent.change(attempts, { target: { value: "30" } });
-  fireEvent.keyDown(attempts, { key: "Enter" });
-  await waitFor(() => expect(api.setShoppingEntryQuantity).toHaveBeenCalledWith("e-inv", 30));
-
-  fireEvent.click(within(dialog).getByRole("button", { name: "Mark Harpy done" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Remove Harpy" }));
   await waitFor(() => expect(api.removeShoppingEntry).toHaveBeenCalledWith("e-build"));
-
-  const market = { regionId: 10000002, locationId: 60003760 };
-  fireEvent.click(within(dialog).getByRole("switch", { name: "Include open Epics" }));
-  await waitFor(() => expect(api.saveShoppingSettings).toHaveBeenCalledWith({ market, includeEpics: false }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Market" }));
-  await waitFor(() => expect(api.saveShoppingSettings).toHaveBeenCalledWith({ market: { regionId: 10000043 }, includeEpics: true }));
+  await waitFor(() => expect(api.saveShoppingMarket).toHaveBeenCalledWith({ regionId: 10000043 }));
 });
 
 test("Escape drops a half-typed quantity", async () => {
   const dialog = await open();
-  const attempts = await within(dialog).findByLabelText("Attempts: Hammerhead II · Parity Decryptor");
-  attempts.focus();
-  fireEvent.change(attempts, { target: { value: "3" } });
-  fireEvent.keyDown(attempts, { key: "Escape" });
-  expect(attempts).toHaveValue("28");
-  expect(attempts).not.toHaveFocus();
-  expect(api.setShoppingEntryQuantity).not.toHaveBeenCalled();
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Expand Morphite" }));
+  const own = within(dialog).getByLabelText("Morphite for Added by you");
+  own.focus();
+  fireEvent.change(own, { target: { value: "3" } });
+  fireEvent.keyDown(own, { key: "Escape" });
+  expect(own).toHaveValue("100");
+  expect(own).not.toHaveFocus();
+  expect(api.setShoppingLine).not.toHaveBeenCalled();
 });
 
 test("a pasted list is added by name, and unknown names are reported", async () => {
@@ -197,7 +203,7 @@ test("a pasted list is added by name, and unknown names are reported", async () 
 test("a failed change is reported and can be tried again", async () => {
   const dialog = await open();
   api.removeShoppingEntry.mockRejectedValueOnce(new Error("offline"));
-  fireEvent.click(await within(dialog).findByRole("button", { name: "Mark Harpy done" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Remove Harpy" }));
   const alert = await within(dialog).findByRole("alert");
   expect(alert).toHaveTextContent("That change wasn't saved");
   fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
@@ -205,27 +211,18 @@ test("a failed change is reported and can be tried again", async () => {
   await waitFor(() => expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument());
 });
 
-test("a Build that can't be planned is named and links to it", async () => {
-  const problem = "This Build can't be planned: part of its plan was never saved.";
-  const broken = { ...ENTRY, id: "e-build", kind: "build" as const, label: "Harpy", buildId: "b1", problem };
-  api.getShoppingList.mockResolvedValue(list({
-    entries: [broken], epics: [], items: [],
-    totals: { itemsToBuy: 0, estimatedCost: "0", volumeM3: "0", unpricedCount: 0, incomplete: true },
-  }));
+test("a list that stock covers says so", async () => {
+  api.getShoppingList.mockResolvedValue(list({ items: [], totals: NO_TOTALS }));
   const dialog = await open();
-  const alert = await within(dialog).findByRole("alert");
-  expect(alert).toHaveTextContent(`Harpy isn't counted. ${problem}`);
-  expect(within(alert).getByRole("link", { name: "Open build" })).toHaveAttribute("href", "/builds/b1");
-  expect(within(dialog).queryByText("Everything is in stock, bought or on order.")).not.toBeInTheDocument();
+  expect(await within(dialog).findByText("Stock covers everything on the list.")).toBeInTheDocument();
 });
 
 test("an empty list says how to fill it", async () => {
   api.getShoppingList.mockResolvedValue(list({
-    entries: [], epics: [], items: [],
-    totals: { itemsToBuy: 0, estimatedCost: "0", volumeM3: "0", unpricedCount: 0, incomplete: false },
+    entries: [], items: [], totals: NO_TOTALS,
   }));
   const dialog = await open();
-  expect(await within(dialog).findByText(/Bring shortages from Builds/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Add what a Build, Epic, invention or fit is missing/)).toBeInTheDocument();
   expect(within(dialog).getAllByRole("button", { name: "Copy for Multibuy" })[0]).toBeDisabled();
   expect(within(dialog).queryByRole("button", { name: "Clear list" })).not.toBeInTheDocument();
 });
@@ -255,9 +252,11 @@ test("a list that can't be loaded offers another try", async () => {
   expect(await within(dialog).findByRole("listitem", { name: "Morphite" })).toBeInTheDocument();
 });
 
+const ORDER = { orderId: 7, characterName: "Aura Starfall", locationName: "Jita IV - Moon 4", price: "48400.0000", volumeRemain: 1000 };
+
 /** Opens the window with one item, already expanded. */
 async function openItem(over: Partial<ShoppingItem>, market = list().market) {
-  api.getShoppingList.mockResolvedValue(list({ market, items: [item(1, "Morphite", { needed: 3050, toBuy: 2050, onOrder: 1000, ...over })] }));
+  api.getShoppingList.mockResolvedValue(list({ market, items: [item(1, "Morphite", { quantity: 2050, toBuy: 2050, ...over })] }));
   const dialog = await open();
   fireEvent.click(await within(dialog).findByRole("button", { name: "Expand Morphite" }));
   return within(dialog).getByRole("listitem", { name: "Morphite" });
@@ -273,12 +272,13 @@ test("an item offers the price and quantity for a buy order", async () => {
   expect(copied).toHaveBeenLastCalledWith("2050");
 });
 
-test("with everything on order, only the price is offered", async () => {
+test("a bought item with an order still up offers only the price", async () => {
   api.getShoppingList.mockResolvedValue(list({
-    items: [item(3, "Tritanium", { needed: 500, onOrder: 500, suggestedBuyPrice: "4.51" })],
+    items: [item(3, "Tritanium", { quantity: 500, bought: 500, suggestedBuyPrice: "4.51", orders: [ORDER] })],
   }));
   const dialog = await open();
-  fireEvent.click(await within(dialog).findByRole("button", { name: /Nothing to buy/ }));
+  expect(await within(dialog).findByText("Everything is bought.")).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: /Bought · 1/ }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Expand Tritanium" }));
   const order = within(dialog).getByRole("region", { name: "Your buy order" });
   expect(order).toHaveTextContent("Suggested price4.51");
@@ -295,22 +295,24 @@ test.each([
   expect(within(morphite).queryByRole("button", { name: /suggested price/ })).not.toBeInTheDocument();
 });
 
-test("an item fully in stock has nothing to order", async () => {
-  api.getShoppingList.mockResolvedValue(list({ items: [item(3, "Tritanium", { needed: 500, fromStock: 500 })] }));
+test("a bought item has nothing to order", async () => {
   const dialog = await open();
-  fireEvent.click(await within(dialog).findByRole("button", { name: /Nothing to buy/ }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: /Bought · 1/ }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Expand Tritanium" }));
   expect(within(dialog).queryByRole("region", { name: "Place a buy order" })).not.toBeInTheDocument();
 });
 
 test("an item lists its orders and purchases, with a link to record them", async () => {
   const morphite = await openItem({
-    orders: [{ orderId: 7, characterName: "Aura Starfall", locationName: "Jita IV - Moon 4", price: "48400.0000", volumeRemain: 1000 }],
+    orders: [ORDER],
     purchases: [
       { observationId: "p2", characterName: "Aura Starfall", quantity: 20, unitPrice: "97400", transactedAt: minutesAgo(120) },
       { observationId: "p1", characterName: "Aura Starfall", quantity: 5, unitPrice: "4.51", transactedAt: "2026-10-02T23:30:00Z" },
     ],
   });
+  expect(morphite).toHaveTextContent("1,000 on order · 25 purchased, not in inventory yet");
+  // They are only shown: all of it is still to buy.
+  expect(within(morphite).getByRole("region", { name: "Place a buy order" })).toHaveTextContent("Quantity2,050");
   expect(within(morphite).getByRole("region", { name: "On order" })).toHaveTextContent(
     "Aura Starfall · Jita IV - Moon 41,000 left at 48,400",
   );
@@ -342,7 +344,7 @@ test.each([
   api.getShoppingList.mockResolvedValue(list({ synced: { orders: null, transactions: null, ordersNotAllowed } }));
   const dialog = await open();
   const refresh = await within(dialog).findByRole("button", { name: "Refresh permissions" });
-  expect(refresh.parentElement).toHaveTextContent(`${text} to market orders, so their orders aren't counted.`);
+  expect(refresh.parentElement).toHaveTextContent(`${text} to market orders, so their orders aren't shown.`);
   fireEvent.click(refresh);
   expect(esi.beginAuthorization).toHaveBeenCalled();
 });

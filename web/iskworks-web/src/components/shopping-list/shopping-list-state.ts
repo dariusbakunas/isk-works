@@ -11,11 +11,11 @@ export interface ShoppingListWindowState {
   /** The items whose detail is open. */
   openItems: number[];
   sourcesOpen: boolean;
-  coveredOpen: boolean;
+  boughtOpen: boolean;
 }
 
 export function shoppingListWindowState(): ShoppingListWindowState {
-  return { openItems: [], sourcesOpen: true, coveredOpen: false };
+  return { openItems: [], sourcesOpen: true, boughtOpen: false };
 }
 
 /** Stored state, made safe to render. */
@@ -24,7 +24,7 @@ export function normalizeShoppingListState(state: unknown): ShoppingListWindowSt
   return {
     openItems: Array.isArray(value.openItems) ? value.openItems : [],
     sourcesOpen: value.sourcesOpen !== false,
-    coveredOpen: value.coveredOpen === true,
+    boughtOpen: value.boughtOpen === true,
   };
 }
 

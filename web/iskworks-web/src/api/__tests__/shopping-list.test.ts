@@ -2,16 +2,17 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
   addShoppingBuild,
+  addShoppingEpic,
   addShoppingFit,
   addShoppingInvention,
   addShoppingItems,
   clearShoppingList,
   getShoppingList,
-  listedBuildIds,
+  listedBuilds,
   removeShoppingEntry,
-  saveShoppingSettings,
-  setShoppingEntryQuantity,
-  setShoppingItem,
+  saveShoppingMarket,
+  setShoppingBought,
+  setShoppingLine,
 } from "../shopping-list";
 
 function respondWith(body: unknown, status = 200) {
@@ -28,9 +29,9 @@ describe("shopping list api", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   test("reads the list and the Builds on it", async () => {
-    const fetchMock = respondWith({ buildIds: ["b1"] });
+    const fetchMock = respondWith({ builds: [{ buildId: "b1", quantity: 2 }] });
     await getShoppingList();
-    expect(await listedBuildIds()).toEqual(["b1"]);
+    expect(await listedBuilds()).toEqual([{ buildId: "b1", quantity: 2 }]);
     expect(sent(fetchMock)).toEqual([
       ["GET", "/api/shopping-list", undefined],
       ["GET", "/api/shopping-list/builds", undefined],
@@ -38,13 +39,15 @@ describe("shopping list api", () => {
   });
 
   test("adds each kind of entry", async () => {
-    const fetchMock = respondWith({ entryId: "e1" }, 201);
-    await addShoppingBuild("b1");
+    const fetchMock = respondWith({ missing: 3 }, 201);
+    expect(await addShoppingBuild("b1")).toEqual({ missing: 3 });
+    await addShoppingEpic("o1");
     await addShoppingFit("f1", 2);
     await addShoppingInvention({ label: "Ishtar", attempts: 3, lines: [{ typeId: 34, quantity: 2 }] });
     const url = "/api/shopping-list/entries";
     expect(sent(fetchMock)).toEqual([
       ["POST", url, { kind: "build", buildId: "b1" }],
+      ["POST", url, { kind: "epic", orderId: "o1" }],
       ["POST", url, { kind: "fit", fitId: "f1", quantity: 2 }],
       ["POST", url, { kind: "invention", label: "Ishtar", attempts: 3, lines: [{ typeId: 34, quantity: 2 }] }],
     ]);
@@ -53,17 +56,17 @@ describe("shopping list api", () => {
   test("changes and removes what is on the list", async () => {
     const fetchMock = respondWith(null, 204);
     await addShoppingItems([{ typeId: 34, quantity: 5 }]);
-    await setShoppingItem(34, 0);
-    await setShoppingEntryQuantity("e1", 4);
+    await setShoppingLine("e1", 34, 0);
+    await setShoppingBought([34, 35], true);
     await removeShoppingEntry("e1");
-    await saveShoppingSettings({ market: { regionId: 10000002, locationId: 60003760 }, includeEpics: false });
+    await saveShoppingMarket({ regionId: 10000002, locationId: 60003760 });
     await clearShoppingList();
     expect(sent(fetchMock)).toEqual([
       ["POST", "/api/shopping-list/items", [{ typeId: 34, quantity: 5 }]],
-      ["PUT", "/api/shopping-list/items/34", { quantity: 0 }],
-      ["PATCH", "/api/shopping-list/entries/e1", { quantity: 4 }],
+      ["PUT", "/api/shopping-list/entries/e1/items/34", { quantity: 0 }],
+      ["PUT", "/api/shopping-list/bought", { typeIds: [34, 35], bought: true }],
       ["DELETE", "/api/shopping-list/entries/e1", undefined],
-      ["PUT", "/api/shopping-list/settings", { market: { regionId: 10000002, locationId: 60003760 }, includeEpics: false }],
+      ["PUT", "/api/shopping-list/settings", { market: { regionId: 10000002, locationId: 60003760 } }],
       ["DELETE", "/api/shopping-list", undefined],
     ]);
   });

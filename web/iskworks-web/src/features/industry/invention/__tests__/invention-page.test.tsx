@@ -23,7 +23,7 @@ vi.mock("../../../../api/invention", async (importOriginal) => ({
   searchInventableProducts: vi.fn(),
   createInventionTicket: vi.fn(),
 }));
-vi.mock("../../../../api/shopping-list", () => ({ addShoppingInvention: vi.fn(async () => ({ entryId: "e1" })) }));
+vi.mock("../../../../api/shopping-list", () => ({ addShoppingInvention: vi.fn(async () => ({ missing: 1 })) }));
 vi.mock("../../../../api/characters", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../../api/characters")>(),
   listCharacters: vi.fn(),
