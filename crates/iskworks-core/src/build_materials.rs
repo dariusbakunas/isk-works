@@ -160,6 +160,15 @@ impl PlanningInventory {
         }
     }
 
+    /// What was taken between `self` and `after`, a later state of the same
+    /// pool, by type.
+    pub fn used_by<'a>(&'a self, after: &'a Self) -> impl Iterator<Item = (i64, u64)> + 'a {
+        self.remaining_by_type
+            .iter()
+            .map(|(&type_id, &before)| (type_id, before.saturating_sub(after.remaining(type_id))))
+            .filter(|&(_, used)| used > 0)
+    }
+
     /// Units of `type_id` still un-allocated (`0` if never seeded).
     #[must_use]
     pub fn remaining(&self, type_id: i64) -> u64 {

@@ -1,6 +1,6 @@
-//! An in-memory [`ShoppingListRepository`] for tests. Builds it knows are
-//! registered with [`FakeShoppingList::with_build`]; any other is refused.
-//! It doesn't model Epics replacing a Build: that is a storage query.
+//! An in-memory [`ShoppingListRepository`] for tests. It takes any Build, fit
+//! or Epic, and doesn't model a Build becoming an Epic: those are storage
+//! queries.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -11,18 +11,13 @@ use super::*;
 pub struct FakeShoppingList {
     settings: Mutex<HashMap<WorkspaceId, ShoppingListSettings>>,
     entries: Mutex<Vec<(WorkspaceId, ShoppingEntry)>>,
-    builds: Vec<(WorkspaceId, BuildId, String)>,
+    /// What each entry's lines took from stock.
+    from_stock: Mutex<HashMap<(ShoppingEntryId, i64), u64>>,
     purchases: Vec<ShoppingPurchase>,
     syncs: Vec<CharacterTradeSync>,
 }
 
 impl FakeShoppingList {
-    #[must_use]
-    pub fn with_build(mut self, workspace_id: WorkspaceId, build_id: BuildId, name: &str) -> Self {
-        self.builds.push((workspace_id, build_id, name.to_string()));
-        self
-    }
-
     /// Buys that aren't in Inventory, in any workspace.
     #[must_use]
     pub fn with_purchases(mut self, purchases: Vec<ShoppingPurchase>) -> Self {
@@ -36,35 +31,70 @@ impl FakeShoppingList {
         self
     }
 
-    fn insert(&self, workspace_id: WorkspaceId, entry: ShoppingEntry) -> ShoppingEntryId {
-        let id = entry.id;
-        self.entries.lock().unwrap().push((workspace_id, entry));
-        id
+    /// Adds to the entry `same` finds, or to a new one.
+    fn add(
+        &self,
+        workspace_id: WorkspaceId,
+        new: ShoppingEntry,
+        lines: Vec<MissingLine>,
+        same: impl Fn(&ShoppingEntry) -> bool,
+    ) {
+        let mut entries = self.entries.lock().unwrap();
+        let found = entries
+            .iter()
+            .position(|(workspace, entry)| *workspace == workspace_id && same(entry));
+        let index = match found {
+            Some(index) => {
+                let entry = &mut entries[index].1;
+                if matches!(
+                    entry.kind,
+                    ShoppingEntryKind::Build | ShoppingEntryKind::Fit
+                ) {
+                    entry.quantity += new.quantity;
+                }
+                index
+            }
+            None => {
+                entries.push((workspace_id, new));
+                entries.len() - 1
+            }
+        };
+        let entry = &mut entries[index].1;
+        for line in lines {
+            *self
+                .from_stock
+                .lock()
+                .unwrap()
+                .entry((entry.id, line.type_id))
+                .or_default() += line.from_stock;
+            match entry
+                .lines
+                .iter_mut()
+                .find(|held| held.type_id == line.type_id)
+            {
+                Some(held) => held.quantity += line.quantity,
+                None => entry.lines.push(ShoppingEntryLine {
+                    type_id: line.type_id,
+                    quantity: line.quantity,
+                    bought: 0,
+                    added_at: Utc::now(),
+                }),
+            }
+        }
     }
 }
 
-fn held(lines: Vec<ShoppingLine>, added_at: DateTime<Utc>) -> Vec<ShoppingEntryLine> {
-    lines
-        .into_iter()
-        .map(|line| ShoppingEntryLine {
-            type_id: line.type_id,
-            quantity: line.quantity,
-            added_at,
-        })
-        .collect()
-}
-
-fn entry(kind: ShoppingEntryKind, new: NewShoppingEntry) -> ShoppingEntry {
-    let added_at = Utc::now();
+fn entry(kind: ShoppingEntryKind, label: String, quantity: u64) -> ShoppingEntry {
     ShoppingEntry {
         id: ShoppingEntryId(Uuid::new_v4()),
         kind,
         build_id: None,
         fit_id: None,
-        label: new.label,
-        quantity: new.quantity,
-        added_at,
-        lines: held(new.lines, added_at),
+        order_id: None,
+        label,
+        quantity,
+        added_at: Utc::now(),
+        lines: Vec::new(),
     }
 }
 
@@ -106,67 +136,54 @@ impl ShoppingListRepository for FakeShoppingList {
             .collect())
     }
 
-    async fn add_shopping_build(
+    async fn shopping_claims(
         &self,
         workspace_id: WorkspaceId,
-        build_id: BuildId,
-    ) -> Result<ShoppingEntryId, StoreError> {
-        let (_, _, name) = self
-            .builds
-            .iter()
-            .find(|(workspace, build, _)| *workspace == workspace_id && *build == build_id)
-            .ok_or(StoreError::NotFound)?;
-        self.entries
-            .lock()
-            .unwrap()
-            .retain(|(_, entry)| entry.build_id != Some(build_id));
-        let new = NewShoppingEntry {
-            label: name.clone(),
-            quantity: 1,
-            lines: Vec::new(),
-        };
-        Ok(self.insert(
-            workspace_id,
-            ShoppingEntry {
-                build_id: Some(build_id),
-                ..entry(ShoppingEntryKind::Build, new)
-            },
-        ))
-    }
-
-    async fn add_shopping_fit(
-        &self,
-        workspace_id: WorkspaceId,
-        fit_id: FitId,
-        new: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError> {
-        if let Some((_, existing)) = self
+    ) -> Result<Vec<ShoppingLine>, StoreError> {
+        let from_stock = self.from_stock.lock().unwrap();
+        Ok(self
             .entries
             .lock()
             .unwrap()
-            .iter_mut()
-            .find(|(workspace, entry)| *workspace == workspace_id && entry.fit_id == Some(fit_id))
-        {
-            existing.label = new.label;
-            existing.lines = held(new.lines, existing.added_at);
-            existing.quantity += new.quantity;
-            return Ok(existing.id);
-        }
-        Ok(self.insert(
-            workspace_id,
-            ShoppingEntry {
-                fit_id: Some(fit_id),
-                ..entry(ShoppingEntryKind::Fit, new)
-            },
-        ))
+            .iter()
+            .filter(|(workspace, entry)| {
+                *workspace == workspace_id
+                    && !matches!(
+                        entry.kind,
+                        ShoppingEntryKind::Epic | ShoppingEntryKind::Items
+                    )
+            })
+            .flat_map(|(_, entry)| entry.lines.iter().map(move |line| (entry.id, line)))
+            .map(|(id, line)| ShoppingLine {
+                type_id: line.type_id,
+                quantity: line.bought + from_stock.get(&(id, line.type_id)).copied().unwrap_or(0),
+            })
+            .collect())
     }
 
-    async fn add_shopping_invention(
+    async fn add_shopping_entry(
         &self,
         workspace_id: WorkspaceId,
-        new: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError> {
-        Ok(self.insert(workspace_id, entry(ShoppingEntryKind::Invention, new)))
+        addition: ShoppingAddition,
+    ) -> Result<(), StoreError> {
+        let kind = match addition.origin {
+            ShoppingOrigin::Build(_) => ShoppingEntryKind::Build,
+            ShoppingOrigin::Fit(_) => ShoppingEntryKind::Fit,
+            ShoppingOrigin::Epic(_) => ShoppingEntryKind::Epic,
+            ShoppingOrigin::Invention => ShoppingEntryKind::Invention,
+        };
+        let mut new = entry(kind, addition.label, addition.quantity);
+        match addition.origin {
+            ShoppingOrigin::Build(id) => new.build_id = Some(id),
+            ShoppingOrigin::Fit(id) => new.fit_id = Some(id),
+            ShoppingOrigin::Epic(id) => new.order_id = Some(id),
+            ShoppingOrigin::Invention => {}
+        }
+        let origin = (new.build_id, new.fit_id, new.order_id);
+        self.add(workspace_id, new, addition.lines, |entry| {
+            origin != (None, None, None) && origin == (entry.build_id, entry.fit_id, entry.order_id)
+        });
+        Ok(())
     }
 
     async fn add_shopping_items(
@@ -174,71 +191,66 @@ impl ShoppingListRepository for FakeShoppingList {
         workspace_id: WorkspaceId,
         lines: Vec<ShoppingLine>,
     ) -> Result<(), StoreError> {
-        let held: BTreeMap<i64, u64> = self
-            .shopping_entries(workspace_id)
-            .await?
+        let lines = lines
             .into_iter()
-            .filter(|entry| entry.kind == ShoppingEntryKind::Items)
-            .flat_map(|entry| entry.lines)
-            .map(|line| (line.type_id, line.quantity))
+            .map(|line| MissingLine {
+                type_id: line.type_id,
+                quantity: line.quantity,
+                from_stock: 0,
+            })
             .collect();
-        for line in lines {
-            let quantity = held.get(&line.type_id).copied().unwrap_or(0) + line.quantity;
-            self.set_shopping_item(workspace_id, line.type_id, quantity)
-                .await?;
-        }
+        let new = entry(ShoppingEntryKind::Items, "Items".into(), 1);
+        self.add(workspace_id, new, lines, |entry| {
+            entry.kind == ShoppingEntryKind::Items
+        });
         Ok(())
     }
 
-    async fn set_shopping_item(
+    async fn set_shopping_line(
         &self,
         workspace_id: WorkspaceId,
+        id: ShoppingEntryId,
         type_id: i64,
         quantity: u64,
     ) -> Result<(), StoreError> {
         let mut entries = self.entries.lock().unwrap();
-        let position = entries.iter().position(|(workspace, entry)| {
-            *workspace == workspace_id && entry.kind == ShoppingEntryKind::Items
-        });
-        let position = position.unwrap_or_else(|| {
-            let new = NewShoppingEntry {
-                label: "Items".into(),
-                quantity: 1,
-                lines: Vec::new(),
-            };
-            entries.push((workspace_id, entry(ShoppingEntryKind::Items, new)));
-            entries.len() - 1
-        });
-        let lines = &mut entries[position].1.lines;
-        let since = lines
-            .iter()
+        let line = entries
+            .iter_mut()
+            .filter(|(workspace, entry)| *workspace == workspace_id && entry.id == id)
+            .flat_map(|(_, entry)| &mut entry.lines)
             .find(|line| line.type_id == type_id)
-            .map_or_else(Utc::now, |line| line.added_at);
-        lines.retain(|line| line.type_id != type_id);
-        if quantity > 0 {
-            lines.extend(held(vec![ShoppingLine { type_id, quantity }], since));
+            .ok_or(StoreError::NotFound)?;
+        line.quantity = quantity;
+        line.bought = line.bought.min(quantity);
+        let from_stock = self.from_stock.lock().unwrap();
+        for (_, entry) in entries.iter_mut().filter(|(_, entry)| entry.id == id) {
+            entry.lines.retain(|line| {
+                line.quantity > 0 || from_stock.get(&(id, line.type_id)).copied().unwrap_or(0) > 0
+            });
         }
-        if lines.is_empty() {
-            entries.remove(position);
-        }
+        entries.retain(|(_, entry)| entry.id != id || !entry.lines.is_empty());
         Ok(())
     }
 
-    async fn set_shopping_quantity(
+    async fn set_shopping_bought(
         &self,
         workspace_id: WorkspaceId,
-        id: ShoppingEntryId,
-        quantity: u64,
+        type_ids: &[i64],
+        bought: bool,
     ) -> Result<(), StoreError> {
-        let mut entries = self.entries.lock().unwrap();
-        let (_, entry) = entries
+        for (_, entry) in self
+            .entries
+            .lock()
+            .unwrap()
             .iter_mut()
-            .find(|(workspace, entry)| *workspace == workspace_id && entry.id == id)
-            .ok_or(StoreError::NotFound)?;
-        if !entry.kind.has_quantity() {
-            return Err(fixed_quantity());
+            .filter(|(workspace, _)| *workspace == workspace_id)
+        {
+            for line in &mut entry.lines {
+                if type_ids.contains(&line.type_id) {
+                    line.bought = if bought { line.quantity } else { 0 };
+                }
+            }
         }
-        entry.quantity = quantity;
         Ok(())
     }
 

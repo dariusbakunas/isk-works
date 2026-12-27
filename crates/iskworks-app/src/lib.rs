@@ -109,7 +109,7 @@ pub use public_contracts::{
 };
 pub use public_market::PublicMarketService;
 pub use shopping_list::{
-    ShoppingEntryView, ShoppingEpicView, ShoppingItemSourceView, ShoppingItemView,
+    ListedBuildView, ShoppingEntryView, ShoppingItemSourceView, ShoppingItemView,
     ShoppingListError, ShoppingListService, ShoppingListView, ShoppingMarketView,
     ShoppingTotalsView,
 };

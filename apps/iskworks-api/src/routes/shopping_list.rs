@@ -2,10 +2,11 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use iskworks_app::ShoppingListView;
+use iskworks_app::{ListedBuildView, ShoppingListView};
 use iskworks_core::fitting::FitId;
+use iskworks_core::order::OrderId;
 use iskworks_core::shopping_list::{
     NewShoppingEntry, ShoppingEntryId, ShoppingLine, ShoppingListSettings,
 };
@@ -43,6 +44,9 @@ enum AddEntryRequest {
     Build {
         build_id: BuildId,
     },
+    Epic {
+        order_id: OrderId,
+    },
     Fit {
         fit_id: FitId,
         quantity: u64,
@@ -58,13 +62,14 @@ enum AddEntryRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AddEntryResponse {
-    entry_id: ShoppingEntryId,
+    /// How many items it was missing; 0 when stock covers everything.
+    missing: usize,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedBuildsResponse {
-    build_ids: Vec<BuildId>,
+    builds: Vec<ListedBuildView>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,10 +79,15 @@ struct QuantityRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct BoughtRequest {
+    type_ids: Vec<i64>,
+    bought: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct SettingsRequest {
     /// Null for the workspace's default market.
     market: Option<MarketScope>,
-    include_epics: bool,
 }
 
 pub(crate) fn router() -> Router<AppState> {
@@ -85,44 +95,45 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/shopping-list", get(view_list).delete(clear_list))
         .route("/api/shopping-list/builds", get(listed_builds))
         .route("/api/shopping-list/entries", post(add_entry))
+        .route("/api/shopping-list/entries/:id", delete(remove_entry))
         .route(
-            "/api/shopping-list/entries/:id",
-            patch(set_quantity).delete(remove_entry),
+            "/api/shopping-list/entries/:id/items/:type_id",
+            put(set_line),
         )
         .route("/api/shopping-list/items", post(add_items))
-        .route("/api/shopping-list/items/:type_id", put(set_item))
+        .route("/api/shopping-list/bought", put(set_bought))
         .route("/api/shopping-list/settings", put(save_settings))
 }
 
 async fn view_list(State(state): State<AppState>) -> Result<Json<ShoppingListView>, ApiError> {
-    let (workspace_id, owner_id) = workspace_context(&state).await?;
+    let (workspace_id, _) = workspace_context(&state).await?;
     let default_market = state.workspace_default_market_scope(workspace_id).await?;
     let view = state
         .shopping_list_service()?
-        .view(workspace_id, owner_id, default_market)
+        .view(workspace_id, default_market)
         .await?;
     // Keeps what is left to buy priced from now on, and what is on order
     // compared with other buyers.
     let items = view
         .items
         .iter()
-        .filter(|item| item.to_buy + item.on_order > 0)
+        .filter(|item| item.to_buy > 0 || !item.orders.is_empty())
         .map(|item| (item.type_id, item.name.clone()))
         .collect();
     register_price_coverage(&state, workspace_id, view.market.scope, items);
     Ok(Json(view))
 }
 
-/// Which Builds are on the list, without working out what they need.
+/// Which Builds are on the list, without pricing anything.
 async fn listed_builds(
     State(state): State<AppState>,
 ) -> Result<Json<ListedBuildsResponse>, ApiError> {
     let (workspace_id, _) = workspace_context(&state).await?;
-    let build_ids = state
+    let builds = state
         .shopping_list_service()?
         .listed_builds(workspace_id)
         .await?;
-    Ok(Json(ListedBuildsResponse { build_ids }))
+    Ok(Json(ListedBuildsResponse { builds }))
 }
 
 async fn clear_list(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
@@ -135,12 +146,19 @@ async fn add_entry(
     State(state): State<AppState>,
     Json(request): Json<AddEntryRequest>,
 ) -> Result<(StatusCode, Json<AddEntryResponse>), ApiError> {
-    let (workspace_id, _) = workspace_context(&state).await?;
+    let (workspace_id, owner_id) = workspace_context(&state).await?;
     let service = state.shopping_list_service()?;
-    let entry_id = match request {
-        AddEntryRequest::Build { build_id } => service.add_build(workspace_id, build_id).await?,
+    let missing = match request {
+        AddEntryRequest::Build { build_id } => {
+            service.add_build(workspace_id, owner_id, build_id).await?
+        }
+        AddEntryRequest::Epic { order_id } => {
+            service.add_epic(workspace_id, owner_id, order_id).await?
+        }
         AddEntryRequest::Fit { fit_id, quantity } => {
-            service.add_fit(workspace_id, fit_id, quantity).await?
+            service
+                .add_fit(workspace_id, owner_id, fit_id, quantity)
+                .await?
         }
         AddEntryRequest::Invention {
             label,
@@ -152,23 +170,10 @@ async fn add_entry(
                 quantity: attempts,
                 lines: lines(per_attempt),
             };
-            service.add_invention(workspace_id, entry).await?
+            service.add_invention(workspace_id, owner_id, entry).await?
         }
     };
-    Ok((StatusCode::CREATED, Json(AddEntryResponse { entry_id })))
-}
-
-async fn set_quantity(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<QuantityRequest>,
-) -> Result<StatusCode, ApiError> {
-    let (workspace_id, _) = workspace_context(&state).await?;
-    state
-        .shopping_list_service()?
-        .set_quantity(workspace_id, ShoppingEntryId(id), request.quantity)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((StatusCode::CREATED, Json(AddEntryResponse { missing })))
 }
 
 async fn remove_entry(
@@ -195,16 +200,29 @@ async fn add_items(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Sets a loose item's quantity; 0 removes it.
-async fn set_item(
+/// Sets how many of a type to buy for an entry; 0 takes it off.
+async fn set_line(
     State(state): State<AppState>,
-    Path(type_id): Path<i64>,
+    Path((id, type_id)): Path<(Uuid, i64)>,
     Json(request): Json<QuantityRequest>,
 ) -> Result<StatusCode, ApiError> {
     let (workspace_id, _) = workspace_context(&state).await?;
     state
         .shopping_list_service()?
-        .set_item(workspace_id, type_id, request.quantity)
+        .set_line(workspace_id, ShoppingEntryId(id), type_id, request.quantity)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Marks everything listed of the types as bought, or not bought.
+async fn set_bought(
+    State(state): State<AppState>,
+    Json(request): Json<BoughtRequest>,
+) -> Result<StatusCode, ApiError> {
+    let (workspace_id, _) = workspace_context(&state).await?;
+    state
+        .shopping_list_service()?
+        .set_bought(workspace_id, &request.type_ids, request.bought)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -216,7 +234,6 @@ async fn save_settings(
     let (workspace_id, _) = workspace_context(&state).await?;
     let settings = ShoppingListSettings {
         market: request.market,
-        include_epics: request.include_epics,
     };
     state
         .shopping_list_service()?

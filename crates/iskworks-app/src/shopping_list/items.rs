@@ -1,5 +1,5 @@
-//! The list's items as shown: what is bought and on order taken off, named,
-//! and priced in the list's market.
+//! The list's items as shown: named, priced in the list's market, and with the
+//! characters' orders and purchases next to them.
 
 use super::*;
 
@@ -13,8 +13,7 @@ impl ShoppingListService {
         &self,
         workspace_id: WorkspaceId,
         market: MarketScope,
-        mut items: Vec<ShoppingItem>,
-        names: &BTreeMap<i64, String>,
+        items: Vec<ShoppingItem>,
         trades: &Trades,
     ) -> Result<Vec<ShoppingItemView>, ShoppingListError> {
         let Some(since) = items.iter().map(|item| item.since).min() else {
@@ -30,22 +29,8 @@ impl ShoppingListService {
         for row in &trades.buy_orders {
             orders.entry(row.order.type_id).or_default().push(row);
         }
-        for item in &mut items {
-            let bought = purchases
-                .iter()
-                .filter(|purchase| item.counts(purchase))
-                .map(|purchase| purchase.quantity)
-                .sum();
-            let on_order = orders
-                .get(&item.type_id)
-                .into_iter()
-                .flatten()
-                .map(|row| volume(row))
-                .sum();
-            item.cover(bought, on_order);
-        }
 
-        let types_where = |wanted: fn(&ShoppingItem) -> bool| -> Vec<i64> {
+        let types_where = |wanted: &dyn Fn(&ShoppingItem) -> bool| -> Vec<i64> {
             items
                 .iter()
                 .filter(|item| wanted(item))
@@ -53,12 +38,12 @@ impl ShoppingListService {
                 .collect()
         };
         let (books, (region_books, at), locations) = tokio::try_join!(
-            self.books(workspace_id, market, types_where(|item| item.to_buy > 0)),
-            // An order that covers everything can still be outbid.
+            self.books(workspace_id, market, types_where(&|item| item.to_buy() > 0)),
+            // An order for something ticked off can still be outbid.
             self.buy_market(
                 workspace_id,
                 market,
-                types_where(|item| item.to_buy + item.on_order > 0),
+                types_where(&|item| item.to_buy() > 0 || orders.contains_key(&item.type_id)),
             ),
             self.order_locations(workspace_id, trades),
         )?;
@@ -69,11 +54,11 @@ impl ShoppingListService {
                 let reference = references.remove(&item.type_id).unwrap_or_default();
                 let estimate = shopping_estimate(
                     books.get(&item.type_id).map_or(&[][..], Vec::as_slice),
-                    item.to_buy,
+                    item.to_buy(),
                 )?;
                 let own = orders.remove(&item.type_id).unwrap_or_default();
-                let price = match (&at, item.to_buy + item.on_order) {
-                    (Some(at), 1..) => {
+                let price = match &at {
+                    Some(at) if item.to_buy() > 0 || !own.is_empty() => {
                         let book: Vec<BookOrder> = region_books
                             .get(&item.type_id)
                             .into_iter()
@@ -89,17 +74,14 @@ impl ShoppingListService {
                     type_id: item.type_id,
                     name: reference
                         .type_name
-                        .or_else(|| names.get(&item.type_id).cloned())
                         .unwrap_or_else(|| format!("Type {}", item.type_id)),
                     category: material_category(
                         reference.group_name.as_deref(),
                         reference.category_name.as_deref(),
                     ),
-                    needed: item.needed,
-                    from_stock: item.from_stock,
+                    quantity: item.quantity,
                     bought: item.bought,
-                    on_order: item.on_order,
-                    to_buy: item.to_buy,
+                    to_buy: item.to_buy(),
                     unit_volume_m3: reference.packaged_volume_m3,
                     estimated_cost: estimate.map(|estimate| estimate.cost),
                     partial_estimate: estimate.is_some_and(|estimate| estimate.partial),
@@ -235,17 +217,10 @@ fn purchase_view(purchase: &ShoppingPurchase) -> ShoppingPurchaseView {
 }
 
 fn source_view(source: ShoppingItemSource) -> ShoppingItemSourceView {
-    let (entry_id, order_id) = match source.id {
-        ShoppingSourceId::Entry(id) => (Some(id), None),
-        ShoppingSourceId::Epic(id) => (None, Some(id)),
-    };
     ShoppingItemSourceView {
-        entry_id,
-        order_id,
+        entry_id: source.entry_id,
         label: source.label,
-        needed: source.needed,
-        from_stock: source.from_stock,
-        no_build_yet: source.no_build_yet,
+        quantity: source.quantity,
     }
 }
 
