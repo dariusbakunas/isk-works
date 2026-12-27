@@ -24,7 +24,7 @@ impl ShoppingListService {
         let mut references = self.sde.type_reference(&type_ids).await?;
         let purchases = self
             .list
-            .unrecorded_purchases(workspace_id, &type_ids, since)
+            .market_purchases(workspace_id, &type_ids, since, false)
             .await?;
         let mut orders: HashMap<i64, Vec<&WorkspaceMarketOrder>> = HashMap::new();
         for row in &trades.buy_orders {

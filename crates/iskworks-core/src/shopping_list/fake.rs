@@ -13,6 +13,7 @@ pub struct FakeShoppingList {
     entries: Mutex<Vec<(WorkspaceId, ShoppingEntry)>>,
     builds: Vec<(WorkspaceId, BuildId, String)>,
     purchases: Vec<ShoppingPurchase>,
+    recorded_purchases: Vec<ShoppingPurchase>,
     syncs: Vec<CharacterTradeSync>,
 }
 
@@ -27,6 +28,13 @@ impl FakeShoppingList {
     #[must_use]
     pub fn with_purchases(mut self, purchases: Vec<ShoppingPurchase>) -> Self {
         self.purchases = purchases;
+        self
+    }
+
+    /// Buys that are in Inventory, in any workspace.
+    #[must_use]
+    pub fn with_recorded_purchases(mut self, purchases: Vec<ShoppingPurchase>) -> Self {
+        self.recorded_purchases = purchases;
         self
     }
 
@@ -264,14 +272,19 @@ impl ShoppingListRepository for FakeShoppingList {
         Ok(())
     }
 
-    async fn unrecorded_purchases(
+    async fn market_purchases(
         &self,
         _: WorkspaceId,
         type_ids: &[i64],
         since: DateTime<Utc>,
+        recorded: bool,
     ) -> Result<Vec<ShoppingPurchase>, StoreError> {
-        Ok(self
-            .purchases
+        let purchases = if recorded {
+            &self.recorded_purchases
+        } else {
+            &self.purchases
+        };
+        Ok(purchases
             .iter()
             .filter(|buy| type_ids.contains(&buy.type_id) && buy.transacted_at >= since)
             .cloned()

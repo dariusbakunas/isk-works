@@ -41,7 +41,7 @@ function Cost({ item }: { item: ShoppingItem }) {
 function SourceLine({ item, source, own, onSet }: { item: ShoppingItem; source: ShoppingItemSource; own: boolean; onSet: (quantity: number) => void }) {
   return (
     <li className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 border-b border-border/60 py-0.5 last:border-b-0">
-      {own ? <span>Added by you</span> : <Private className="min-w-0 truncate">{source.label}</Private>}
+      {own ? <span>Added by you <span className="text-muted">· on top of stock</span></span> : <Private className="min-w-0 truncate">{source.label}</Private>}
       {own ? (
         <span className="flex items-center gap-2">
           <QuantityInput className="h-6 w-28" label={`Quantity added by you: ${item.name}`} max={LINE_MAX} min={0} onCommit={onSet} value={source.needed} />

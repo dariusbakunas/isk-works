@@ -1045,7 +1045,7 @@ async fn a_recorded_sale_is_not_an_inventory_buy(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
-async fn the_shopping_list_sees_buys_until_they_are_in_inventory(pool: PgPool) {
+async fn the_shopping_list_tells_buys_in_inventory_from_the_rest(pool: PgPool) {
     let fx = fx(pool).await;
     let list = crate::PgShoppingListRepository::new(fx.pool.clone());
     let before = Utc::now() - chrono::Duration::hours(1);
@@ -1058,10 +1058,10 @@ async fn the_shopping_list_sees_buys_until_they_are_in_inventory(pool: PgPool) {
         .await
         .unwrap();
     fx.import(4, PYERITE, 90, price("5"), true).await;
-    let seen = |workspace_id, since| {
+    let read = |workspace_id, since, recorded| {
         let list = &list;
         async move {
-            list.unrecorded_purchases(workspace_id, &[TRITANIUM], since)
+            list.market_purchases(workspace_id, &[TRITANIUM], since, recorded)
                 .await
                 .unwrap()
                 .into_iter()
@@ -1069,8 +1069,10 @@ async fn the_shopping_list_sees_buys_until_they_are_in_inventory(pool: PgPool) {
                 .collect::<Vec<_>>()
         }
     };
+    let seen = |workspace_id, since| read(workspace_id, since, false);
 
     assert_eq!(seen(fx.workspace_id, before).await, [(buy, 500)]);
+    assert_eq!(read(fx.workspace_id, before, true).await, []);
     let later = Utc::now() + chrono::Duration::hours(1);
     assert_eq!(seen(fx.workspace_id, later).await, []);
     assert_eq!(seen(WorkspaceId::new(), before).await, []);
@@ -1081,11 +1083,13 @@ async fn the_shopping_list_sees_buys_until_they_are_in_inventory(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(seen(fx.workspace_id, before).await, []);
+    assert_eq!(read(fx.workspace_id, before, true).await, [(buy, 500)]);
     fx.esi
         .revert_wallet_transaction_recording(fx.workspace_id, buy, recording.recording_id.unwrap())
         .await
         .unwrap();
     assert_eq!(seen(fx.workspace_id, before).await, [(buy, 500)]);
+    assert_eq!(read(fx.workspace_id, before, true).await, []);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

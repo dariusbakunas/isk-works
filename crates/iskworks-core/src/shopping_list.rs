@@ -291,12 +291,13 @@ pub trait ShoppingListRepository: Send + Sync {
     async fn clear_shopping_list(&self, workspace_id: WorkspaceId) -> Result<(), StoreError>;
 
     /// The connected characters' personal buys of `type_ids` from `since`
-    /// on that aren't in Inventory, newest first.
-    async fn unrecorded_purchases(
+    /// on, newest first: those `recorded` in Inventory, or those that aren't.
+    async fn market_purchases(
         &self,
         workspace_id: WorkspaceId,
         type_ids: &[i64],
         since: DateTime<Utc>,
+        recorded: bool,
     ) -> Result<Vec<ShoppingPurchase>, StoreError>;
 
     /// Every connected character, by name.
@@ -396,18 +397,32 @@ pub fn epic_sources(
         .collect()
 }
 
-/// An entry's lines times its quantity, met from `pool`.
+/// An entry's lines times its quantity, met from `pool`. Loose items come on
+/// top of the stock already there: all they take is what was bought since they
+/// were added, from the `recorded` purchases.
 #[must_use]
-pub fn line_demands(entry: &ShoppingEntry, pool: &mut PlanningInventory) -> Vec<ShoppingDemand> {
+pub fn line_demands(
+    entry: &ShoppingEntry,
+    recorded: &[ShoppingPurchase],
+    pool: &mut PlanningInventory,
+) -> Vec<ShoppingDemand> {
     entry
         .lines
         .iter()
         .map(|line| {
             let needed = line.quantity.saturating_mul(entry.quantity);
+            let usable = match entry.kind {
+                ShoppingEntryKind::Items => recorded
+                    .iter()
+                    .filter(|buy| buy.type_id == line.type_id && buy.transacted_at >= line.added_at)
+                    .fold(0u64, |sum, buy| sum.saturating_add(buy.quantity))
+                    .min(needed),
+                _ => needed,
+            };
             ShoppingDemand {
                 type_id: line.type_id,
                 needed,
-                from_stock: pool.take(line.type_id, needed),
+                from_stock: pool.take(line.type_id, usable),
                 no_build_yet: false,
                 since: line.added_at,
             }

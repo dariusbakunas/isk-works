@@ -446,11 +446,12 @@ impl ShoppingListRepository for PgShoppingListRepository {
         Ok(())
     }
 
-    async fn unrecorded_purchases(
+    async fn market_purchases(
         &self,
         workspace_id: WorkspaceId,
         type_ids: &[i64],
         since: DateTime<Utc>,
+        recorded: bool,
     ) -> Result<Vec<ShoppingPurchase>, StoreError> {
         // Disconnected characters are left out, as in Finance, which is
         // where a purchase gets recorded.
@@ -460,7 +461,7 @@ impl ShoppingListRepository for PgShoppingListRepository {
              WHERE c.workspace_id = $1 AND c.disconnected_at IS NULL \
                AND w.is_buy AND w.is_personal \
                AND w.type_id = ANY($2) AND w.transacted_at >= $3 \
-               AND NOT EXISTS (SELECT 1 FROM inventory_event_sources s \
+               AND $4 = EXISTS (SELECT 1 FROM inventory_event_sources s \
                  WHERE s.observation_id = w.id AND s.accounting_effect_kind = 'purchase' \
                    AND s.reverted_at IS NULL) \
              ORDER BY w.transacted_at DESC, w.id",
@@ -468,6 +469,7 @@ impl ShoppingListRepository for PgShoppingListRepository {
         .bind(workspace_id.0)
         .bind(type_ids)
         .bind(since)
+        .bind(recorded)
         .fetch_all(&self.pool)
         .await
         .map_err(persistence)?;

@@ -85,11 +85,43 @@ fn source(id: u128, demands: Vec<ShoppingDemand>) -> ShoppingSource {
 #[test]
 fn two_entries_never_share_the_same_stock() {
     let mut pool = PlanningInventory::seed([(MORPHITE, 100)]);
-    let first = line_demands(&entry(1, 2, &[(MORPHITE, 50)]), &mut pool);
-    let second = line_demands(&entry(2, 1, &[(MORPHITE, 100)]), &mut pool);
+    let first = line_demands(&entry(1, 2, &[(MORPHITE, 50)]), &[], &mut pool);
+    let second = line_demands(&entry(2, 1, &[(MORPHITE, 100)]), &[], &mut pool);
 
     assert_eq!(first, [demand(MORPHITE, 100, 100)]);
     assert_eq!(second, [demand(MORPHITE, 100, 0)]);
+}
+
+#[test]
+fn loose_items_come_on_top_of_stock_except_what_was_bought_for_them() {
+    let bought = |quantity, on| ShoppingPurchase {
+        observation_id: Uuid::nil(),
+        type_id: MORPHITE,
+        character_name: "Aura".into(),
+        quantity,
+        unit_price: Money::zero(),
+        transacted_at: day(on),
+    };
+    let items = ShoppingEntry {
+        kind: ShoppingEntryKind::Items,
+        ..entry(1, 1, &[(MORPHITE, 100)])
+    };
+    let from_stock = |held, recorded: &[ShoppingPurchase]| {
+        let mut pool = PlanningInventory::seed([(MORPHITE, held)]);
+        let demands = line_demands(&items, recorded, &mut pool);
+        (demands[0].from_stock, pool.remaining(MORPHITE))
+    };
+
+    assert_eq!(from_stock(500, &[]), (0, 500));
+    // The items were added on day 20.
+    assert_eq!(from_stock(500, &[bought(70, 19)]), (0, 500));
+    assert_eq!(
+        from_stock(500, &[bought(40, 20), bought(30, 21)]),
+        (70, 430)
+    );
+    assert_eq!(from_stock(500, &[bought(300, 21)]), (100, 400));
+    // Already used up by something else.
+    assert_eq!(from_stock(10, &[bought(300, 21)]), (10, 0));
 }
 
 #[test]
@@ -134,7 +166,7 @@ fn what_epics_leave_goes_to_entries() {
     let mut pool = shopping_pool(&facts, OWNER);
     let _ = epic_sources(&facts, OWNER, &mut pool);
 
-    let demands = line_demands(&entry(1, 1, &[(MORPHITE, 50)]), &mut pool);
+    let demands = line_demands(&entry(1, 1, &[(MORPHITE, 50)]), &[], &mut pool);
 
     assert_eq!(demands, [demand(MORPHITE, 50, 40)]);
 }

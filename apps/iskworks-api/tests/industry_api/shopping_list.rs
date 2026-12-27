@@ -347,6 +347,7 @@ fn plan(name: &str) -> (FixtureIndustryRepository, BuildId) {
 struct Trades {
     orders: Vec<WorkspaceMarketOrder>,
     purchases: Vec<ShoppingPurchase>,
+    recorded: Vec<ShoppingPurchase>,
     syncs: Vec<CharacterTradeSync>,
 }
 
@@ -436,6 +437,7 @@ async fn list_with(
         .map(|(_, root)| *root);
     let mut list = FakeShoppingList::default()
         .with_purchases(trades.purchases)
+        .with_recorded_purchases(trades.recorded)
         .with_trade_syncs(trades.syncs);
     let mut repositories = Vec::new();
     let mut roots = Vec::new();
@@ -729,6 +731,7 @@ async fn invention_and_loose_items_keep_their_own_lines() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     let list = view(&app).await;
+    // The 15 in stock go to the invention; the 3 loose ones come on top.
     assert_eq!(item(&list, PYERITE)["needed"], 23);
     assert_eq!(item(&list, PYERITE)["toBuy"], 8);
     // Nothing for sale: no cost, rather than a cost of zero.
@@ -744,6 +747,8 @@ async fn invention_and_loose_items_keep_their_own_lines() {
     let list = view(&app).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(item(&list, PYERITE)["needed"], 5);
+    assert_eq!(item(&list, PYERITE)["fromStock"], 2);
+    assert_eq!(item(&list, PYERITE)["toBuy"], 3);
 
     let (status, _) = send(&app, "DELETE", &entry, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -828,6 +833,7 @@ async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
             sync("Kael", true, 2),
             sync("Vex", false, 3),
         ],
+        ..Trades::default()
     };
     let app = list_with(
         vec![plan("Rifter")],
@@ -866,6 +872,35 @@ async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
     assert_eq!(synced["orders"], json!(now - hour * 2));
     assert_eq!(synced["transactions"], json!(now - hour * 3));
     assert_eq!(synced["ordersNotAllowed"], json!(["Vex"]));
+}
+
+#[tokio::test]
+async fn recording_a_purchase_does_not_put_a_loose_item_back_on_the_list() {
+    let later = chrono::Utc::now() + chrono::Duration::hours(1);
+    let list_when = |trades, held| async move {
+        let app = list_with(
+            Vec::new(),
+            |owner| stock(owner, &[(TRITANIUM, held)]),
+            trades,
+        )
+        .await;
+        let items = json!([{ "typeId": TRITANIUM, "quantity": 100 }]);
+        let (status, _) = send(&app, "POST", "/api/shopping-list/items", items).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let list = view(&app).await;
+        ["fromStock", "bought", "toBuy"].map(|part| item(&list, TRITANIUM)[part].as_u64().unwrap())
+    };
+
+    let before = Trades {
+        purchases: vec![bought(60, later)],
+        ..Trades::default()
+    };
+    assert_eq!(list_when(before, 500).await, [0, 60, 40]);
+    let after = Trades {
+        recorded: vec![bought(60, later)],
+        ..Trades::default()
+    };
+    assert_eq!(list_when(after, 560).await, [60, 0, 40]);
 }
 
 #[tokio::test]

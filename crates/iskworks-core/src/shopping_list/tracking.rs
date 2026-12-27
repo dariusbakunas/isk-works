@@ -12,8 +12,8 @@ use crate::market_orders::{
 };
 use crate::MarketOrderSide;
 
-/// A market buy that isn't in Inventory: never recorded there, or its
-/// recording was reverted.
+/// A market buy. It is in Inventory once recorded there, unless the recording
+/// was reverted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingPurchase {
     /// The wallet transaction, as Finance refers to it.

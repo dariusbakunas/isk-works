@@ -35,8 +35,15 @@ Every read starts from one pool: the owner's stock minus active reservations.
    the list hides them (`includeEpics: false`).
 2. Entries follow by the time they were added. A Build is projected with
    `IndustryService::project_build_materials` against the same pool, so stock
-   of an intermediate also shrinks what its producer needs. Other entries take
-   each line from the pool.
+   of an intermediate also shrinks what its producer needs. Invention and fits
+   take each line from the pool.
+
+Loose items come on top of stock, because adding one by hand often means
+restocking. The only stock they take is what was bought since they were added
+and recorded in Inventory, as far as nothing else has taken it. Without that,
+recording a purchase would put the item back on the list. Stock that arrives
+any other way, such as a contract or a manual adjustment, doesn't count, so
+those items are taken off by hand.
 
 So two Builds that need 100 each with 100 in stock are 100 short together. A
 component with Full scope ignores stock, as in the planner.
@@ -50,7 +57,7 @@ orders. Neither covers more than is missing, so extra units show only in the
 item's `purchases` and `orders`. Both are known per item, not per entry, so
 they don't change an entry's or Epic's `shortItems`.
 
-- **Bought** (`unrecorded_purchases`): personal market buys that aren't in
+- **Bought** (`market_purchases`): personal market buys that aren't in
   Inventory, because they were never recorded or the recording was reverted.
   Only buys since the item was first needed count: the earliest `added_at` of
   the entries that need it, or `created_at` of the Epics. A loose item has its

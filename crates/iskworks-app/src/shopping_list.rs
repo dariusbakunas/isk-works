@@ -249,6 +249,7 @@ impl ShoppingListService {
             self.trades(workspace_id),
         )?;
         let market = settings.market.unwrap_or(default_market);
+        let recorded = self.recorded_for_items(workspace_id, &entries).await?;
 
         // Epics take stock first even when hidden: they were there first.
         let mut pool = shopping_pool(&facts, owner_id);
@@ -281,7 +282,7 @@ impl ShoppingListService {
                     .build_sources(workspace_id, owner_id, build_id, &mut pool, &mut names)
                     .await
                     .map(|sources| build_demands(&sources, entry.added_at)),
-                None => Ok(line_demands(&entry, &mut pool)),
+                None => Ok(line_demands(&entry, &recorded, &mut pool)),
             };
             let (demands, problem) = match demands {
                 Ok(demands) => (demands, None),
@@ -327,6 +328,28 @@ impl ShoppingListService {
     ) -> Result<Vec<BuildId>, ShoppingListError> {
         let entries = self.list.shopping_entries(workspace_id).await?;
         Ok(entries.iter().filter_map(|entry| entry.build_id).collect())
+    }
+
+    /// What was bought and recorded in Inventory since the first loose item
+    /// was added, which is all the stock those may use.
+    async fn recorded_for_items(
+        &self,
+        workspace_id: WorkspaceId,
+        entries: &[ShoppingEntry],
+    ) -> Result<Vec<ShoppingPurchase>, ShoppingListError> {
+        let lines: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == ShoppingEntryKind::Items)
+            .flat_map(|entry| &entry.lines)
+            .collect();
+        let Some(since) = lines.iter().map(|line| line.added_at).min() else {
+            return Ok(Vec::new());
+        };
+        let type_ids: Vec<i64> = lines.iter().map(|line| line.type_id).collect();
+        Ok(self
+            .list
+            .market_purchases(workspace_id, &type_ids, since, true)
+            .await?)
     }
 
     async fn trades(&self, workspace_id: WorkspaceId) -> Result<Trades, ShoppingListError> {
