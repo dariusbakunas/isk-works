@@ -44,119 +44,77 @@ fn day(day: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap()
 }
 
-fn entry(id: u128, quantity: u64, lines: &[(i64, u64)]) -> ShoppingEntry {
+fn entry(id: u128, lines: &[(i64, u64, u64)]) -> ShoppingEntry {
     ShoppingEntry {
         id: ShoppingEntryId(Uuid::from_u128(id)),
         kind: ShoppingEntryKind::Fit,
         build_id: None,
         fit_id: None,
+        order_id: None,
         label: format!("Entry {id}"),
-        quantity,
+        quantity: 1,
         added_at: day(20),
         lines: lines
             .iter()
-            .map(|&(type_id, quantity)| ShoppingEntryLine {
+            .map(|&(type_id, quantity, bought)| ShoppingEntryLine {
                 type_id,
                 quantity,
+                bought,
                 added_at: day(20),
             })
             .collect(),
     }
 }
 
-fn demand(type_id: i64, needed: u64, from_stock: u64) -> ShoppingDemand {
-    ShoppingDemand {
+fn line(type_id: i64, quantity: u64) -> ShoppingLine {
+    ShoppingLine { type_id, quantity }
+}
+
+fn missing(type_id: i64, quantity: u64, from_stock: u64) -> MissingLine {
+    MissingLine {
         type_id,
-        needed,
+        quantity,
         from_stock,
-        no_build_yet: false,
-        since: day(20),
-    }
-}
-
-fn source(id: u128, demands: Vec<ShoppingDemand>) -> ShoppingSource {
-    ShoppingSource {
-        id: ShoppingSourceId::Entry(ShoppingEntryId(Uuid::from_u128(id))),
-        label: format!("Entry {id}"),
-        demands,
     }
 }
 
 #[test]
-fn two_entries_never_share_the_same_stock() {
-    let mut pool = PlanningInventory::seed([(MORPHITE, 100)]);
-    let first = line_demands(&entry(1, 2, &[(MORPHITE, 50)]), &mut pool);
-    let second = line_demands(&entry(2, 1, &[(MORPHITE, 100)]), &mut pool);
+fn what_is_missing_is_the_need_less_stock_and_uses_that_stock_up() {
+    let mut pool = PlanningInventory::seed([(MORPHITE, 40)]);
 
-    assert_eq!(first, [demand(MORPHITE, 100, 100)]);
-    assert_eq!(second, [demand(MORPHITE, 100, 0)]);
+    let first = missing_lines(&[line(MORPHITE, 50), line(TRITANIUM, 1)], 2, &mut pool);
+    let second = missing_lines(&[line(MORPHITE, 50)], 2, &mut pool);
+
+    assert_eq!(first, [missing(MORPHITE, 60, 40), missing(TRITANIUM, 2, 0)]);
+    assert_eq!(second, [missing(MORPHITE, 100, 0)]);
 }
 
 #[test]
-fn open_epics_draw_stock_before_entries_and_oldest_first() {
+fn stock_the_list_or_an_epic_counts_on_is_spoken_for() {
     let facts = RunwayFacts {
-        epics: vec![epic(8, OWNER, 9), epic(9, OWNER, 2)],
+        epics: vec![epic(9, OWNER, 2), epic(8, OTHER_OWNER, 1)],
         requirements: vec![
-            requirement(8, MORPHITE, 80, 0),
+            // 20 are reserved, and it gets 30 of the free ones.
             requirement(9, MORPHITE, 50, 20),
+            requirement(8, MORPHITE, 500, 0),
         ],
-        // 20 of the 100 are reserved by Epic 9.
-        pools: vec![stock(OWNER, MORPHITE, 100, 20)],
-        ..RunwayFacts::default()
-    };
-    let mut pool = shopping_pool(&facts, OWNER);
-    assert_eq!(pool.remaining(MORPHITE), 80);
-
-    let epics = epic_sources(&facts, OWNER, &mut pool);
-
-    // Epic 9 is older: its reservation and 30 free units cover it.
-    assert_eq!(
-        epics[0].id,
-        ShoppingSourceId::Epic(OrderId(Uuid::from_u128(9)))
-    );
-    assert_eq!(epics[0].label, "Epic 9");
-    let from = |demand, since| ShoppingDemand { since, ..demand };
-    assert_eq!(epics[0].demands, [from(demand(MORPHITE, 50, 50), day(2))]);
-    assert_eq!(epics[0].short_items(), 0);
-    assert_eq!(epics[1].demands, [from(demand(MORPHITE, 80, 50), day(9))]);
-    assert_eq!(epics[1].short_items(), 1);
-    assert_eq!(pool.remaining(MORPHITE), 0);
-}
-
-#[test]
-fn what_epics_leave_goes_to_entries() {
-    let facts = RunwayFacts {
-        epics: vec![epic(9, OWNER, 2)],
-        requirements: vec![requirement(9, MORPHITE, 60, 0)],
-        pools: vec![stock(OWNER, MORPHITE, 100, 0)],
-        ..RunwayFacts::default()
-    };
-    let mut pool = shopping_pool(&facts, OWNER);
-    let _ = epic_sources(&facts, OWNER, &mut pool);
-
-    let demands = line_demands(&entry(1, 1, &[(MORPHITE, 50)]), &mut pool);
-
-    assert_eq!(demands, [demand(MORPHITE, 50, 40)]);
-}
-
-#[test]
-fn another_owners_stock_and_epics_are_left_out() {
-    let facts = RunwayFacts {
-        epics: vec![epic(8, OTHER_OWNER, 1)],
-        requirements: vec![requirement(8, MORPHITE, 80, 0)],
         pools: vec![
-            stock(OWNER, MORPHITE, 10, 0),
+            stock(OWNER, MORPHITE, 100, 20),
             stock(OTHER_OWNER, MORPHITE, 500, 0),
         ],
         ..RunwayFacts::default()
     };
-    let mut pool = shopping_pool(&facts, OWNER);
+    let left = |claims: &[ShoppingLine], adding| {
+        shopping_pool(&facts, OWNER, claims, adding).remaining(MORPHITE)
+    };
 
-    assert_eq!(epic_sources(&facts, OWNER, &mut pool), []);
-    assert_eq!(pool.remaining(MORPHITE), 10);
+    assert_eq!(left(&[], None), 50);
+    assert_eq!(left(&[line(MORPHITE, 15)], None), 35);
+    assert_eq!(left(&[line(MORPHITE, 900)], None), 0);
+    assert_eq!(left(&[], Some(OrderId(Uuid::from_u128(9)))), 80);
 }
 
-fn leaf(type_id: i64, required: u64, allocated: u64, provisional: bool) -> MaterialSource {
+fn leaf(type_id: i64, required: u64, allocated: u64) -> MaterialSource {
     MaterialSource {
         build_id: BuildId(Uuid::from_u128(5)),
         graph_node_id: "root:5".into(),
@@ -166,53 +124,69 @@ fn leaf(type_id: i64, required: u64, allocated: u64, provisional: bool) -> Mater
         allocated_quantity: allocated,
         shortage_quantity: required - allocated,
         scope: FulfillmentScope::Missing,
-        provisional,
+        provisional: false,
         tree_path: Vec::new(),
     }
 }
 
 #[test]
-fn a_builds_leaves_add_up_by_type() {
-    let demands = build_demands(
-        &[
-            leaf(MORPHITE, 40, 10, false),
-            leaf(TRITANIUM, 5, 5, false),
-            leaf(MORPHITE, 60, 0, true),
-        ],
-        day(20),
+fn a_build_remembers_all_the_stock_it_used_also_of_components_it_makes() {
+    const COMPONENT: i64 = 11_399_000;
+    let before = PlanningInventory::seed([(MORPHITE, 10), (COMPONENT, 3), (TRITANIUM, 9)]);
+    let mut after = before.clone();
+    after.take(MORPHITE, 10);
+    after.take(COMPONENT, 2);
+
+    let lines = build_missing(
+        &[leaf(MORPHITE, 40, 10), leaf(MORPHITE, 60, 0)],
+        &before,
+        &after,
     );
 
-    assert_eq!(
-        demands,
-        [
-            demand(TRITANIUM, 5, 5),
-            ShoppingDemand {
-                no_build_yet: true,
-                ..demand(MORPHITE, 100, 10)
-            },
-        ]
-    );
+    assert_eq!(lines, [missing(MORPHITE, 90, 10), missing(COMPONENT, 0, 2)]);
 }
 
 #[test]
-fn items_add_up_across_sources() {
+fn an_epic_added_again_adds_only_what_is_new() {
+    let facts = RunwayFacts {
+        epics: vec![epic(9, OWNER, 2)],
+        requirements: vec![requirement(9, MORPHITE, 100, 20)],
+        pools: vec![stock(OWNER, MORPHITE, 50, 20)],
+        ..RunwayFacts::default()
+    };
+    let id = OrderId(Uuid::from_u128(9));
+    let add = |listed: &[(i64, u64, u64)]| {
+        let mut pool = shopping_pool(&facts, OWNER, &[], Some(id));
+        epic_missing(&facts, id, &entry(1, listed).lines, &mut pool)
+    };
+
+    // 100 less 20 reserved and 30 free.
+    assert_eq!(add(&[]), [missing(MORPHITE, 50, 0)]);
+    assert_eq!(add(&[(MORPHITE, 35, 35)]), [missing(MORPHITE, 15, 0)]);
+    assert_eq!(add(&[(MORPHITE, 50, 0)]), []);
+}
+
+#[test]
+fn items_add_up_across_entries() {
     let items = shopping_items(&[
-        source(1, vec![demand(MORPHITE, 1_800, 1_150)]),
-        source(
-            2,
-            vec![demand(TRITANIUM, 10, 10), demand(MORPHITE, 2_400, 0)],
-        ),
+        entry(1, &[(MORPHITE, 1_800, 1_800)]),
+        // Stock covers the Tritanium.
+        entry(2, &[(TRITANIUM, 0, 0), (MORPHITE, 2_400, 0)]),
     ]);
 
-    assert_eq!(items.len(), 2);
-    assert_eq!((items[0].type_id, items[0].to_buy), (TRITANIUM, 0));
-    let morphite = &items[1];
+    assert_eq!(items.len(), 1);
+    let morphite = &items[0];
     assert_eq!(
-        (morphite.needed, morphite.from_stock, morphite.to_buy),
-        (4_200, 1_150, 3_050)
+        (morphite.type_id, morphite.quantity, morphite.bought),
+        (MORPHITE, 4_200, 1_800)
     );
-    let labels: Vec<_> = morphite.sources.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, ["Entry 1", "Entry 2"]);
+    assert_eq!(morphite.to_buy(), 2_400);
+    let sources: Vec<_> = morphite
+        .sources
+        .iter()
+        .map(|source| (source.label.as_str(), source.quantity))
+        .collect();
+    assert_eq!(sources, [("Entry 1", 1_800), ("Entry 2", 2_400)]);
 }
 
 fn sell(price: &str, volume: u64) -> MarketOrderView {
@@ -297,31 +271,10 @@ fn a_new_entry_is_trimmed_and_checked() {
 }
 
 #[test]
-fn what_is_bought_and_on_order_covers_no_more_than_is_missing() {
-    let covered = |bought, on_order| {
-        let mut item = shopping_items(&[source(1, vec![demand(MORPHITE, 100, 40)])]).remove(0);
-        item.cover(bought, on_order);
-        assert_eq!(
-            item.needed,
-            item.from_stock + item.bought + item.on_order + item.to_buy
-        );
-        (item.bought, item.on_order, item.to_buy)
-    };
-
-    assert_eq!(covered(0, 0), (0, 0, 60));
-    assert_eq!(covered(10, 20), (10, 20, 30));
-    assert_eq!(covered(10, 500), (10, 50, 0));
-    assert_eq!(covered(500, 500), (60, 0, 0));
-}
-
-#[test]
-fn a_purchase_counts_from_when_the_first_source_needed_it() {
-    let since = |demand, since| ShoppingDemand { since, ..demand };
-    let item = shopping_items(&[
-        source(1, vec![since(demand(MORPHITE, 1, 0), day(12))]),
-        source(2, vec![since(demand(MORPHITE, 1, 0), day(10))]),
-    ])
-    .remove(0);
+fn a_purchase_counts_from_when_the_item_was_first_added() {
+    let mut later = entry(1, &[(MORPHITE, 1, 0)]);
+    later.lines[0].added_at = day(22);
+    let item = shopping_items(&[later, entry(2, &[(MORPHITE, 1, 0)])]).remove(0);
     let bought = |type_id, transacted_at| ShoppingPurchase {
         observation_id: Uuid::nil(),
         type_id,
@@ -331,9 +284,9 @@ fn a_purchase_counts_from_when_the_first_source_needed_it() {
         transacted_at,
     };
 
-    assert!(item.counts(&bought(MORPHITE, day(10))));
-    assert!(!item.counts(&bought(MORPHITE, day(9))));
-    assert!(!item.counts(&bought(TRITANIUM, day(11))));
+    assert!(item.counts(&bought(MORPHITE, day(20))));
+    assert!(!item.counts(&bought(MORPHITE, day(19))));
+    assert!(!item.counts(&bought(TRITANIUM, day(21))));
 }
 
 const JITA_4_4: i64 = 60_003_760;

@@ -4,34 +4,54 @@ import { Link } from "react-router";
 
 import type { ShoppingEntry, ShoppingList } from "../../api/shopping-list";
 import { Private } from "../../observability/private";
-import { QuantityInput } from "./quantity-input";
-import { focusRing } from "./shopping-list-format";
+import { count, focusRing } from "./shopping-list-format";
 
-/** The API's limit for attempts and ships. */
-const ENTRY_QUANTITY_MAX = 100_000;
+type Kind = Exclude<ShoppingEntry["kind"], "items">;
 
-const KINDS: Record<Exclude<ShoppingEntry["kind"], "items">, { icon: LucideIcon; quantity: string; unit: string }> = {
-  build: { icon: Factory, quantity: "", unit: "" },
-  invention: { icon: FlaskConical, quantity: "Attempts", unit: "attempts" },
-  fit: { icon: Rocket, quantity: "Ships", unit: "ships" },
+const KINDS: Record<Kind, { icon: LucideIcon; one: string; many: string }> = {
+  epic: { icon: Layers, one: "Epic", many: "Epics" },
+  build: { icon: Factory, one: "build", many: "builds" },
+  invention: { icon: FlaskConical, one: "invention", many: "inventions" },
+  fit: { icon: Rocket, one: "fit", many: "fits" },
 };
 
-function summaryOf(list: ShoppingList): string {
-  const parts = [list.epics.length > 0 ? `${list.epics.length} ${list.epics.length === 1 ? "Epic" : "Epics"}` : ""];
-  for (const kind of ["build", "invention", "fit"] as const) {
-    const total = list.entries.filter((entry) => entry.kind === kind).length;
-    if (total > 0) parts.push(`${total} ${kind}${total === 1 ? "" : "s"}`);
-  }
-  return parts.filter(Boolean).join(", ");
+type Source = ShoppingEntry & { kind: Kind };
+
+/** Everything but the loose items, which are changed on their own rows. */
+function sourcesOf(list: ShoppingList): Source[] {
+  return list.entries.filter((entry): entry is Source => entry.kind !== "items");
 }
 
-function Shortage({ shortItems, problem }: { shortItems: number; problem?: string | null }) {
-  if (problem) return <span className="text-warning" title={problem}>Incomplete</span>;
-  if (shortItems === 0) return <span className="text-muted">Covered</span>;
-  return <span className="text-warning">{shortItems.toLocaleString("en-US")} {shortItems === 1 ? "item" : "items"} short</span>;
+function summaryOf(sources: Source[]): string {
+  return (Object.keys(KINDS) as Kind[])
+    .map((kind) => {
+      const total = sources.filter((source) => source.kind === kind).length;
+      return total > 0 ? `${total} ${total === 1 ? KINDS[kind].one : KINDS[kind].many}` : "";
+    })
+    .filter(Boolean)
+    .join(", ");
 }
 
-function SourceRow({ icon: Icon, name, to, extra, children }: { icon: LucideIcon; name: string; to?: string; extra?: ReactNode; children: ReactNode }) {
+/** What the quantity counts: `× 2`, `28 attempts` or `3 ships`. */
+function amountOf({ kind, quantity }: Source): string | null {
+  const units = quantity === 1 ? "" : "s";
+  if (kind === "invention") return `${count(quantity)} attempt${units}`;
+  if (kind === "fit") return `${count(quantity)} ship${units}`;
+  return quantity > 1 ? `× ${count(quantity)}` : null;
+}
+
+function linkOf({ buildId, orderId }: Source): string | undefined {
+  if (buildId) return `/builds/${buildId}`;
+  return orderId ? `/board?epic=${orderId}` : undefined;
+}
+
+function LeftToBuy({ items, itemsToBuy }: Source) {
+  if (items === 0) return <span className="text-muted">Covered by stock</span>;
+  if (itemsToBuy === 0) return <span className="text-positive">Bought</span>;
+  return <span className="text-muted">{count(itemsToBuy)} {itemsToBuy === 1 ? "item" : "items"} to buy</span>;
+}
+
+function SourceRow({ icon: Icon, name, to, amount, children }: { icon: LucideIcon; name: string; to?: string; amount: string | null; children: ReactNode }) {
   return (
     <li className="flex min-h-7 items-center gap-2 border-b border-border px-3 last:border-b-0">
       <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
@@ -44,34 +64,28 @@ function SourceRow({ icon: Icon, name, to, extra, children }: { icon: LucideIcon
         ) : (
           <Private className="truncate">{name}</Private>
         )}
-        {extra}
+        {amount ? <span className="shrink-0 text-muted">{amount}</span> : null}
       </span>
       {children}
     </li>
   );
 }
 
-/** What the list is for: open Epics, then everything added to it. Items added
- * by hand are changed on their own rows. */
+/** What the list is for. */
 export function ShoppingListSources({
   list,
   open,
-  narrow,
   onToggle,
-  onIncludeEpics,
-  onQuantity,
-  onDone,
+  onRemove,
 }: {
   list: ShoppingList;
   open: boolean;
-  narrow: boolean;
   onToggle: () => void;
-  onIncludeEpics: (include: boolean) => void;
-  onQuantity: (id: string, quantity: number) => void;
-  onDone: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
+  const sources = sourcesOf(list);
+  if (sources.length === 0) return null;
   const Chevron = open ? ChevronDown : ChevronRight;
-  const entries = list.entries.filter((entry) => entry.kind !== "items");
   return (
     <section className="border-b border-border">
       <button
@@ -82,76 +96,25 @@ export function ShoppingListSources({
       >
         <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         <span className="font-semibold">What it’s for</span>
-        {open ? null : <span className="ml-auto truncate text-muted">{summaryOf(list) || "Nothing added"}</span>}
+        {open ? null : <span className="ml-auto truncate text-muted">{summaryOf(sources)}</span>}
       </button>
       {open ? (
-        <>
-          {list.epics.length + entries.length > 0 ? (
-            <ul className="max-h-40 overflow-y-auto border-t border-border">
-              {list.epics.map((epic) => (
-                <SourceRow icon={Layers} key={epic.orderId} name={epic.displayName} to={`/board?epic=${epic.orderId}`}>
-                  <Shortage shortItems={epic.shortItems} />
-                  {/* Keeps the shortage in line with the rows that have Done. */}
-                  <span aria-hidden="true" className="invisible">Done</span>
-                </SourceRow>
-              ))}
-              {entries.map((entry) => {
-                const kind = KINDS[entry.kind as keyof typeof KINDS];
-                return (
-                  <SourceRow
-                    extra={
-                      kind.unit ? (
-                        <span className="flex shrink-0 items-center gap-1 text-muted">
-                          <QuantityInput
-                            className="h-6 w-14"
-                            label={`${kind.quantity}: ${entry.label}`}
-                            max={ENTRY_QUANTITY_MAX}
-                            min={1}
-                            onCommit={(quantity) => onQuantity(entry.id, quantity)}
-                            value={entry.quantity}
-                          />
-                          {narrow ? null : entry.quantity === 1 ? kind.unit.slice(0, -1) : kind.unit}
-                        </span>
-                      ) : null
-                    }
-                    icon={kind.icon}
-                    key={entry.id}
-                    name={entry.label}
-                    to={entry.buildId ? `/builds/${entry.buildId}` : undefined}
-                  >
-                    <Shortage problem={entry.problem} shortItems={entry.shortItems} />
-                    <button
-                      aria-label={`Mark ${entry.label} done`}
-                      className={`text-primary hover:underline ${focusRing}`}
-                      onClick={() => onDone(entry.id)}
-                      title="Take it off the list"
-                      type="button"
-                    >
-                      Done
-                    </button>
-                  </SourceRow>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="border-t border-border px-3 py-1.5 text-muted">No builds, invention runs or fittings added.</p>
-          )}
-          <div className="flex min-h-8 flex-wrap items-center gap-x-3 border-t border-border px-3">
-            <button
-              aria-checked={list.includeEpics}
-              className={`inline-flex items-center gap-2 ${focusRing}`}
-              onClick={() => onIncludeEpics(!list.includeEpics)}
-              role="switch"
-              type="button"
-            >
-              <span aria-hidden="true" className={`relative h-4 w-7 border ${list.includeEpics ? "border-primary bg-primary/30" : "border-border bg-panel-strong"}`}>
-                <span className={`absolute top-0.5 h-2.5 w-2.5 bg-foreground ${list.includeEpics ? "right-0.5" : "left-0.5"}`} />
-              </span>
-              Include open Epics
-            </button>
-            {list.includeEpics ? null : <span className="text-muted">Epics still get stock first.</span>}
-          </div>
-        </>
+        <ul className="max-h-40 overflow-y-auto border-t border-border">
+          {sources.map((source) => (
+            <SourceRow amount={amountOf(source)} icon={KINDS[source.kind].icon} key={source.id} name={source.label} to={linkOf(source)}>
+              <LeftToBuy {...source} />
+              <button
+                aria-label={`Remove ${source.label}`}
+                className={`text-primary hover:underline ${focusRing}`}
+                onClick={() => onRemove(source.id)}
+                title="Take off the list everything this added"
+                type="button"
+              >
+                Remove
+              </button>
+            </SourceRow>
+          ))}
+        </ul>
       ) : null}
     </section>
   );

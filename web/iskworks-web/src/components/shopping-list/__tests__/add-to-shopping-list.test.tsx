@@ -3,17 +3,16 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import { WithToolWindows } from "../../../test/tool-windows";
 import { AddBuildToShoppingList, AddToShoppingList } from "../add-to-shopping-list";
-import { shoppingListChanged } from "../shopping-list-state";
 
-const api = vi.hoisted(() => ({ addShoppingBuild: vi.fn(), listedBuildIds: vi.fn() }));
+const api = vi.hoisted(() => ({ addShoppingBuild: vi.fn(), listedBuilds: vi.fn() }));
 vi.mock("../../../api/shopping-list", () => api);
 
 const ADD = "Add to shopping list";
 
 beforeEach(() => {
   window.localStorage.clear();
-  api.addShoppingBuild.mockReset().mockResolvedValue({ entryId: "e1" });
-  api.listedBuildIds.mockReset().mockResolvedValue([]);
+  api.addShoppingBuild.mockReset().mockResolvedValue({ missing: 1 });
+  api.listedBuilds.mockReset().mockResolvedValue([]);
 });
 
 test("adds once, says so, and opens the list only when asked", async () => {
@@ -45,14 +44,21 @@ test("renders nothing where there are no tool windows", () => {
   expect(container).toBeEmptyDOMElement();
 });
 
-test("a Build already on the list says so, until it is taken off", async () => {
-  api.listedBuildIds.mockResolvedValue(["b1"]);
+test("a Build says how often it is on the list and can be added once more", async () => {
+  api.listedBuilds.mockResolvedValue([{ buildId: "b1", quantity: 2 }]);
   render(<AddBuildToShoppingList buildId="b1" save={async () => "b1"} />, { wrapper: WithToolWindows });
-  expect(await screen.findByRole("status")).toHaveTextContent("On shopping list");
+  expect(await screen.findByRole("status")).toHaveTextContent("2 on list");
+  fireEvent.click(screen.getByRole("button", { name: ADD }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Added"));
+  fireEvent.click(screen.getByRole("button", { name: ADD }));
+  await waitFor(() => expect(api.addShoppingBuild).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Added"));
+});
 
-  api.listedBuildIds.mockResolvedValue([]);
-  act(() => shoppingListChanged());
-  expect(await screen.findByRole("button", { name: ADD })).toBeInTheDocument();
+test("says when stock already covers it", async () => {
+  render(<AddToShoppingList add={async () => ({ missing: 0 })} />, { wrapper: WithToolWindows });
+  fireEvent.click(screen.getByRole("button", { name: ADD }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Nothing new to buy");
 });
 
 test("a Build is saved before it is added, and not added when that fails", async () => {
@@ -61,7 +67,6 @@ test("a Build is saved before it is added, and not added when that fails", async
   fireEvent.click(screen.getByRole("button", { name: ADD }));
   expect(await screen.findByRole("alert")).toHaveTextContent("couldn't be saved");
   expect(api.addShoppingBuild).not.toHaveBeenCalled();
-  api.listedBuildIds.mockResolvedValue(["b1"]);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(api.addShoppingBuild).toHaveBeenCalledWith("b1"));
   expect(await screen.findByRole("status")).toHaveTextContent("Added");

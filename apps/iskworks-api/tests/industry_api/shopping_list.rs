@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 const TRITANIUM: i64 = 34;
 const PYERITE: i64 = 35;
 const HULL_SECTION: i64 = 90_001;
+const ENTRIES: &str = "/api/shopping-list/entries";
 
 /// Several root plans, each served by its own single-root fixture.
 struct Plans {
@@ -422,6 +423,27 @@ async fn list_with(
     facts: impl FnOnce(OwnerId) -> RunwayFacts,
     trades: Trades,
 ) -> axum::Router {
+    let roots: Vec<_> = plans.iter().map(|(_, root)| *root).collect();
+    let app = empty_list(plans, facts, trades).await;
+    for root in roots {
+        add(&app, json!({ "kind": "build", "buildId": root })).await;
+    }
+    app
+}
+
+/// Adds an entry and returns how many items it was missing.
+async fn add(app: &axum::Router, entry: Value) -> u64 {
+    let (status, added) = send(app, "POST", ENTRIES, entry).await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    added["missing"].as_u64().unwrap()
+}
+
+/// `plans` that can be added to an empty list.
+async fn empty_list(
+    plans: Vec<(FixtureIndustryRepository, BuildId)>,
+    facts: impl FnOnce(OwnerId) -> RunwayFacts,
+    trades: Trades,
+) -> axum::Router {
     let owner_id = OwnerId::new();
     let workspace = configured_workspace_owned_by("Shopping", owner_id);
     let workspace_id = iskworks_core::WorkspaceRepository::get_workspace_state(&workspace)
@@ -434,12 +456,11 @@ async fn list_with(
         .iter()
         .find(|(plan, _)| plan.build.as_ref().unwrap().name == UNREADABLE)
         .map(|(_, root)| *root);
-    let mut list = FakeShoppingList::default()
+    let list = FakeShoppingList::default()
         .with_purchases(trades.purchases)
         .with_trade_syncs(trades.syncs);
     let mut repositories = Vec::new();
-    let mut roots = Vec::new();
-    for (mut plan, root) in plans {
+    for (mut plan, _) in plans {
         for build in plan
             .build
             .iter_mut()
@@ -448,12 +469,9 @@ async fn list_with(
             build.owner_id = owner_id;
             build.workspace_id = workspace_id;
         }
-        let name = plan.build.as_ref().unwrap().name.clone();
-        list = list.with_build(workspace_id, root, &name);
         repositories.push(plan);
-        roots.push(root);
     }
-    let app = build_router(
+    build_router(
         AppState::new(Arc::new(workspace))
             .with_industry_repository(Arc::new(Plans {
                 plans: repositories,
@@ -465,13 +483,7 @@ async fn list_with(
             .with_fit_repository(Arc::new(OneFit(fit())))
             .with_character_market_orders(Arc::new(OwnOrders(trades.orders)))
             .with_shopping_list_repository(Arc::new(list)),
-    );
-    for root in roots {
-        let body = json!({ "kind": "build", "buildId": root });
-        let (status, _) = send(&app, "POST", "/api/shopping-list/entries", body).await;
-        assert_eq!(status, StatusCode::CREATED);
-    }
-    app
+    )
 }
 
 fn stock(owner_id: OwnerId, held: &[(i64, u64)]) -> RunwayFacts {
@@ -511,19 +523,20 @@ async fn view(app: &axum::Router) -> Value {
     assert_eq!(status, StatusCode::OK, "{list}");
     for item in list["items"].as_array().unwrap() {
         let of = |field: &str| item[field].as_u64().unwrap();
-        assert_eq!(
-            of("needed"),
-            of("fromStock") + of("bought") + of("onOrder") + of("toBuy"),
-            "{item}"
-        );
+        assert_eq!(of("quantity"), of("bought") + of("toBuy"), "{item}");
         let sources = item["sources"].as_array().unwrap();
-        let sum = |field: &str| -> u64 { sources.iter().map(|s| s[field].as_u64().unwrap()).sum() };
-        assert_eq!(
-            (of("needed"), of("fromStock")),
-            (sum("needed"), sum("fromStock"))
-        );
+        let sum: u64 = sources
+            .iter()
+            .map(|source| source["quantity"].as_u64().unwrap())
+            .sum();
+        assert_eq!(of("quantity"), sum, "{item}");
     }
     list
+}
+
+async fn change(app: &axum::Router, method: &str, uri: &str, body: Value) {
+    let (status, error) = send(app, method, uri, body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{uri}: {error}");
 }
 
 fn item(list: &Value, type_id: i64) -> &Value {
@@ -536,24 +549,24 @@ fn item(list: &Value, type_id: i64) -> &Value {
 }
 
 #[tokio::test]
-async fn two_builds_share_one_stock() {
+async fn two_builds_never_count_on_the_same_stock() {
     // Each needs 100 Tritanium directly and 1,000 through its hull section.
     let app = list_of(vec![plan("First"), plan("Second")], |owner| {
-        stock(owner, &[(TRITANIUM, 1_100)])
+        stock(owner, &[(TRITANIUM, 1_400)])
     })
     .await;
 
     let list = view(&app).await;
 
     let tritanium = item(&list, TRITANIUM);
-    assert_eq!(tritanium["needed"], 2_200);
-    assert_eq!(tritanium["fromStock"], 1_100);
-    assert_eq!(tritanium["toBuy"], 1_100);
-    assert_eq!(tritanium["sources"][0]["label"], "First");
-    assert_eq!(tritanium["sources"][0]["fromStock"], 1_100);
-    assert_eq!(tritanium["sources"][1]["fromStock"], 0);
-    assert_eq!(list["entries"][0]["shortItems"], 0);
-    assert_eq!(list["entries"][1]["shortItems"], 1);
+    assert_eq!(tritanium["toBuy"], 800);
+    assert_eq!(tritanium["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(tritanium["sources"][0]["label"], "Second");
+    // Stock covers the first one, which is still on the list.
+    assert_eq!(list["entries"][0]["label"], "First");
+    assert_eq!(list["entries"][0]["items"], 0);
+    assert_eq!(list["entries"][1]["items"], 1);
+    assert_eq!(list["entries"][1]["itemsToBuy"], 1);
     // Only 500 are for sale at 5 ISK.
     assert_eq!(tritanium["estimatedCost"], "2500.0000");
     assert_eq!(tritanium["partialEstimate"], true);
@@ -563,15 +576,62 @@ async fn two_builds_share_one_stock() {
         json!({
             "itemsToBuy": 1,
             "estimatedCost": "2500.0000",
-            "volumeM3": "11.00",
-            "unpricedCount": 0,
-            "incomplete": false
+            "volumeM3": "8.00",
+            "unpricedCount": 0
         })
     );
     assert_eq!(
         list["market"],
         json!({ "regionId": 10_000_002, "locationId": 60_003_760, "name": "Station 60003760" })
     );
+}
+
+#[tokio::test]
+async fn adding_the_same_build_again_adds_more_on_top() {
+    let (rifter, root) = plan("Rifter");
+    let app = empty_list(
+        vec![(rifter, root)],
+        |owner| stock(owner, &[(TRITANIUM, 400)]),
+        Trades::default(),
+    )
+    .await;
+    let build = json!({ "kind": "build", "buildId": root });
+
+    assert_eq!(add(&app, build.clone()).await, 1);
+    assert_eq!(item(&view(&app).await, TRITANIUM)["toBuy"], 700);
+    add(&app, build).await;
+
+    let list = view(&app).await;
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(list["entries"][0]["quantity"], 2);
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 1_800);
+}
+
+#[tokio::test]
+async fn what_is_bought_is_ticked_off_and_more_can_still_be_added() {
+    let app = list_of(Vec::new(), |_| RunwayFacts::default()).await;
+    let items = "/api/shopping-list/items";
+    let more =
+        json!([{ "typeId": TRITANIUM, "quantity": 100 }, { "typeId": PYERITE, "quantity": 5 }]);
+    change(&app, "POST", items, more.clone()).await;
+    let bought = "/api/shopping-list/bought";
+    let mark = |types: &[i64], bought| json!({ "typeIds": types, "bought": bought });
+    change(&app, "PUT", bought, mark(&[TRITANIUM, PYERITE], true)).await;
+
+    let list = view(&app).await;
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 0);
+    assert_eq!(list["totals"]["itemsToBuy"], 0);
+    assert_eq!(list["entries"][0]["itemsToBuy"], 0);
+
+    change(&app, "POST", items, more).await;
+    let list = view(&app).await;
+    assert_eq!(item(&list, TRITANIUM)["quantity"], 200);
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 100);
+
+    change(&app, "PUT", bought, mark(&[TRITANIUM], false)).await;
+    let list = view(&app).await;
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 200);
+    assert_eq!(item(&list, PYERITE)["toBuy"], 5);
 }
 
 #[tokio::test]
@@ -603,20 +663,17 @@ async fn a_component_with_full_scope_ignores_stock() {
     let list = view(&app).await;
 
     // The hull section's 1,000 come from stock; the Build's own 100 don't.
-    assert_eq!(item(&list, TRITANIUM)["fromStock"], 1_000);
     assert_eq!(item(&list, TRITANIUM)["toBuy"], 100);
 }
 
 #[tokio::test]
 async fn a_fit_adds_its_hull_modules_and_cargo_per_ship() {
     let app = list_of(Vec::new(), |_| RunwayFacts::default()).await;
-    let add = |id: FitId, ships: u64| json!({ "kind": "fit", "fitId": id, "quantity": ships });
-    for ships in [2, 1] {
-        let (status, _) = send(&app, "POST", "/api/shopping-list/entries", add(FIT, ships)).await;
-        assert_eq!(status, StatusCode::CREATED);
-    }
-    let unknown = add(FitId(uuid::Uuid::nil()), 1);
-    let (status, _) = send(&app, "POST", "/api/shopping-list/entries", unknown).await;
+    let ships = |id: FitId, ships: u64| json!({ "kind": "fit", "fitId": id, "quantity": ships });
+    assert_eq!(add(&app, ships(FIT, 2)).await, 3);
+    add(&app, ships(FIT, 1)).await;
+    let unknown = ships(FitId(uuid::Uuid::nil()), 1);
+    let (status, _) = send(&app, "POST", ENTRIES, unknown).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let list = view(&app).await;
@@ -624,140 +681,152 @@ async fn a_fit_adds_its_hull_modules_and_cargo_per_ship() {
     assert_eq!(list["entries"].as_array().unwrap().len(), 1);
     assert_eq!(list["entries"][0]["label"], "Rifter · Tackle Rifter");
     assert_eq!(list["entries"][0]["quantity"], 3);
-    assert_eq!(item(&list, 5_876)["needed"], 3);
-    assert_eq!(item(&list, HULL_SECTION)["needed"], 3);
-    assert_eq!(item(&list, TRITANIUM)["needed"], 120);
+    assert_eq!(item(&list, 5_876)["toBuy"], 3);
+    assert_eq!(item(&list, HULL_SECTION)["toBuy"], 3);
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 120);
 }
 
 #[tokio::test]
-async fn an_epic_gets_stock_before_a_build_even_when_hidden() {
-    let app = list_of(vec![plan("Rifter")], |owner_id| {
-        let order_id = iskworks_core::order::OrderId::new();
-        RunwayFacts {
+async fn an_epic_is_added_on_request_and_keeps_its_stock_until_then() {
+    let order_id = iskworks_core::order::OrderId::new();
+    let (rifter, root) = plan("Rifter");
+    let app = empty_list(
+        vec![(rifter, root)],
+        |owner_id| RunwayFacts {
             epics: vec![RunwayEpic {
                 order_id,
                 owner_id,
                 display_name: "Ishtar x1".into(),
                 created_at: chrono::Utc::now(),
             }],
-            requirements: vec![RunwayRequirement {
-                order_id,
-                type_id: TRITANIUM,
-                required: 900,
-                reserved: 0,
-                consumed: 0,
-                unit_cost: None,
-            }],
+            requirements: [(TRITANIUM, 900), (PYERITE, 30)]
+                .map(|(type_id, required)| RunwayRequirement {
+                    order_id,
+                    type_id,
+                    required,
+                    reserved: 0,
+                    consumed: 0,
+                    unit_cost: None,
+                })
+                .to_vec(),
             ..stock(owner_id, &[(TRITANIUM, 1_000)])
-        }
-    })
+        },
+        Trades::default(),
+    )
     .await;
 
+    add(&app, json!({ "kind": "build", "buildId": root })).await;
     let list = view(&app).await;
-    assert_eq!(list["epics"][0]["displayName"], "Ishtar x1");
-    assert_eq!(list["epics"][0]["shortItems"], 0);
-    assert_eq!(item(&list, TRITANIUM)["needed"], 2_000);
+    // The Epic isn't on the list, but 900 of the 1,000 are meant for it.
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1);
     assert_eq!(item(&list, TRITANIUM)["toBuy"], 1_000);
 
-    let settings = json!({ "market": null, "includeEpics": false });
-    let (status, _) = send(&app, "PUT", "/api/shopping-list/settings", settings).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    let epic = json!({ "kind": "epic", "orderId": order_id });
+    assert_eq!(add(&app, epic.clone()).await, 1);
+    // There is only one of it: nothing new to add.
+    assert_eq!(add(&app, epic).await, 0);
     let list = view(&app).await;
-    assert_eq!(list["includeEpics"], false);
-    assert_eq!(list["epics"], json!([]));
-    let tritanium = item(&list, TRITANIUM);
-    assert_eq!(
-        (&tritanium["needed"], &tritanium["toBuy"]),
-        (&json!(1_100), &json!(1_000))
-    );
+    assert_eq!(list["entries"][1]["kind"], "epic");
+    assert_eq!(list["entries"][1]["label"], "Ishtar x1");
+    assert_eq!(list["entries"][1]["orderId"], json!(order_id));
+    assert_eq!(item(&list, PYERITE)["toBuy"], 30);
+    assert_eq!(item(&list, TRITANIUM)["toBuy"], 1_000);
+
+    let unknown = json!({ "kind": "epic", "orderId": uuid::Uuid::nil() });
+    let (status, _) = send(&app, "POST", ENTRIES, unknown).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn a_build_that_cannot_be_planned_leaves_the_rest_alone() {
+async fn a_build_that_cannot_be_planned_is_refused_with_the_reason() {
     let (mut broken, broken_id) = plan("Broken");
     // The hull section's producer never got a plan.
     broken.linked_builds.get_mut().unwrap()[0].draft_planning = None;
     let (mut unplanned, unplanned_id) = plan("Unplanned");
     unplanned.build.as_mut().unwrap().draft_planning = None;
-    let app = list_of(
+    let (unreadable, unreadable_id) = plan(UNREADABLE);
+    let app = empty_list(
         vec![
             (broken, broken_id),
             (unplanned, unplanned_id),
-            plan(UNREADABLE),
-            plan("Good"),
+            (unreadable, unreadable_id),
         ],
-        |owner| stock(owner, &[(TRITANIUM, 1_100)]),
+        |_| RunwayFacts::default(),
+        Trades::default(),
     )
     .await;
 
-    let list = view(&app).await;
-
-    let problems: Vec<bool> = list["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["problem"].is_string())
-        .collect();
-    assert_eq!(problems, [true, true, true, false], "{list}");
-    // What storage said stays in the log.
-    let unreadable = list["entries"][2]["problem"].as_str().unwrap();
-    assert!(!unreadable.contains("bad edge row"), "{unreadable}");
-    assert_eq!(list["totals"]["incomplete"], true);
-    // The good Build still gets all the stock.
-    assert_eq!(item(&list, TRITANIUM)["fromStock"], 1_100);
-    assert_eq!(item(&list, TRITANIUM)["toBuy"], 0);
+    for (id, expected, reason) in [
+        (broken_id, StatusCode::BAD_REQUEST, "never saved"),
+        (unplanned_id, StatusCode::BAD_REQUEST, "no saved plan yet"),
+        (unreadable_id, StatusCode::SERVICE_UNAVAILABLE, ""),
+    ] {
+        let body = json!({ "kind": "build", "buildId": id });
+        let (status, error) = send(&app, "POST", ENTRIES, body).await;
+        assert_eq!(status, expected, "{error}");
+        let error = error.to_string();
+        assert!(error.contains(reason), "{error}");
+        // What storage said stays in the log.
+        assert!(!error.contains("bad edge row"), "{error}");
+    }
+    assert_eq!(view(&app).await["entries"], json!([]));
 }
 
 #[tokio::test]
-async fn invention_and_loose_items_keep_their_own_lines() {
+async fn invention_uses_stock_and_loose_items_come_on_top() {
     let app = list_of(Vec::new(), |owner| stock(owner, &[(PYERITE, 15)])).await;
-    let invention = json!({
-        "kind": "invention", "label": "Ishtar Blueprint", "attempts": 10,
-        "lines": [{ "typeId": PYERITE, "quantity": 2 }]
-    });
-    let (status, added) = send(&app, "POST", "/api/shopping-list/entries", invention).await;
-    assert_eq!(status, StatusCode::CREATED);
-    let entry = format!(
-        "/api/shopping-list/entries/{}",
-        added["entryId"].as_str().unwrap()
-    );
     let items = json!([
         { "typeId": PYERITE, "quantity": 3 },
         { "typeId": TRITANIUM, "quantity": 40 }
     ]);
-    let (status, _) = send(&app, "POST", "/api/shopping-list/items", items).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    change(&app, "POST", "/api/shopping-list/items", items).await;
+    let invention = json!({
+        "kind": "invention", "label": "Ishtar Blueprint", "attempts": 10,
+        "lines": [{ "typeId": PYERITE, "quantity": 2 }]
+    });
+    add(&app, invention.clone()).await;
+    add(&app, invention).await;
 
     let list = view(&app).await;
-    assert_eq!(item(&list, PYERITE)["needed"], 23);
-    assert_eq!(item(&list, PYERITE)["toBuy"], 8);
+    let amounts: Vec<_> = item(&list, PYERITE)["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["quantity"].as_u64().unwrap())
+        .collect();
+    assert_eq!(amounts, [3, 5, 20]);
     // Nothing for sale: no cost, rather than a cost of zero.
     assert_eq!(item(&list, PYERITE)["estimatedCost"], Value::Null);
     assert_eq!(list["totals"]["unpricedCount"], 1);
     assert_eq!(list["totals"]["estimatedCost"], "200.0000");
 
-    let (status, _) = send(&app, "PATCH", &entry, json!({ "quantity": 1 })).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let trit = format!("/api/shopping-list/items/{TRITANIUM}");
-    let (status, _) = send(&app, "PUT", &trit, json!({ "quantity": 0 })).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let list = view(&app).await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
-    assert_eq!(item(&list, PYERITE)["needed"], 5);
-
-    let (status, _) = send(&app, "DELETE", &entry, Value::Null).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = send(&app, "DELETE", &entry, Value::Null).await;
+    let entry = |index: usize| {
+        format!(
+            "{ENTRIES}/{}",
+            list["entries"][index]["id"].as_str().unwrap()
+        )
+    };
+    let pyerite = format!("{}/items/{PYERITE}", entry(1));
+    change(&app, "PUT", &pyerite, json!({ "quantity": 7 })).await;
+    let tritanium = format!("{}/items/{TRITANIUM}", entry(0));
+    change(&app, "PUT", &tritanium, json!({ "quantity": 0 })).await;
+    let (status, _) = send(&app, "PUT", &tritanium, json!({ "quantity": 1 })).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = send(&app, "DELETE", "/api/shopping-list", Value::Null).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    let changed = view(&app).await;
+    assert_eq!(changed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(item(&changed, PYERITE)["toBuy"], 30);
+
+    change(&app, "DELETE", &entry(1), Value::Null).await;
+    let (status, _) = send(&app, "DELETE", &entry(1), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    change(&app, "DELETE", "/api/shopping-list", Value::Null).await;
     assert_eq!(view(&app).await["entries"], json!([]));
 }
 
 #[tokio::test]
 async fn what_cannot_be_added_is_refused() {
     let app = list_of(Vec::new(), |_| RunwayFacts::default()).await;
-    let entries = "/api/shopping-list/entries";
+    let entries = ENTRIES;
     let items = "/api/shopping-list/items";
     let unknown_type = 77;
 
@@ -788,13 +857,16 @@ async fn what_cannot_be_added_is_refused() {
 }
 
 #[tokio::test]
-async fn the_builds_on_the_list_are_known_without_planning_them() {
+async fn the_builds_on_the_list_are_known_without_pricing_it() {
     let app = list_of(vec![plan("Rifter")], |_| RunwayFacts::default()).await;
     let builds = "/api/shopping-list/builds";
     let (status, listed) = send(&app, "GET", builds, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let entry = &view(&app).await["entries"][0];
-    assert_eq!(listed, json!({ "buildIds": [entry["buildId"]] }));
+    assert_eq!(
+        listed,
+        json!({ "builds": [{ "buildId": entry["buildId"], "quantity": 1 }] })
+    );
 
     let entry = format!(
         "/api/shopping-list/entries/{}",
@@ -802,11 +874,11 @@ async fn the_builds_on_the_list_are_known_without_planning_them() {
     );
     send(&app, "DELETE", &entry, Value::Null).await;
     let (_, listed) = send(&app, "GET", builds, Value::Null).await;
-    assert_eq!(listed, json!({ "buildIds": [] }));
+    assert_eq!(listed, json!({ "builds": [] }));
 }
 
 #[tokio::test]
-async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
+async fn purchases_and_buy_orders_are_shown_but_change_nothing() {
     let now = chrono::Utc::now();
     let hour = chrono::Duration::hours(1);
     let mut sell = own_buy(11);
@@ -839,14 +911,9 @@ async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
     let list = view(&app).await;
 
     let tritanium = item(&list, TRITANIUM);
-    let parts = ["needed", "fromStock", "bought", "onOrder", "toBuy"];
-    assert_eq!(
-        parts.map(|part| tritanium[part].as_u64().unwrap()),
-        [1_100, 100, 300, 200, 500]
-    );
-    // 500 at 5 ISK are for sale, and just enough now.
-    assert_eq!(tritanium["estimatedCost"], "2500.0000");
-    assert_eq!(tritanium["partialEstimate"], false);
+    assert_eq!(tritanium["quantity"], 1_000);
+    assert_eq!(tritanium["bought"], 0);
+    assert_eq!(tritanium["toBuy"], 1_000);
     assert_eq!(
         tritanium["orders"],
         json!([{
@@ -859,8 +926,6 @@ async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
     // One step above the 4.50 order that reaches Jita from Perimeter.
     assert_eq!(tritanium["suggestedBuyPrice"], "4.51");
     assert_eq!(tritanium["ownOrderLeads"], false);
-    // What the Build itself is short of doesn't change.
-    assert_eq!(list["entries"][0]["shortItems"], 1);
 
     let synced = &list["synced"];
     assert_eq!(synced["orders"], json!(now - hour * 2));
@@ -869,7 +934,7 @@ async fn purchases_and_buy_orders_are_taken_off_what_is_left_to_buy() {
 }
 
 #[tokio::test]
-async fn an_order_for_everything_leaves_nothing_to_buy_and_can_lead() {
+async fn an_own_order_can_lead_also_for_something_ticked_off() {
     let mut order = own_buy(10);
     order.order.price = "4.6".parse().unwrap();
     order.order.volume_remain = 5_000;
@@ -879,10 +944,11 @@ async fn an_order_for_everything_leaves_nothing_to_buy_and_can_lead() {
     };
     let app = list_with(vec![plan("Rifter")], |_| RunwayFacts::default(), trades).await;
 
+    let bought = json!({ "typeIds": [TRITANIUM], "bought": true });
+    change(&app, "PUT", "/api/shopping-list/bought", bought).await;
     let list = view(&app).await;
 
     let tritanium = item(&list, TRITANIUM);
-    assert_eq!(tritanium["onOrder"], 1_100);
     assert_eq!(tritanium["toBuy"], 0);
     assert_eq!(tritanium["orders"][0]["volumeRemain"], 5_000);
     assert_eq!(tritanium["ownOrderLeads"], true);
@@ -890,7 +956,7 @@ async fn an_order_for_everything_leaves_nothing_to_buy_and_can_lead() {
     assert_eq!(list["totals"]["itemsToBuy"], 0);
 
     // A whole region has no single place to compare prices at.
-    let settings = json!({ "market": { "regionId": 10_000_002 }, "includeEpics": true });
+    let settings = json!({ "market": { "regionId": 10_000_002 } });
     let (status, _) = send(&app, "PUT", "/api/shopping-list/settings", settings).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(item(&view(&app).await, TRITANIUM)["ownOrderLeads"], false);

@@ -1,5 +1,5 @@
-//! What has already been bought or ordered for the list, and the price that
-//! would put a new buy order first.
+//! What was bought or ordered since things were put on the list, shown next to
+//! them, and the price that would put a new buy order first.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -37,20 +37,11 @@ pub struct CharacterTradeSync {
 }
 
 impl ShoppingItem {
-    /// Whether `purchase` may be for this item: one from before anything
-    /// needed it was for something else.
+    /// Whether `purchase` may be for this item: one from before it was on the
+    /// list was for something else.
     #[must_use]
     pub fn counts(&self, purchase: &ShoppingPurchase) -> bool {
         purchase.type_id == self.type_id && purchase.transacted_at >= self.since
-    }
-
-    /// Takes what was bought, then what is on order, off what is missing.
-    /// Neither covers more than that, so the parts always add up to `needed`.
-    pub fn cover(&mut self, bought: u64, on_order: u64) {
-        let missing = self.needed.saturating_sub(self.from_stock);
-        self.bought = bought.min(missing);
-        self.on_order = on_order.min(missing - self.bought);
-        self.to_buy = missing - self.bought - self.on_order;
     }
 }
 

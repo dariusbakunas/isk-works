@@ -6,11 +6,11 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use iskworks_core::esi_scope::MARKET_ORDERS_SCOPE;
 use iskworks_core::fitting::FitId;
+use iskworks_core::order::OrderId;
 use iskworks_core::shopping_list::{
-    fixed_quantity, validated_line_quantity, validated_quantity, CharacterTradeSync,
-    NewShoppingEntry, ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingEntryLine,
-    ShoppingLine, ShoppingListRepository, ShoppingListSettings, ShoppingPurchase,
-    SHOPPING_BUILDS_MAX,
+    validated_line_quantity, validated_quantity, CharacterTradeSync, ShoppingAddition,
+    ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingEntryLine, ShoppingLine,
+    ShoppingListRepository, ShoppingListSettings, ShoppingOrigin, ShoppingPurchase,
 };
 use iskworks_core::{BuildId, CharacterSourceKind, MarketScope, Money, StoreError, WorkspaceId};
 use rust_decimal::Decimal;
@@ -29,9 +29,9 @@ impl PgShoppingListRepository {
     }
 }
 
-/// Whether entry `e` still counts: no Epic made from its Build since it was
-/// added, other than canceled ones. A completed Epic still replaces it.
-const COUNTED: &str = "NOT EXISTS (SELECT 1 FROM orders o \
+/// Whether an Epic was made from entry `e`'s Build since it was added, other
+/// than a canceled one.
+const BECAME_EPIC: &str = "EXISTS (SELECT 1 FROM orders o \
      WHERE o.source_build_id = e.build_id AND o.workspace_id = e.workspace_id \
        AND o.canceled_at IS NULL AND o.created_at > e.added_at)";
 
@@ -47,29 +47,86 @@ fn from_db(quantity: i64) -> Result<u64, StoreError> {
     u64::try_from(quantity).map_err(|_| StoreError::InvalidData)
 }
 
-fn line_arrays(lines: &[ShoppingLine]) -> Result<(Vec<i64>, Vec<i64>), StoreError> {
-    lines
-        .iter()
-        .map(|line| Ok((line.type_id, to_db(line.quantity)?)))
-        .collect()
-}
-
-async fn insert_lines(
+/// Adds the lines to an entry's own, each `(type, to buy, from stock)`.
+async fn add_lines(
     tx: &mut Transaction<'_, Postgres>,
     entry_id: Uuid,
-    lines: &[ShoppingLine],
+    lines: &[(i64, u64, u64)],
 ) -> Result<(), StoreError> {
-    let (type_ids, quantities) = line_arrays(lines)?;
-    sqlx::query(
-        "INSERT INTO shopping_list_lines (entry_id, type_id, quantity) \
-         SELECT $1, * FROM unnest($2::bigint[], $3::bigint[])",
+    let mut type_ids = Vec::with_capacity(lines.len());
+    let mut quantities = Vec::with_capacity(lines.len());
+    let mut from_stock = Vec::with_capacity(lines.len());
+    for &(type_id, quantity, stock) in lines {
+        type_ids.push(type_id);
+        quantities.push(to_db(quantity)?);
+        from_stock.push(to_db(stock)?);
+    }
+    let totals: Vec<i64> = sqlx::query_scalar(
+        "INSERT INTO shopping_list_lines AS l (entry_id, type_id, quantity, from_stock) \
+         SELECT $1, * FROM unnest($2::bigint[], $3::bigint[], $4::bigint[]) \
+         ON CONFLICT (entry_id, type_id) DO UPDATE \
+           SET quantity = l.quantity + excluded.quantity, \
+               from_stock = l.from_stock + excluded.from_stock \
+         RETURNING l.quantity",
     )
     .bind(entry_id)
     .bind(&type_ids)
     .bind(&quantities)
-    .execute(&mut **tx)
+    .bind(&from_stock)
+    .fetch_all(&mut **tx)
     .await
     .map_err(persistence)?;
+    for total in totals.into_iter().filter(|&total| total > 0) {
+        validated_line_quantity(from_db(total)?)?;
+    }
+    Ok(())
+}
+
+/// Refuses a Build that belongs to another plan, and an Epic whose Build is
+/// on the list already.
+async fn check_origin(
+    tx: &mut Transaction<'_, Postgres>,
+    workspace_id: WorkspaceId,
+    origin: ShoppingOrigin,
+) -> Result<(), StoreError> {
+    match origin {
+        ShoppingOrigin::Build(build_id) => {
+            let is_root: Option<bool> = sqlx::query_scalar(
+                "SELECT COALESCE(plan_root_build_id = id, false) FROM builds \
+                 WHERE workspace_id = $1 AND id = $2",
+            )
+            .bind(workspace_id.0)
+            .bind(build_id.0)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(persistence)?;
+            if !is_root.ok_or(StoreError::NotFound)? {
+                return Err(StoreError::Validation(
+                    "only a plan's own Build can be added, not one it produces from".to_string(),
+                ));
+            }
+        }
+        ShoppingOrigin::Epic(order_id) => {
+            let its_build: Option<String> = sqlx::query_scalar(&format!(
+                "SELECT e.label FROM shopping_list_entries e \
+                 JOIN orders epic ON epic.source_build_id = e.build_id \
+                   AND epic.workspace_id = e.workspace_id AND epic.created_at > e.added_at \
+                 WHERE e.workspace_id = $1 AND epic.id = $2 AND {BECAME_EPIC}"
+            ))
+            .bind(workspace_id.0)
+            .bind(order_id.0)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(persistence)?;
+            if let Some(label) = its_build {
+                return Err(StoreError::Validation(format!(
+                    "the Build this Epic was made from, {label}, is already on the list: \
+                     remove it there first"
+                )));
+            }
+        }
+        ShoppingOrigin::Fit(_) | ShoppingOrigin::Invention => {}
+    }
     Ok(())
 }
 
@@ -98,8 +155,18 @@ struct EntryRow {
     kind: String,
     build_id: Option<Uuid>,
     fit_id: Option<Uuid>,
+    order_id: Option<Uuid>,
     label: String,
     quantity: i64,
+    added_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct LineRow {
+    entry_id: Uuid,
+    type_id: i64,
+    quantity: i64,
+    bought: i64,
     added_at: DateTime<Utc>,
 }
 
@@ -119,24 +186,21 @@ impl ShoppingListRepository for PgShoppingListRepository {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<ShoppingListSettings, StoreError> {
-        let row: Option<(Option<i64>, Option<i64>, bool)> = sqlx::query_as(
-            "SELECT region_id, location_id, include_epics FROM shopping_lists \
-             WHERE workspace_id = $1",
+        let row: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT region_id, location_id FROM shopping_lists WHERE workspace_id = $1",
         )
         .bind(workspace_id.0)
         .fetch_optional(&self.pool)
         .await
         .map_err(persistence)?;
-        Ok(row.map_or_else(
-            ShoppingListSettings::default,
-            |(region_id, location_id, include_epics)| ShoppingListSettings {
-                market: region_id.map(|region_id| MarketScope {
+        Ok(ShoppingListSettings {
+            market: row.and_then(|(region_id, location_id)| {
+                region_id.map(|region_id| MarketScope {
                     region_id,
                     location_id,
-                }),
-                include_epics,
-            },
-        ))
+                })
+            }),
+        })
     }
 
     async fn save_shopping_settings(
@@ -145,16 +209,14 @@ impl ShoppingListRepository for PgShoppingListRepository {
         settings: ShoppingListSettings,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO shopping_lists (workspace_id, region_id, location_id, include_epics) \
-             VALUES ($1, $2, $3, $4) \
+            "INSERT INTO shopping_lists (workspace_id, region_id, location_id) \
+             VALUES ($1, $2, $3) \
              ON CONFLICT (workspace_id) DO UPDATE SET region_id = excluded.region_id, \
-               location_id = excluded.location_id, include_epics = excluded.include_epics, \
-               updated_at = now()",
+               location_id = excluded.location_id, updated_at = now()",
         )
         .bind(workspace_id.0)
         .bind(settings.market.map(|market| market.region_id))
         .bind(settings.market.and_then(|market| market.location_id))
-        .bind(settings.include_epics)
         .execute(&self.pool)
         .await
         .map_err(persistence)?;
@@ -167,34 +229,36 @@ impl ShoppingListRepository for PgShoppingListRepository {
     ) -> Result<Vec<ShoppingEntry>, StoreError> {
         // A Build goes by its current name; everything else by the label it
         // was added with.
-        let rows: Vec<EntryRow> = sqlx::query_as(&format!(
-            "SELECT e.id, e.kind, e.build_id, e.fit_id, \
+        let rows: Vec<EntryRow> = sqlx::query_as(
+            "SELECT e.id, e.kind, e.build_id, e.fit_id, e.order_id, \
                COALESCE(b.display_name, e.label) AS label, e.quantity, e.added_at \
              FROM shopping_list_entries e LEFT JOIN builds b ON b.id = e.build_id \
-             WHERE e.workspace_id = $1 AND {COUNTED} ORDER BY e.added_at, e.id"
-        ))
+             WHERE e.workspace_id = $1 ORDER BY e.added_at, e.id",
+        )
         .bind(workspace_id.0)
         .fetch_all(&self.pool)
         .await
         .map_err(persistence)?;
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let line_rows: Vec<(Uuid, i64, i64, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT l.entry_id, l.type_id, l.quantity, \
-               CASE WHEN e.kind = 'items' THEN l.added_at ELSE e.added_at END \
-             FROM shopping_list_lines l JOIN shopping_list_entries e ON e.id = l.entry_id \
-             WHERE l.entry_id = ANY($1) ORDER BY l.type_id",
+        let line_rows: Vec<LineRow> = sqlx::query_as(
+            "SELECT entry_id, type_id, quantity, bought, added_at FROM shopping_list_lines \
+             WHERE entry_id = ANY($1) ORDER BY type_id",
         )
         .bind(&ids)
         .fetch_all(&self.pool)
         .await
         .map_err(persistence)?;
         let mut lines: HashMap<Uuid, Vec<ShoppingEntryLine>> = HashMap::new();
-        for (entry_id, type_id, quantity, added_at) in line_rows {
-            lines.entry(entry_id).or_default().push(ShoppingEntryLine {
-                type_id,
-                quantity: from_db(quantity)?,
-                added_at,
-            });
+        for row in line_rows {
+            lines
+                .entry(row.entry_id)
+                .or_default()
+                .push(ShoppingEntryLine {
+                    type_id: row.type_id,
+                    quantity: from_db(row.quantity)?,
+                    bought: from_db(row.bought)?,
+                    added_at: row.added_at,
+                });
         }
         rows.into_iter()
             .map(|row| {
@@ -202,6 +266,7 @@ impl ShoppingListRepository for PgShoppingListRepository {
                     kind: ShoppingEntryKind::from_db(&row.kind).ok_or(StoreError::InvalidData)?,
                     build_id: row.build_id.map(BuildId),
                     fit_id: row.fit_id.map(FitId),
+                    order_id: row.order_id.map(OrderId),
                     label: row.label,
                     quantity: from_db(row.quantity)?,
                     added_at: row.added_at,
@@ -212,114 +277,93 @@ impl ShoppingListRepository for PgShoppingListRepository {
             .collect()
     }
 
-    async fn add_shopping_build(
+    async fn shopping_claims(
         &self,
         workspace_id: WorkspaceId,
-        build_id: BuildId,
-    ) -> Result<ShoppingEntryId, StoreError> {
-        let is_root: Option<bool> = sqlx::query_scalar(
-            "SELECT COALESCE(plan_root_build_id = id, false) FROM builds \
-             WHERE workspace_id = $1 AND id = $2",
-        )
-        .bind(workspace_id.0)
-        .bind(build_id.0)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(persistence)?;
-        if !is_root.ok_or(StoreError::NotFound)? {
-            return Err(StoreError::Validation(
-                "only a plan's own Build can be added, not one it produces from".to_string(),
-            ));
-        }
-        let others: i64 = sqlx::query_scalar(&format!(
-            "SELECT count(*) FROM shopping_list_entries e \
-             WHERE e.workspace_id = $1 AND e.kind = 'build' AND e.build_id <> $2 AND {COUNTED}"
+    ) -> Result<Vec<ShoppingLine>, StoreError> {
+        let rows: Vec<(i64, i64)> = sqlx::query_as(&format!(
+            "SELECT l.type_id, SUM(l.from_stock + l.bought)::bigint \
+             FROM shopping_list_lines l JOIN shopping_list_entries e ON e.id = l.entry_id \
+             WHERE e.workspace_id = $1 AND e.kind IN ('build', 'invention', 'fit') \
+               AND NOT {BECAME_EPIC} \
+             GROUP BY l.type_id ORDER BY l.type_id"
         ))
         .bind(workspace_id.0)
-        .bind(build_id.0)
-        .fetch_one(&self.pool)
+        .fetch_all(&self.pool)
         .await
         .map_err(persistence)?;
-        if from_db(others)? >= SHOPPING_BUILDS_MAX as u64 {
-            return Err(StoreError::Validation(format!(
-                "a shopping list holds at most {SHOPPING_BUILDS_MAX} Builds"
-            )));
-        }
-        sqlx::query_scalar(
-            "INSERT INTO shopping_list_entries (id, workspace_id, kind, build_id, label) \
-             SELECT $1, workspace_id, 'build', id, left(display_name, 200) \
-             FROM builds WHERE workspace_id = $2 AND id = $3 \
-             ON CONFLICT (workspace_id, build_id) WHERE build_id IS NOT NULL \
-               DO UPDATE SET added_at = excluded.added_at, label = excluded.label \
-             RETURNING id",
-        )
-        .bind(Uuid::new_v4())
-        .bind(workspace_id.0)
-        .bind(build_id.0)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(persistence)?
-        .map(ShoppingEntryId)
-        .ok_or(StoreError::NotFound)
+        rows.into_iter()
+            .map(|(type_id, quantity)| {
+                Ok(ShoppingLine {
+                    type_id,
+                    quantity: from_db(quantity)?,
+                })
+            })
+            .collect()
     }
 
-    async fn add_shopping_fit(
+    async fn add_shopping_entry(
         &self,
         workspace_id: WorkspaceId,
-        fit_id: FitId,
-        entry: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError> {
+        addition: ShoppingAddition,
+    ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin().await.map_err(persistence)?;
-        let row: Option<(Uuid, i64)> = sqlx::query_as(
-            "INSERT INTO shopping_list_entries AS e \
-               (id, workspace_id, kind, fit_id, label, quantity) \
-             SELECT $1, workspace_id, 'fit', id, $4, $5 \
-             FROM fits WHERE workspace_id = $2 AND id = $3 \
-             ON CONFLICT (workspace_id, fit_id) WHERE fit_id IS NOT NULL \
-               DO UPDATE SET label = excluded.label, quantity = e.quantity + excluded.quantity \
-             RETURNING e.id, e.quantity",
-        )
-        .bind(Uuid::new_v4())
-        .bind(workspace_id.0)
-        .bind(fit_id.0)
-        .bind(&entry.label)
-        .bind(to_db(entry.quantity)?)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(persistence)?;
-        let (id, quantity) = row.ok_or(StoreError::NotFound)?;
-        validated_quantity(from_db(quantity)?)?;
-        sqlx::query("DELETE FROM shopping_list_lines WHERE entry_id = $1")
+        check_origin(&mut tx, workspace_id, addition.origin).await?;
+        // A Build added again counts from now: an Epic made from it before
+        // has nothing to do with the new one.
+        let (kind, id, from, again) = match addition.origin {
+            ShoppingOrigin::Build(id) => (
+                "build",
+                Some(id.0),
+                "builds",
+                "quantity = e.quantity + excluded.quantity, added_at = excluded.added_at",
+            ),
+            ShoppingOrigin::Fit(id) => (
+                "fit",
+                Some(id.0),
+                "fits",
+                "quantity = e.quantity + excluded.quantity",
+            ),
+            ShoppingOrigin::Epic(id) => ("epic", Some(id.0), "orders", "quantity = 1"),
+            ShoppingOrigin::Invention => ("invention", None, "", ""),
+        };
+        let query = match id {
+            Some(_) => {
+                let column = if kind == "epic" { "order" } else { kind };
+                format!(
+                    "INSERT INTO shopping_list_entries AS e \
+                       (id, workspace_id, kind, label, quantity, {column}_id) \
+                     SELECT $1, workspace_id, '{kind}', $3, $4, id \
+                     FROM {from} WHERE workspace_id = $2 AND id = $5 \
+                     ON CONFLICT (workspace_id, {column}_id) WHERE {column}_id IS NOT NULL \
+                       DO UPDATE SET label = excluded.label, {again} \
+                     RETURNING e.id, e.quantity"
+                )
+            }
+            None => format!(
+                "INSERT INTO shopping_list_entries AS e (id, workspace_id, kind, label, quantity) \
+                 SELECT $1, $2, '{kind}', $3, $4 WHERE $5::uuid IS NULL \
+                 RETURNING e.id, e.quantity"
+            ),
+        };
+        let row: Option<(Uuid, i64)> = sqlx::query_as(&query)
+            .bind(Uuid::new_v4())
+            .bind(workspace_id.0)
+            .bind(&addition.label)
+            .bind(to_db(addition.quantity)?)
             .bind(id)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(persistence)?;
-        insert_lines(&mut tx, id, &entry.lines).await?;
-        tx.commit().await.map_err(persistence)?;
-        Ok(ShoppingEntryId(id))
-    }
-
-    async fn add_shopping_invention(
-        &self,
-        workspace_id: WorkspaceId,
-        entry: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError> {
-        let id = Uuid::new_v4();
-        let mut tx = self.pool.begin().await.map_err(persistence)?;
-        sqlx::query(
-            "INSERT INTO shopping_list_entries (id, workspace_id, kind, label, quantity) \
-             VALUES ($1, $2, 'invention', $3, $4)",
-        )
-        .bind(id)
-        .bind(workspace_id.0)
-        .bind(&entry.label)
-        .bind(to_db(entry.quantity)?)
-        .execute(&mut *tx)
-        .await
-        .map_err(persistence)?;
-        insert_lines(&mut tx, id, &entry.lines).await?;
-        tx.commit().await.map_err(persistence)?;
-        Ok(ShoppingEntryId(id))
+        let (entry_id, quantity) = row.ok_or(StoreError::NotFound)?;
+        validated_quantity(from_db(quantity)?)?;
+        let lines: Vec<_> = addition
+            .lines
+            .iter()
+            .map(|line| (line.type_id, line.quantity, line.from_stock))
+            .collect();
+        add_lines(&mut tx, entry_id, &lines).await?;
+        tx.commit().await.map_err(persistence)
     }
 
     async fn add_shopping_items(
@@ -327,92 +371,81 @@ impl ShoppingListRepository for PgShoppingListRepository {
         workspace_id: WorkspaceId,
         lines: Vec<ShoppingLine>,
     ) -> Result<(), StoreError> {
-        let (type_ids, quantities) = line_arrays(&lines)?;
         let mut tx = self.pool.begin().await.map_err(persistence)?;
         let entry_id = items_entry(&mut tx, workspace_id).await?;
-        let totals: Vec<i64> = sqlx::query_scalar(
-            "INSERT INTO shopping_list_lines AS l (entry_id, type_id, quantity) \
-             SELECT $1, * FROM unnest($2::bigint[], $3::bigint[]) \
-             ON CONFLICT (entry_id, type_id) \
-               DO UPDATE SET quantity = l.quantity + excluded.quantity \
-             RETURNING l.quantity",
-        )
-        .bind(entry_id)
-        .bind(&type_ids)
-        .bind(&quantities)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(persistence)?;
-        for total in totals {
-            validated_line_quantity(from_db(total)?)?;
-        }
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| (line.type_id, line.quantity, 0))
+            .collect();
+        add_lines(&mut tx, entry_id, &lines).await?;
         tx.commit().await.map_err(persistence)
     }
 
-    async fn set_shopping_item(
+    async fn set_shopping_line(
         &self,
         workspace_id: WorkspaceId,
+        id: ShoppingEntryId,
         type_id: i64,
         quantity: u64,
     ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin().await.map_err(persistence)?;
-        let entry_id = items_entry(&mut tx, workspace_id).await?;
-        if quantity > 0 {
+        // A line that stock covers part of stays, to remember that.
+        let removed = sqlx::query(
+            "DELETE FROM shopping_list_lines l USING shopping_list_entries e \
+             WHERE e.id = l.entry_id AND e.workspace_id = $1 AND e.id = $2 AND l.type_id = $3 \
+               AND $4::bigint = 0 AND l.from_stock = 0",
+        )
+        .bind(workspace_id.0)
+        .bind(id.0)
+        .bind(type_id)
+        .bind(to_db(quantity)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(persistence)?;
+        if removed.rows_affected() > 0 {
             sqlx::query(
-                "INSERT INTO shopping_list_lines (entry_id, type_id, quantity) \
-                 VALUES ($1, $2, $3) \
-                 ON CONFLICT (entry_id, type_id) DO UPDATE SET quantity = excluded.quantity",
+                "DELETE FROM shopping_list_entries e WHERE e.id = $1 AND NOT EXISTS \
+                   (SELECT 1 FROM shopping_list_lines l WHERE l.entry_id = e.id)",
             )
-            .bind(entry_id)
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(persistence)?;
+        } else {
+            let updated = sqlx::query(
+                "UPDATE shopping_list_lines l SET quantity = $4, bought = LEAST(l.bought, $4) \
+                 FROM shopping_list_entries e \
+                 WHERE e.id = l.entry_id AND e.workspace_id = $1 AND e.id = $2 \
+                   AND l.type_id = $3",
+            )
+            .bind(workspace_id.0)
+            .bind(id.0)
             .bind(type_id)
             .bind(to_db(quantity)?)
             .execute(&mut *tx)
             .await
             .map_err(persistence)?;
-        } else {
-            sqlx::query("DELETE FROM shopping_list_lines WHERE entry_id = $1 AND type_id = $2")
-                .bind(entry_id)
-                .bind(type_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(persistence)?;
-            sqlx::query(
-                "DELETE FROM shopping_list_entries e WHERE e.id = $1 AND NOT EXISTS \
-                   (SELECT 1 FROM shopping_list_lines l WHERE l.entry_id = e.id)",
-            )
-            .bind(entry_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(persistence)?;
+            if updated.rows_affected() == 0 {
+                return Err(StoreError::NotFound);
+            }
         }
         tx.commit().await.map_err(persistence)
     }
 
-    async fn set_shopping_quantity(
+    async fn set_shopping_bought(
         &self,
         workspace_id: WorkspaceId,
-        id: ShoppingEntryId,
-        quantity: u64,
+        type_ids: &[i64],
+        bought: bool,
     ) -> Result<(), StoreError> {
-        let kind: Option<String> = sqlx::query_scalar(
-            "SELECT kind FROM shopping_list_entries WHERE workspace_id = $1 AND id = $2",
-        )
-        .bind(workspace_id.0)
-        .bind(id.0)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(persistence)?;
-        let kind = ShoppingEntryKind::from_db(&kind.ok_or(StoreError::NotFound)?)
-            .ok_or(StoreError::InvalidData)?;
-        if !kind.has_quantity() {
-            return Err(fixed_quantity());
-        }
         sqlx::query(
-            "UPDATE shopping_list_entries SET quantity = $3 WHERE workspace_id = $1 AND id = $2",
+            "UPDATE shopping_list_lines l SET bought = CASE WHEN $3 THEN l.quantity ELSE 0 END \
+             FROM shopping_list_entries e \
+             WHERE e.id = l.entry_id AND e.workspace_id = $1 AND l.type_id = ANY($2)",
         )
         .bind(workspace_id.0)
-        .bind(id.0)
-        .bind(to_db(quantity)?)
+        .bind(type_ids)
+        .bind(bought)
         .execute(&self.pool)
         .await
         .map_err(persistence)?;

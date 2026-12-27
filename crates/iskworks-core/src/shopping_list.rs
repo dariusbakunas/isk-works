@@ -1,11 +1,10 @@
-//! The shopping list: what is left to buy across everything the workspace
-//! plans to make.
+//! The shopping list: a cart of what is left to buy.
 //!
-//! Entries are Builds (projected live), invention attempts, fits and loose
-//! items. One [`PlanningInventory`] pool is drawn down by open Epics first
-//! and then by each entry in the order it was added, so no unit of stock is
-//! counted for two of them. The caller projects the Builds, which needs
-//! repositories; everything here is pure apart from the storage port.
+//! What a Build, Epic, fit or invention is missing is worked out once, when
+//! it is added, and stays as it is until the user changes it. Each entry
+//! remembers the stock it counted on, so the next one added can't count on
+//! the same units ([`shopping_pool`]). The caller projects the Builds, which
+//! needs repositories; everything here is pure apart from the storage port.
 
 use std::collections::BTreeMap;
 
@@ -39,8 +38,6 @@ pub const SHOPPING_LABEL_MAX: usize = 200;
 pub const SHOPPING_LINE_MAX: u64 = 1_000_000_000_000;
 /// Most attempts or ships on one entry.
 pub const SHOPPING_QUANTITY_MAX: u64 = 100_000;
-/// Most Builds on the list: each one is projected on every read.
-pub const SHOPPING_BUILDS_MAX: usize = 50;
 /// Most types in one write.
 pub const SHOPPING_LINES_MAX: usize = 1000;
 
@@ -54,6 +51,7 @@ pub enum ShoppingEntryKind {
     Build,
     Invention,
     Fit,
+    Epic,
     /// Loose items; a workspace has at most one such entry.
     Items,
 }
@@ -65,39 +63,50 @@ impl ShoppingEntryKind {
             Self::Build => "build",
             Self::Invention => "invention",
             Self::Fit => "fit",
+            Self::Epic => "epic",
             Self::Items => "items",
         }
     }
 
-    /// Whether the user sets how many: a Build's runs are its own, and
-    /// loose items have a quantity each.
-    #[must_use]
-    pub fn has_quantity(self) -> bool {
-        matches!(self, Self::Invention | Self::Fit)
-    }
-
     #[must_use]
     pub fn from_db(value: &str) -> Option<Self> {
-        [Self::Build, Self::Invention, Self::Fit, Self::Items]
-            .into_iter()
-            .find(|kind| kind.as_str() == value)
+        [
+            Self::Build,
+            Self::Invention,
+            Self::Fit,
+            Self::Epic,
+            Self::Items,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == value)
     }
 }
 
-/// How many of a type one unit of an entry needs.
+/// How many of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingLine {
     pub type_id: i64,
     pub quantity: u64,
 }
 
+/// What an entry being added needs of a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingLine {
+    pub type_id: i64,
+    /// Units to buy; 0 when stock covers the need.
+    pub quantity: u64,
+    /// Units of stock it counts on.
+    pub from_stock: u64,
+}
+
 /// A line of an entry on the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingEntryLine {
     pub type_id: i64,
+    /// Units to buy, bought ones included; 0 when stock covered the need.
     pub quantity: u64,
-    /// When the need appeared: each loose item has its own time, any other
-    /// entry's lines share the entry's.
+    /// Units the user marked as bought, at most `quantity`.
+    pub bought: u64,
     pub added_at: DateTime<Utc>,
 }
 
@@ -105,40 +114,50 @@ pub struct ShoppingEntryLine {
 pub struct ShoppingEntry {
     pub id: ShoppingEntryId,
     pub kind: ShoppingEntryKind,
-    /// Set for a Build entry only.
+    /// `None` for a Build entry whose Build was deleted; its lines stay. The
+    /// same goes for `fit_id` and `order_id`.
     pub build_id: Option<BuildId>,
-    /// `None` for a fit entry whose fit was deleted; its lines stay.
     pub fit_id: Option<FitId>,
+    pub order_id: Option<OrderId>,
     pub label: String,
-    /// Attempts or ships; 1 for Builds and items.
+    /// Times the Build was added, attempts or ships; 1 for Epics and items.
     pub quantity: u64,
     pub added_at: DateTime<Utc>,
-    /// Per unit of `quantity`; empty for a Build, which is projected.
     pub lines: Vec<ShoppingEntryLine>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShoppingListSettings {
     /// `None` for the workspace's default market.
     pub market: Option<MarketScope>,
-    pub include_epics: bool,
 }
 
-impl Default for ShoppingListSettings {
-    fn default() -> Self {
-        Self {
-            market: None,
-            include_epics: true,
-        }
-    }
-}
-
-/// An invention or fit to put on the list.
+/// An invention or fit to put on the list, before stock is taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewShoppingEntry {
     pub label: String,
     pub quantity: u64,
+    /// Per unit of `quantity`.
     pub lines: Vec<ShoppingLine>,
+}
+
+/// What an entry is for. Adding the same Build, fit or Epic again adds to
+/// its entry; invention always gets a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShoppingOrigin {
+    Build(BuildId),
+    Fit(FitId),
+    Epic(OrderId),
+    Invention,
+}
+
+/// An entry with its quantities worked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShoppingAddition {
+    pub origin: ShoppingOrigin,
+    pub label: String,
+    pub quantity: u64,
+    pub lines: Vec<MissingLine>,
 }
 
 impl NewShoppingEntry {
@@ -200,12 +219,6 @@ pub fn validated_lines(lines: Vec<ShoppingLine>) -> Result<Vec<ShoppingLine>, St
         .collect())
 }
 
-/// The error for setting the quantity of an entry that has none.
-#[must_use]
-pub fn fixed_quantity() -> StoreError {
-    StoreError::Validation("this entry's quantity can't be changed".to_string())
-}
-
 /// Every method is scoped to the workspace: another workspace's entry,
 /// Build or fit is `NotFound`.
 #[async_trait]
@@ -222,40 +235,31 @@ pub trait ShoppingListRepository: Send + Sync {
         settings: ShoppingListSettings,
     ) -> Result<(), StoreError>;
 
-    /// The entries that count, oldest first, then by id. A Build that a
-    /// non-canceled Epic was created from after it was added is left out:
-    /// the Epic's own demand has replaced it.
+    /// Oldest first, then by id.
     async fn shopping_entries(
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<Vec<ShoppingEntry>, StoreError>;
 
-    /// Puts a root Build on the list. One already there is added anew: it
-    /// counts from now, also when an Epic had replaced it.
-    /// `Validation` for a Build inside another plan, or past
-    /// [`SHOPPING_BUILDS_MAX`].
-    async fn add_shopping_build(
+    /// The stock that Builds, fits and invention on the list count on, by
+    /// type: what they took from stock and what was bought for them. Left
+    /// out are loose items, which are for stock, and Epics, along with a
+    /// Build that became an Epic after it was added: an Epic's claim on
+    /// stock is known without the list.
+    async fn shopping_claims(
         &self,
         workspace_id: WorkspaceId,
-        build_id: BuildId,
-    ) -> Result<ShoppingEntryId, StoreError>;
+    ) -> Result<Vec<ShoppingLine>, StoreError>;
 
-    /// Adds a fit. One already there takes the new label and lines, and
-    /// its quantity grows by the new one. `Validation` when that passes
-    /// [`SHOPPING_QUANTITY_MAX`].
-    async fn add_shopping_fit(
+    /// Adds to the entry for the same Build, fit or Epic, or makes one.
+    /// `Validation` when a total passes its limit, for a Build inside
+    /// another plan, and for an Epic whose Build is on the list since before
+    /// the Epic was made: that would list the same materials twice.
+    async fn add_shopping_entry(
         &self,
         workspace_id: WorkspaceId,
-        fit_id: FitId,
-        entry: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError>;
-
-    /// Always a new entry.
-    async fn add_shopping_invention(
-        &self,
-        workspace_id: WorkspaceId,
-        entry: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, StoreError>;
+        addition: ShoppingAddition,
+    ) -> Result<(), StoreError>;
 
     /// Adds to the loose items' quantities. `Validation` when one passes
     /// [`SHOPPING_LINE_MAX`].
@@ -265,20 +269,22 @@ pub trait ShoppingListRepository: Send + Sync {
         lines: Vec<ShoppingLine>,
     ) -> Result<(), StoreError>;
 
-    /// Sets one loose item's quantity; 0 removes it.
-    async fn set_shopping_item(
+    /// Sets how many of a type to buy for an entry. 0 takes it off, and the
+    /// entry too when that was all it had.
+    async fn set_shopping_line(
         &self,
         workspace_id: WorkspaceId,
+        id: ShoppingEntryId,
         type_id: i64,
         quantity: u64,
     ) -> Result<(), StoreError>;
 
-    /// `Validation` for a Build or the loose items.
-    async fn set_shopping_quantity(
+    /// Marks every unit of the types on the list now as bought, or none.
+    async fn set_shopping_bought(
         &self,
         workspace_id: WorkspaceId,
-        id: ShoppingEntryId,
-        quantity: u64,
+        type_ids: &[i64],
+        bought: bool,
     ) -> Result<(), StoreError>;
 
     async fn remove_shopping_entry(
@@ -306,194 +312,172 @@ pub trait ShoppingListRepository: Send + Sync {
     ) -> Result<Vec<CharacterTradeSync>, StoreError>;
 }
 
-/// What one Epic or entry needs of a type, and the stock it was given.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShoppingDemand {
-    pub type_id: i64,
-    pub needed: u64,
-    pub from_stock: u64,
-    /// Meant to be produced, but no Build exists for it yet.
-    pub no_build_yet: bool,
-    /// When this need appeared.
-    pub since: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShoppingSourceId {
-    Epic(OrderId),
-    Entry(ShoppingEntryId),
-}
-
-/// One Epic or entry with its demand, at most one per type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShoppingSource {
-    pub id: ShoppingSourceId,
-    pub label: String,
-    pub demands: Vec<ShoppingDemand>,
-}
-
-impl ShoppingSource {
-    /// Types its own demand exceeds the stock it was given.
-    #[must_use]
-    pub fn short_items(&self) -> usize {
-        self.demands
-            .iter()
-            .filter(|demand| demand.needed > demand.from_stock)
-            .count()
-    }
-}
-
-/// The owner's stock that no Epic has reserved.
+/// The owner's stock nothing has a claim on yet: without reservations, the
+/// free stock open Epics get, and what the list counts on (`claims`). `adding`
+/// is the Epic being added, whose own share stays in.
 #[must_use]
-pub fn shopping_pool(facts: &RunwayFacts, owner_id: OwnerId) -> PlanningInventory {
-    PlanningInventory::seed_free(
+pub fn shopping_pool(
+    facts: &RunwayFacts,
+    owner_id: OwnerId,
+    claims: &[ShoppingLine],
+    adding: Option<OrderId>,
+) -> PlanningInventory {
+    let mut pool = PlanningInventory::seed_free(
         facts
             .pools
             .iter()
             .filter(|pool| pool.owner_id == owner_id)
             .map(|pool| (pool.type_id, pool.on_hand, pool.active_reserved)),
-    )
+    );
+    for demand in runway_epic_demands(facts) {
+        let owned = facts
+            .epics
+            .iter()
+            .any(|epic| epic.order_id == demand.order_id && epic.owner_id == owner_id);
+        if owned && adding != Some(demand.order_id) {
+            pool.take(demand.type_id, demand.free_claimed);
+        }
+    }
+    for claim in claims {
+        pool.take(claim.type_id, claim.quantity);
+    }
+    pool
 }
 
-/// The owner's open Epics, oldest first, drawing what they claim from
-/// `pool`. Run it even when Epics are hidden: they still get stock first.
+/// `quantity` times the `lines`, met from `pool`.
 #[must_use]
-pub fn epic_sources(
-    facts: &RunwayFacts,
-    owner_id: OwnerId,
+pub fn missing_lines(
+    lines: &[ShoppingLine],
+    quantity: u64,
     pool: &mut PlanningInventory,
-) -> Vec<ShoppingSource> {
-    let demands = runway_epic_demands(facts);
-    let mut epics: Vec<_> = facts
-        .epics
-        .iter()
-        .filter(|epic| epic.owner_id == owner_id)
-        .collect();
-    epics.sort_by_key(|epic| (epic.created_at, epic.order_id.0));
-    epics
-        .into_iter()
-        .filter_map(|epic| {
-            let demands: Vec<_> = demands
-                .iter()
-                .filter(|demand| demand.order_id == epic.order_id)
-                .map(|demand| {
-                    pool.take(demand.type_id, demand.free_claimed);
-                    ShoppingDemand {
-                        type_id: demand.type_id,
-                        needed: demand.outstanding,
-                        from_stock: demand.outstanding - demand.short,
-                        no_build_yet: false,
-                        since: epic.created_at,
-                    }
-                })
-                .collect();
-            (!demands.is_empty()).then(|| ShoppingSource {
-                id: ShoppingSourceId::Epic(epic.order_id),
-                label: epic.display_name.clone(),
-                demands,
-            })
-        })
-        .collect()
-}
-
-/// An entry's lines times its quantity, met from `pool`.
-#[must_use]
-pub fn line_demands(entry: &ShoppingEntry, pool: &mut PlanningInventory) -> Vec<ShoppingDemand> {
-    entry
-        .lines
+) -> Vec<MissingLine> {
+    lines
         .iter()
         .map(|line| {
-            let needed = line.quantity.saturating_mul(entry.quantity);
-            ShoppingDemand {
+            let needed = line.quantity.saturating_mul(quantity);
+            let from_stock = pool.take(line.type_id, needed);
+            MissingLine {
                 type_id: line.type_id,
-                needed,
-                from_stock: pool.take(line.type_id, needed),
-                no_build_yet: false,
-                since: line.added_at,
+                quantity: needed - from_stock,
+                from_stock,
             }
         })
         .collect()
 }
 
-/// The leaf demand of a projected Build added at `since`, one per type.
+/// What a projected Build is missing, and all the stock the projection used:
+/// `before` and `after` are the pool around it. That includes components in
+/// stock that it would otherwise have to make.
 #[must_use]
-pub fn build_demands(sources: &[MaterialSource], since: DateTime<Utc>) -> Vec<ShoppingDemand> {
-    let mut by_type: BTreeMap<i64, ShoppingDemand> = BTreeMap::new();
+pub fn build_missing(
+    sources: &[MaterialSource],
+    before: &PlanningInventory,
+    after: &PlanningInventory,
+) -> Vec<MissingLine> {
+    let mut by_type: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
     for source in sources {
-        let demand = by_type.entry(source.type_id).or_insert(ShoppingDemand {
-            type_id: source.type_id,
-            needed: 0,
-            from_stock: 0,
-            no_build_yet: false,
-            since,
-        });
-        demand.needed = demand.needed.saturating_add(source.required_quantity);
-        demand.from_stock = demand.from_stock.saturating_add(source.allocated_quantity);
-        demand.no_build_yet |= source.provisional;
+        let missing = source
+            .required_quantity
+            .saturating_sub(source.allocated_quantity);
+        let line = by_type.entry(source.type_id).or_default();
+        line.0 = line.0.saturating_add(missing);
     }
-    by_type.into_values().collect()
+    for (type_id, used) in before.used_by(after) {
+        by_type.entry(type_id).or_default().1 = used;
+    }
+    by_type
+        .into_iter()
+        .filter(|(_, (quantity, from_stock))| quantity + from_stock > 0)
+        .map(|(type_id, (quantity, from_stock))| MissingLine {
+            type_id,
+            quantity,
+            from_stock,
+        })
+        .collect()
 }
 
-/// What one source needs of an item.
+/// What an open Epic is missing that isn't `listed` for it yet. There is only
+/// one of an Epic, so adding it again adds just what is new.
+#[must_use]
+pub fn epic_missing(
+    facts: &RunwayFacts,
+    order_id: OrderId,
+    listed: &[ShoppingEntryLine],
+    pool: &mut PlanningInventory,
+) -> Vec<MissingLine> {
+    runway_epic_demands(facts)
+        .into_iter()
+        .filter(|demand| demand.order_id == order_id)
+        .filter_map(|demand| {
+            let needed = demand.free_claimed + demand.short;
+            let from_stock = pool.take(demand.type_id, needed);
+            let listed: u64 = listed
+                .iter()
+                .filter(|line| line.type_id == demand.type_id)
+                .map(|line| line.quantity)
+                .sum();
+            let quantity = (needed - from_stock).saturating_sub(listed);
+            // The Epic's claim on stock is known without the list.
+            (quantity > 0).then_some(MissingLine {
+                type_id: demand.type_id,
+                quantity,
+                from_stock: 0,
+            })
+        })
+        .collect()
+}
+
+/// How many of an item one entry added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingItemSource {
-    pub id: ShoppingSourceId,
+    pub entry_id: ShoppingEntryId,
     pub label: String,
-    pub needed: u64,
-    pub from_stock: u64,
-    pub no_build_yet: bool,
+    pub quantity: u64,
 }
 
-/// One type across every source:
-/// `needed = from_stock + bought + on_order + to_buy`.
+/// One type across every entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShoppingItem {
     pub type_id: i64,
-    pub needed: u64,
-    pub from_stock: u64,
-    /// Bought but not in Inventory yet; 0 until [`ShoppingItem::cover`].
+    /// Bought ones included.
+    pub quantity: u64,
     pub bought: u64,
-    /// In open buy orders; 0 until [`ShoppingItem::cover`].
-    pub on_order: u64,
-    pub to_buy: u64,
-    /// When the first source needed it.
+    /// When it was first added.
     pub since: DateTime<Utc>,
     pub sources: Vec<ShoppingItemSource>,
 }
 
-/// Adds the sources up by type, in type order.
+impl ShoppingItem {
+    #[must_use]
+    pub fn to_buy(&self) -> u64 {
+        self.quantity.saturating_sub(self.bought)
+    }
+}
+
+/// Adds the entries up by type, in type order.
 #[must_use]
-pub fn shopping_items(sources: &[ShoppingSource]) -> Vec<ShoppingItem> {
+pub fn shopping_items(entries: &[ShoppingEntry]) -> Vec<ShoppingItem> {
     let mut by_type: BTreeMap<i64, ShoppingItem> = BTreeMap::new();
-    for source in sources {
-        for demand in &source.demands {
-            let item = by_type.entry(demand.type_id).or_insert(ShoppingItem {
-                type_id: demand.type_id,
-                needed: 0,
-                from_stock: 0,
+    for entry in entries {
+        for line in entry.lines.iter().filter(|line| line.quantity > 0) {
+            let item = by_type.entry(line.type_id).or_insert(ShoppingItem {
+                type_id: line.type_id,
+                quantity: 0,
                 bought: 0,
-                on_order: 0,
-                to_buy: 0,
-                since: demand.since,
+                since: line.added_at,
                 sources: Vec::new(),
             });
-            item.needed = item.needed.saturating_add(demand.needed);
-            item.from_stock = item.from_stock.saturating_add(demand.from_stock);
-            item.since = item.since.min(demand.since);
+            item.quantity = item.quantity.saturating_add(line.quantity);
+            item.bought = item.bought.saturating_add(line.bought);
+            item.since = item.since.min(line.added_at);
             item.sources.push(ShoppingItemSource {
-                id: source.id,
-                label: source.label.clone(),
-                needed: demand.needed,
-                from_stock: demand.from_stock,
-                no_build_yet: demand.no_build_yet,
+                entry_id: entry.id,
+                label: entry.label.clone(),
+                quantity: line.quantity,
             });
         }
     }
-    let mut items: Vec<_> = by_type.into_values().collect();
-    for item in &mut items {
-        item.cover(0, 0);
-    }
-    items
+    by_type.into_values().collect()
 }
 
 /// What buying from the sell orders on the market costs.

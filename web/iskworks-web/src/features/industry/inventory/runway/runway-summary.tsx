@@ -2,6 +2,8 @@ import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { Link } from "react-router";
 
 import type { RunwayEpicReadiness, RunwayKpis } from "../../../../api/inventory-analytics";
+import { addShoppingEpic } from "../../../../api/shopping-list";
+import { AddToShoppingList } from "../../../../components/shopping-list/add-to-shopping-list";
 import { formatIskAbbreviated, formatIskSummary } from "../../../../components/money";
 import { ProgressBar } from "../../../../components/primitives";
 import { Private } from "../../../../observability/private";
@@ -91,6 +93,12 @@ export function EpicReadinessStrip({
               >
                 {epic.blocked ? `−${formatIskAbbreviated(epic.shortValue)} short` : "inputs covered"}
               </div>
+              {epic.blocked ? (
+                <AddToShoppingList
+                  add={() => addShoppingEpic(epic.orderId)}
+                  className="inline-flex items-center text-xs text-primary hover:underline"
+                />
+              ) : null}
             </div>
           );
         })}

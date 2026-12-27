@@ -1,6 +1,5 @@
-import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, RefreshCw, Truck, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, RefreshCw, Truck, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router";
 
 import { beginAuthorization } from "../../api/esi";
 import type { MarketScope } from "../../api/industry";
@@ -9,9 +8,9 @@ import {
   addShoppingItems,
   clearShoppingList,
   removeShoppingEntry,
-  saveShoppingSettings,
-  setShoppingEntryQuantity,
-  setShoppingItem,
+  saveShoppingMarket,
+  setShoppingBought,
+  setShoppingLine,
   type ShoppingItem,
   type ShoppingList,
 } from "../../api/shopping-list";
@@ -28,7 +27,7 @@ import {
 } from "../../components/shipping/shipping-state";
 import { normalizeShoppingListState, type ShoppingListWindowState } from "../../components/shopping-list/shopping-list-state";
 import { useToolWindows, type ToolWindowRenderProps } from "../../components/tool-windows/tool-windows-context";
-import { CharacterName, Private } from "../../observability/private";
+import { CharacterName } from "../../observability/private";
 import { useNow } from "../jobs/use-jobs";
 import { ago } from "../market-orders/market-orders-format";
 import { count, focusRing } from "./shopping-list-format";
@@ -85,7 +84,7 @@ function CopyMultibuy({ items, className }: { items: ShoppingItem[]; className: 
 }
 
 function Totals({ list }: { list: ShoppingList }) {
-  const { itemsToBuy, estimatedCost, volumeM3, unpricedCount, incomplete } = list.totals;
+  const { itemsToBuy, estimatedCost, volumeM3, unpricedCount } = list.totals;
   const badge = "border border-warning/50 bg-warning/10 px-1.5 text-xs text-warning";
   return (
     <>
@@ -101,7 +100,6 @@ function Totals({ list }: { list: ShoppingList }) {
         </>
       ) : null}
       {unpricedCount > 0 ? <span className={badge}>{count(unpricedCount)} without a price</span> : null}
-      {incomplete ? <span className={badge}>Incomplete</span> : null}
     </>
   );
 }
@@ -143,7 +141,7 @@ function OrdersNotAllowed({ names }: { names: string[] }) {
         </span>
       ))}
       {others > 0 ? ` and ${count(others)} others` : ""} {names.length === 1 ? "hasn't" : "haven't"} allowed access to market orders, so their
-      orders aren't counted.{" "}
+      orders aren't shown.{" "}
       <button className={linkClass} onClick={() => void reauthorize()} type="button">Refresh permissions</button>
     </p>
   );
@@ -159,8 +157,8 @@ function SyncTimes({ synced, nowMs }: { synced: ShoppingList["synced"]; nowMs: n
   );
 }
 
-/** The shopping list: what is left to buy for Epics, Builds, invention runs,
- * fits and loose items together. */
+/** The shopping list: what was missing when things were added to it, until it
+ * is ticked off, changed or removed here. */
 export function ShoppingListWindow({ state: stored, setState, width }: ToolWindowRenderProps<ShoppingListWindowState>) {
   const state = normalizeShoppingListState(stored);
   const windows = useToolWindows();
@@ -172,9 +170,9 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
   const nowMs = useNow();
 
   const toBuy = list?.items.filter((item) => item.toBuy > 0) ?? [];
-  const covered = list?.items.filter((item) => item.toBuy === 0) ?? [];
+  const bought = list?.items.filter((item) => item.toBuy === 0) ?? [];
   const itemsEntryId = list?.entries.find((entry) => entry.kind === "items")?.id;
-  const empty = list !== null && list.entries.length === 0 && list.epics.length === 0;
+  const empty = list !== null && list.entries.length === 0;
 
   function addPasted(lines: PendingLine[]) {
     setUnmatched([]);
@@ -201,7 +199,8 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
       itemsEntryId={itemsEntryId}
       key={item.typeId}
       nowMs={nowMs}
-      onSet={(quantity) => change(() => setShoppingItem(item.typeId, quantity))}
+      onBought={(ticked) => change(() => setShoppingBought([item.typeId], ticked))}
+      onSet={(entryId, quantity) => change(() => setShoppingLine(entryId, item.typeId, quantity))}
       onToggle={() => toggleItem(item.typeId)}
       open={state.openItems.includes(item.typeId)}
       stationMarket={list?.market.locationId != null}
@@ -223,7 +222,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
     );
   }
 
-  const CoveredChevron = state.coveredOpen ? ChevronDown : ChevronRight;
+  const BoughtChevron = state.boughtOpen ? ChevronDown : ChevronRight;
   return (
     <div className="flex min-h-0 flex-1 flex-col text-sm">
       <header className="shrink-0 space-y-1.5 border-b border-border bg-panel-strong px-3 py-2">
@@ -245,7 +244,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
           {list ? (
             <div aria-label="Market for estimates" className="ml-auto" role="group">
               <MarketScopeSelector
-                onChange={(market) => change(() => saveShoppingSettings({ market, includeEpics: list.includeEpics }))}
+                onChange={(market) => change(() => saveShoppingMarket(market))}
                 scope={marketOf(list)}
               />
             </div>
@@ -271,27 +270,13 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
             No item named: <span className="text-foreground">{unmatched.join(", ")}</span>
           </Notice>
         ) : null}
-        {list?.entries.filter((entry) => entry.problem).map((entry) => (
-          <Notice key={entry.id} tone="warning">
-            <Private>{entry.label}</Private> isn't counted. {entry.problem}{" "}
-            {entry.buildId ? (
-              <Link className={`inline-flex items-center gap-0.5 ${linkClass}`} to={`/builds/${entry.buildId}`}>
-                Open build <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
-              </Link>
-            ) : null}
-          </Notice>
-        ))}
-
         {list && list.synced.ordersNotAllowed.length > 0 ? <OrdersNotAllowed names={list.synced.ordersNotAllowed} /> : null}
 
         {list ? (
           <>
             <ShoppingListSources
               list={list}
-              narrow={narrow}
-              onDone={(id) => change(() => removeShoppingEntry(id))}
-              onIncludeEpics={(includeEpics) => change(() => saveShoppingSettings({ market: marketOf(list), includeEpics }))}
-              onQuantity={(id, quantity) => change(() => setShoppingEntryQuantity(id, quantity))}
+              onRemove={(id) => change(() => removeShoppingEntry(id))}
               onToggle={() => setState({ ...state, sourcesOpen: !state.sourcesOpen })}
               open={state.sourcesOpen}
             />
@@ -321,30 +306,33 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
         {loading ? <ItemsSkeleton /> : null}
         {empty ? (
           <p className="px-3 py-4 text-muted">
-            Bring shortages from Builds, Invention, Fittings or item info into one list, or add items above.
+            Add what a Build, Epic, invention or fit is missing from its own page, or add items above.
           </p>
+        ) : null}
+        {list && !empty && list.items.length === 0 ? (
+          <p className="px-3 py-4 text-muted">Stock covers everything on the list.</p>
         ) : null}
         {list && list.items.length > 0 ? (
           <div aria-busy={updating || undefined} className={updating ? "opacity-65" : ""}>
-            {toBuy.length === 0 && !list.totals.incomplete ? (
+            {toBuy.length === 0 ? (
               <p className="flex items-center gap-2 border-b border-border px-3 py-2">
                 <Check aria-hidden="true" className="h-4 w-4 text-positive" />
-                Everything is in stock, bought or on order.
+                Everything is bought.
               </p>
             ) : null}
             <ul>{toBuy.map(row)}</ul>
-            {covered.length > 0 ? (
+            {bought.length > 0 ? (
               <>
                 <button
-                  aria-expanded={state.coveredOpen}
+                  aria-expanded={state.boughtOpen}
                   className={`flex min-h-8 w-full items-center gap-1.5 border-b border-border px-3 text-left text-muted hover:bg-hover ${focusRing}`}
-                  onClick={() => setState({ ...state, coveredOpen: !state.coveredOpen })}
+                  onClick={() => setState({ ...state, boughtOpen: !state.boughtOpen })}
                   type="button"
                 >
-                  <CoveredChevron aria-hidden="true" className="h-3.5 w-3.5" />
-                  Nothing to buy · {count(covered.length)}
+                  <BoughtChevron aria-hidden="true" className="h-3.5 w-3.5" />
+                  Bought · {count(bought.length)}
                 </button>
-                {state.coveredOpen ? <ul>{covered.map(row)}</ul> : null}
+                {state.boughtOpen ? <ul>{bought.map(row)}</ul> : null}
               </>
             ) : null}
           </div>
@@ -355,7 +343,7 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
         {list ? (
           clearing ? (
             <div aria-label="Clear the list?" className="flex min-h-7 flex-wrap items-center justify-end gap-2" role="group">
-              <span className="mr-auto text-muted">Remove everything you added? Open Epics stay.</span>
+              <span className="mr-auto text-muted">Remove everything from the list?</span>
               <button className="iw-button-secondary min-h-6" onClick={() => setClearing(false)} type="button">Cancel</button>
               <button
                 className="iw-button-danger min-h-6"
@@ -371,6 +359,16 @@ export function ShoppingListWindow({ state: stored, setState, width }: ToolWindo
           ) : (
             <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-3">
               <SyncTimes nowMs={nowMs} synced={list.synced} />
+              {toBuy.length > 0 ? (
+                <button
+                  className={linkClass}
+                  onClick={() => change(() => setShoppingBought(toBuy.map((item) => item.typeId), true))}
+                  title="Tick off everything left to buy"
+                  type="button"
+                >
+                  Mark all bought
+                </button>
+              ) : null}
               {list.entries.length > 0 ? (
                 <button className={linkClass} onClick={() => setClearing(true)} type="button">Clear list</button>
               ) : null}

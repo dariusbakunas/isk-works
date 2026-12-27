@@ -1,13 +1,13 @@
-//! The shopping list as the window shows it: every Build on it projected
-//! against one shared stock pool, added up with open Epics, invention, fits
-//! and loose items, and priced in the list's market. The arithmetic is
+//! The shopping list. Adding a Build, Epic, fit or invention works out what it
+//! is missing right then; reading the list only adds up what was stored and
+//! prices it in the list's market. The arithmetic is
 //! `iskworks_core::shopping_list`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use iskworks_core::build_materials::{MaterialSource, PlanningInventory};
+use iskworks_core::build_materials::PlanningInventory;
 use iskworks_core::fitting::{fit_needs, FitId, FitRepository};
 use iskworks_core::industry::BuildMaterialsProjectionOutcome;
 use iskworks_core::market_orders::{
@@ -15,18 +15,18 @@ use iskworks_core::market_orders::{
 };
 use iskworks_core::order::OrderId;
 use iskworks_core::shopping_list::{
-    build_demands, epic_sources, line_demands, shopping_buy_price, shopping_estimate,
-    shopping_items, shopping_pool, validated_line_quantity, validated_lines, validated_quantity,
-    BuyLocation, CharacterTradeSync, NewShoppingEntry, ShoppingBuyPrice, ShoppingEntry,
-    ShoppingEntryId, ShoppingEntryKind, ShoppingItem, ShoppingItemSource, ShoppingLine,
-    ShoppingListRepository, ShoppingListSettings, ShoppingPurchase, ShoppingSource,
-    ShoppingSourceId,
+    build_missing, epic_missing, missing_lines, shopping_buy_price, shopping_estimate,
+    shopping_items, shopping_pool, validated_line_quantity, validated_lines, BuyLocation,
+    CharacterTradeSync, MissingLine, NewShoppingEntry, ShoppingAddition, ShoppingBuyPrice,
+    ShoppingEntry, ShoppingEntryId, ShoppingEntryKind, ShoppingItem, ShoppingItemSource,
+    ShoppingLine, ShoppingListRepository, ShoppingListSettings, ShoppingOrigin, ShoppingPurchase,
+    SHOPPING_LABEL_MAX,
 };
 use iskworks_core::{
     material_category, BuildId, FacilityError, IndustryError, IndustryRepository, IndustryService,
     InventoryError, InventoryRunwayRepository, MarketError, MarketLocationClassification,
     MarketOrderSide, MarketOrderView, MarketRepository, MarketScope, MaterialCategory, Money,
-    OwnerId, StoreError, WorkspaceId,
+    OwnerId, RunwayFacts, StoreError, WorkspaceId,
 };
 use iskworks_sde::{SdeError, SdeReadRepository};
 use rust_decimal::Decimal;
@@ -66,31 +66,29 @@ pub struct ShoppingEntryView {
     pub quantity: u64,
     pub build_id: Option<BuildId>,
     pub fit_id: Option<FitId>,
+    pub order_id: Option<OrderId>,
     pub added_at: DateTime<Utc>,
-    /// Types it needs more of than the stock it was given.
-    pub short_items: usize,
-    /// Why a Build could not be planned; it then adds nothing to the list.
-    pub problem: Option<String>,
+    /// Types it added that aren't all bought.
+    pub items_to_buy: usize,
+    /// Types it added at all; 0 when stock covered everything.
+    pub items: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShoppingEpicView {
-    pub order_id: OrderId,
-    pub display_name: String,
-    pub short_items: usize,
-}
-
-/// What one entry or Epic (exactly one id is set) needs of an item.
+/// How many of an item one entry added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShoppingItemSourceView {
-    pub entry_id: Option<ShoppingEntryId>,
-    pub order_id: Option<OrderId>,
+    pub entry_id: ShoppingEntryId,
     pub label: String,
-    pub needed: u64,
-    pub from_stock: u64,
-    pub no_build_yet: bool,
+    pub quantity: u64,
+}
+
+/// A Build on the list and how many times it was added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedBuildView {
+    pub build_id: BuildId,
+    pub quantity: u64,
 }
 
 /// An open buy order of one of the workspace's characters.
@@ -116,24 +114,21 @@ pub struct ShoppingPurchaseView {
     pub transacted_at: DateTime<Utc>,
 }
 
-/// `needed = from_stock + bought + on_order + to_buy`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShoppingItemView {
     pub type_id: i64,
     pub name: String,
     pub category: MaterialCategory,
-    pub needed: u64,
-    pub from_stock: u64,
-    /// Part of what is missing that `purchases` cover.
+    /// Bought ones included.
+    pub quantity: u64,
+    /// What the user marked as bought.
     pub bought: u64,
-    /// Part of the rest that `orders` cover.
-    pub on_order: u64,
     pub to_buy: u64,
     pub unit_volume_m3: Option<Decimal>,
     /// Buying `to_buy` from sell orders; `None` when none are known.
     pub estimated_cost: Option<Money>,
-    /// Fewer are for sale than needed: the cost covers only those.
+    /// Fewer are for sale than that: the cost covers only those.
     pub partial_estimate: bool,
     /// What a new buy order at the list's station or structure would need
     /// to come first. `None` when an own order leads, no other order
@@ -141,9 +136,10 @@ pub struct ShoppingItemView {
     pub suggested_buy_price: Option<Money>,
     pub own_order_leads: bool,
     pub sources: Vec<ShoppingItemSourceView>,
-    /// Every open buy order for it, also beyond what is needed.
+    /// Every open buy order for it. They don't change `to_buy`.
     pub orders: Vec<ShoppingOrderView>,
-    /// Every purchase counted, also beyond what is needed. Newest first.
+    /// Buys since it was put on the list, newest first. They don't change
+    /// `to_buy`.
     pub purchases: Vec<ShoppingPurchaseView>,
 }
 
@@ -155,8 +151,6 @@ pub struct ShoppingTotalsView {
     pub volume_m3: Decimal,
     /// Items to buy with no estimate; left out of `estimated_cost`.
     pub unpriced_count: usize,
-    /// A Build could not be planned, so its materials are missing.
-    pub incomplete: bool,
 }
 
 /// How current the orders and purchases are. Each time is the character's
@@ -166,7 +160,7 @@ pub struct ShoppingTotalsView {
 pub struct ShoppingSyncedView {
     pub orders: Option<DateTime<Utc>>,
     pub transactions: Option<DateTime<Utc>>,
-    /// Characters whose orders aren't counted, because they never allowed
+    /// Characters whose orders aren't shown, because they never allowed
     /// ISK Works to read them.
     pub orders_not_allowed: Vec<String>,
 }
@@ -175,10 +169,7 @@ pub struct ShoppingSyncedView {
 #[serde(rename_all = "camelCase")]
 pub struct ShoppingListView {
     pub market: ShoppingMarketView,
-    pub include_epics: bool,
     pub entries: Vec<ShoppingEntryView>,
-    /// Empty when `include_epics` is off.
-    pub epics: Vec<ShoppingEpicView>,
     pub items: Vec<ShoppingItemView>,
     pub totals: ShoppingTotalsView,
     pub synced: ShoppingSyncedView,
@@ -195,7 +186,7 @@ pub struct ShoppingListService {
     orders: Option<Arc<dyn CharacterMarketOrderRepository>>,
 }
 
-/// What the items' numbers and prices are worked out from.
+/// The characters' trades, shown next to the items.
 struct Trades {
     buy_orders: Vec<WorkspaceMarketOrder>,
     syncs: Vec<CharacterTradeSync>,
@@ -222,7 +213,7 @@ impl ShoppingListService {
         }
     }
 
-    /// Counts the characters' own open buy orders.
+    /// Shows the characters' own open buy orders.
     #[must_use]
     pub fn with_orders(mut self, orders: Arc<dyn CharacterMarketOrderRepository>) -> Self {
         self.orders = Some(orders);
@@ -235,98 +226,48 @@ impl ShoppingListService {
         self
     }
 
-    /// The whole list. Reads only: a Build is projected as it is saved now.
+    /// The whole list, as it was put together.
     pub async fn view(
         &self,
         workspace_id: WorkspaceId,
-        owner_id: OwnerId,
         default_market: MarketScope,
     ) -> Result<ShoppingListView, ShoppingListError> {
-        let (settings, entries, facts, trades) = tokio::try_join!(
+        let (settings, entries, trades) = tokio::try_join!(
             async { Ok(self.list.shopping_settings(workspace_id).await?) },
             async { Ok(self.list.shopping_entries(workspace_id).await?) },
-            async { Ok::<_, ShoppingListError>(self.runway.runway_facts(workspace_id).await?) },
             self.trades(workspace_id),
         )?;
         let market = settings.market.unwrap_or(default_market);
-
-        // Epics take stock first even when hidden: they were there first.
-        let mut pool = shopping_pool(&facts, owner_id);
-        let mut sources = epic_sources(&facts, owner_id, &mut pool);
-        if !settings.include_epics {
-            sources.clear();
-        }
-        let epics = sources
-            .iter()
-            .filter_map(|source| match source.id {
-                ShoppingSourceId::Epic(order_id) => Some(ShoppingEpicView {
-                    order_id,
-                    display_name: source.label.clone(),
-                    short_items: source.short_items(),
-                }),
-                ShoppingSourceId::Entry(_) => None,
-            })
-            .collect();
-
-        // One after another: each entry sees the stock the last one left.
-        let mut names: BTreeMap<i64, String> = facts
-            .types
-            .into_iter()
-            .map(|fact| (fact.type_id, fact.name))
-            .collect();
-        let mut entry_views = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let demands = match entry.build_id {
-                Some(build_id) => self
-                    .build_sources(workspace_id, owner_id, build_id, &mut pool, &mut names)
-                    .await
-                    .map(|sources| build_demands(&sources, entry.added_at)),
-                None => Ok(line_demands(&entry, &mut pool)),
-            };
-            let (demands, problem) = match demands {
-                Ok(demands) => (demands, None),
-                Err(problem) => (Vec::new(), Some(problem)),
-            };
-            let source = ShoppingSource {
-                id: ShoppingSourceId::Entry(entry.id),
-                label: entry.label.clone(),
-                demands,
-            };
-            entry_views.push(entry_view(entry, source.short_items(), problem));
-            sources.push(source);
-        }
-
-        let items = self
-            .item_views(
-                workspace_id,
-                market,
-                shopping_items(&sources),
-                &names,
-                &trades,
-            )
-            .await?;
-        let incomplete = entry_views.iter().any(|entry| entry.problem.is_some());
+        let (items, name) = tokio::try_join!(
+            self.item_views(workspace_id, market, shopping_items(&entries), &trades),
+            self.market_name(workspace_id, market),
+        )?;
         Ok(ShoppingListView {
             market: ShoppingMarketView {
                 scope: market,
-                name: self.market_name(workspace_id, market).await?,
+                name,
             },
-            include_epics: settings.include_epics,
-            entries: entry_views,
-            epics,
-            totals: totals(&items, incomplete)?,
+            entries: entries.into_iter().map(entry_view).collect(),
+            totals: totals(&items)?,
             items,
             synced: synced(trades.syncs),
         })
     }
 
-    /// The Builds on the list that still count, without projecting them.
     pub async fn listed_builds(
         &self,
         workspace_id: WorkspaceId,
-    ) -> Result<Vec<BuildId>, ShoppingListError> {
+    ) -> Result<Vec<ListedBuildView>, ShoppingListError> {
         let entries = self.list.shopping_entries(workspace_id).await?;
-        Ok(entries.iter().filter_map(|entry| entry.build_id).collect())
+        Ok(entries
+            .iter()
+            .filter_map(|entry| {
+                entry.build_id.map(|build_id| ListedBuildView {
+                    build_id,
+                    quantity: entry.quantity,
+                })
+            })
+            .collect())
     }
 
     async fn trades(&self, workspace_id: WorkspaceId) -> Result<Trades, ShoppingListError> {
@@ -344,37 +285,63 @@ impl ShoppingListService {
         Ok(Trades { buy_orders, syncs })
     }
 
-    /// A Build's leaf materials, or why it has none. The pool changes only
-    /// when the projection succeeds, so a broken Build can't hold on to stock.
-    async fn build_sources(
+    /// The stock that nothing on the list and no other open Epic counts on.
+    async fn pool(
+        &self,
+        workspace_id: WorkspaceId,
+        owner_id: OwnerId,
+        adding: Option<OrderId>,
+    ) -> Result<(RunwayFacts, PlanningInventory), ShoppingListError> {
+        let (facts, claims) = tokio::try_join!(
+            async { Ok::<_, ShoppingListError>(self.runway.runway_facts(workspace_id).await?) },
+            async { Ok(self.list.shopping_claims(workspace_id).await?) },
+        )?;
+        let pool = shopping_pool(&facts, owner_id, &claims, adding);
+        Ok((facts, pool))
+    }
+
+    /// Stores the entry and returns how many types it is missing.
+    async fn add(
+        &self,
+        workspace_id: WorkspaceId,
+        origin: ShoppingOrigin,
+        label: &str,
+        quantity: u64,
+        lines: Vec<MissingLine>,
+    ) -> Result<usize, ShoppingListError> {
+        let missing = lines.iter().filter(|line| line.quantity > 0).count();
+        let addition = ShoppingAddition {
+            origin,
+            label: label.chars().take(SHOPPING_LABEL_MAX).collect(),
+            quantity,
+            lines,
+        };
+        self.list.add_shopping_entry(workspace_id, addition).await?;
+        Ok(missing)
+    }
+
+    /// What a Build is missing, or why that can't be worked out.
+    async fn build_lines(
         &self,
         workspace_id: WorkspaceId,
         owner_id: OwnerId,
         build_id: BuildId,
-        pool: &mut PlanningInventory,
-        names: &mut BTreeMap<i64, String>,
-    ) -> Result<Vec<MaterialSource>, String> {
-        let mut trial = pool.clone();
+    ) -> Result<Vec<MissingLine>, ShoppingListError> {
+        let (_, before) = self.pool(workspace_id, owner_id, None).await?;
+        let mut after = before.clone();
         let outcome = match self
-            .project(workspace_id, owner_id, build_id, &mut trial)
+            .project(workspace_id, owner_id, build_id, &mut after)
             .await
         {
             Ok(Some(outcome)) => outcome,
-            Ok(None) => return Err("This Build has no saved plan yet.".to_string()),
-            Err(error) => {
-                tracing::warn!(?build_id, %error, "shopping list: a Build can't be planned");
-                return Err(problem_of(&error));
-            }
+            Ok(None) => return Err(unplannable("it has no saved plan yet")),
+            Err(IndustryError::BuildNotFound) => return Err(StoreError::NotFound.into()),
+            Err(error) if is_internal(&error) => return Err(error.into()),
+            Err(error) => return Err(unplannable(&error.to_string())),
         };
-        let reason = match outcome {
+        Err(unplannable(match outcome {
             BuildMaterialsProjectionOutcome::Complete(aggregate) => {
-                *pool = trial;
-                for source in &aggregate.sources {
-                    names
-                        .entry(source.type_id)
-                        .or_insert_with(|| source.type_name.clone());
-                }
-                return Ok(aggregate.sources);
+                return Ok(build_missing(&aggregate.sources, &before, &after));
             }
             BuildMaterialsProjectionOutcome::Incomplete { missing_nodes } => {
                 tracing::warn!(?build_id, ?missing_nodes, "shopping list: incomplete plan");
@@ -388,8 +355,7 @@ impl ShoppingListService {
                 tracing::warn!(?build_id, %error, "shopping list: invalid plan");
                 "its production plan is invalid"
             }
-        };
-        Err(format!("This Build can't be planned: {reason}."))
+        }))
     }
 
     async fn project(
@@ -436,12 +402,45 @@ impl ShoppingListService {
         })
     }
 
+    /// Adds what one more of a root Build is missing right now, at its saved
+    /// runs. Like the other adds, returns how many types that is.
     pub async fn add_build(
         &self,
         workspace_id: WorkspaceId,
+        owner_id: OwnerId,
         build_id: BuildId,
-    ) -> Result<ShoppingEntryId, ShoppingListError> {
-        Ok(self.list.add_shopping_build(workspace_id, build_id).await?)
+    ) -> Result<usize, ShoppingListError> {
+        let lines = self.build_lines(workspace_id, owner_id, build_id).await?;
+        let name = self.builds.get_build(workspace_id, build_id).await?.name;
+        let origin = ShoppingOrigin::Build(build_id);
+        self.add(workspace_id, origin, &name, 1, lines).await
+    }
+
+    /// Adds what an open Epic is missing right now and isn't listed for it.
+    pub async fn add_epic(
+        &self,
+        workspace_id: WorkspaceId,
+        owner_id: OwnerId,
+        order_id: OrderId,
+    ) -> Result<usize, ShoppingListError> {
+        let (facts, mut pool) = self.pool(workspace_id, owner_id, Some(order_id)).await?;
+        let epic = facts
+            .epics
+            .iter()
+            .find(|epic| epic.order_id == order_id && epic.owner_id == owner_id)
+            .ok_or(StoreError::NotFound)?;
+        let entries = self.list.shopping_entries(workspace_id).await?;
+        let listed = entries
+            .iter()
+            .find(|entry| entry.order_id == Some(order_id))
+            .map_or(&[][..], |entry| &entry.lines);
+        let lines = epic_missing(&facts, order_id, listed, &mut pool);
+        if lines.is_empty() {
+            return Ok(0);
+        }
+        let origin = ShoppingOrigin::Epic(order_id);
+        self.add(workspace_id, origin, &epic.display_name, 1, lines)
+            .await
     }
 
     /// `ships` of a saved fit: hull, modules, drones and cargo. Loaded
@@ -449,9 +448,10 @@ impl ShoppingListService {
     pub async fn add_fit(
         &self,
         workspace_id: WorkspaceId,
+        owner_id: OwnerId,
         fit_id: FitId,
         ships: u64,
-    ) -> Result<ShoppingEntryId, ShoppingListError> {
+    ) -> Result<usize, ShoppingListError> {
         let fits = self
             .fits
             .as_ref()
@@ -468,10 +468,7 @@ impl ShoppingListService {
         let name = fit.name.trim();
         let label = hull.map_or_else(|| name.to_string(), |hull| format!("{hull} · {name}"));
         let entry = NewShoppingEntry {
-            label: label
-                .chars()
-                .take(iskworks_core::shopping_list::SHOPPING_LABEL_MAX)
-                .collect(),
+            label: label.chars().take(SHOPPING_LABEL_MAX).collect(),
             quantity: ships,
             lines: fit_needs(&fit.input())
                 .into_iter()
@@ -482,24 +479,34 @@ impl ShoppingListService {
                 .collect(),
         }
         .validated()?;
-        Ok(self
-            .list
-            .add_shopping_fit(workspace_id, fit_id, entry)
-            .await?)
+        self.add_needs(workspace_id, owner_id, ShoppingOrigin::Fit(fit_id), entry)
+            .await
+    }
+
+    async fn add_needs(
+        &self,
+        workspace_id: WorkspaceId,
+        owner_id: OwnerId,
+        origin: ShoppingOrigin,
+        entry: NewShoppingEntry,
+    ) -> Result<usize, ShoppingListError> {
+        let (_, mut pool) = self.pool(workspace_id, owner_id, None).await?;
+        let lines = missing_lines(&entry.lines, entry.quantity, &mut pool);
+        self.add(workspace_id, origin, &entry.label, entry.quantity, lines)
+            .await
     }
 
     /// Invention: `entry.lines` are per attempt.
     pub async fn add_invention(
         &self,
         workspace_id: WorkspaceId,
+        owner_id: OwnerId,
         entry: NewShoppingEntry,
-    ) -> Result<ShoppingEntryId, ShoppingListError> {
+    ) -> Result<usize, ShoppingListError> {
         let entry = entry.validated()?;
         self.check_types(&entry.lines).await?;
-        Ok(self
-            .list
-            .add_shopping_invention(workspace_id, entry)
-            .await?)
+        self.add_needs(workspace_id, owner_id, ShoppingOrigin::Invention, entry)
+            .await
     }
 
     pub async fn add_items(
@@ -512,34 +519,33 @@ impl ShoppingListService {
         Ok(self.list.add_shopping_items(workspace_id, lines).await?)
     }
 
-    /// Sets a loose item's quantity; 0 removes it.
-    pub async fn set_item(
+    /// Sets how many of a type to buy for an entry; 0 takes it off.
+    pub async fn set_line(
         &self,
         workspace_id: WorkspaceId,
+        id: ShoppingEntryId,
         type_id: i64,
         quantity: u64,
     ) -> Result<(), ShoppingListError> {
         if quantity > 0 {
             validated_line_quantity(quantity)?;
-            self.check_types(&[ShoppingLine { type_id, quantity }])
-                .await?;
         }
         Ok(self
             .list
-            .set_shopping_item(workspace_id, type_id, quantity)
+            .set_shopping_line(workspace_id, id, type_id, quantity)
             .await?)
     }
 
-    pub async fn set_quantity(
+    /// Marks everything listed of the types as bought, or not bought.
+    pub async fn set_bought(
         &self,
         workspace_id: WorkspaceId,
-        id: ShoppingEntryId,
-        quantity: u64,
+        type_ids: &[i64],
+        bought: bool,
     ) -> Result<(), ShoppingListError> {
-        let quantity = validated_quantity(quantity)?;
         Ok(self
             .list
-            .set_shopping_quantity(workspace_id, id, quantity)
+            .set_shopping_bought(workspace_id, type_ids, bought)
             .await?)
     }
 
@@ -581,48 +587,43 @@ impl ShoppingListService {
     }
 }
 
-/// What to tell the user. Storage and static data errors stay in the log. One
-/// here is most likely this Build's own data: the list's other reads worked.
-fn problem_of(error: &IndustryError) -> String {
-    match error {
-        IndustryError::Persistence(_)
-        | IndustryError::StaticData(_)
-        | IndustryError::Market(MarketError::Persistence(_))
-        | IndustryError::Facility(FacilityError::Persistence(_)) => {
-            "This Build couldn't be loaded.".to_string()
-        }
-        error => format!("This Build can't be planned: {error}."),
-    }
+fn unplannable(reason: &str) -> ShoppingListError {
+    StoreError::Validation(format!("this Build can't be planned: {reason}")).into()
 }
 
-fn entry_view(
-    entry: ShoppingEntry,
-    short_items: usize,
-    problem: Option<String>,
-) -> ShoppingEntryView {
+/// Whether the error is ours rather than something about the Build's plan.
+fn is_internal(error: &IndustryError) -> bool {
+    matches!(
+        error,
+        IndustryError::Persistence(_)
+            | IndustryError::StaticData(_)
+            | IndustryError::Market(MarketError::Persistence(_))
+            | IndustryError::Facility(FacilityError::Persistence(_))
+    )
+}
+
+fn entry_view(entry: ShoppingEntry) -> ShoppingEntryView {
+    let items = entry.lines.iter().filter(|line| line.quantity > 0);
     ShoppingEntryView {
+        items: items.clone().count(),
+        items_to_buy: items.filter(|line| line.bought < line.quantity).count(),
         id: entry.id,
         kind: entry.kind,
         label: entry.label,
         quantity: entry.quantity,
         build_id: entry.build_id,
         fit_id: entry.fit_id,
+        order_id: entry.order_id,
         added_at: entry.added_at,
-        short_items,
-        problem,
     }
 }
 
-fn totals(
-    items: &[ShoppingItemView],
-    incomplete: bool,
-) -> Result<ShoppingTotalsView, IndustryError> {
+fn totals(items: &[ShoppingItemView]) -> Result<ShoppingTotalsView, IndustryError> {
     let mut totals = ShoppingTotalsView {
         items_to_buy: 0,
         estimated_cost: Money::zero(),
         volume_m3: Decimal::ZERO,
         unpriced_count: 0,
-        incomplete,
     };
     for item in items.iter().filter(|item| item.to_buy > 0) {
         totals.items_to_buy += 1;

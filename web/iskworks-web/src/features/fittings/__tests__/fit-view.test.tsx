@@ -18,7 +18,7 @@ const tagWrites = (fetchSpy: ReturnType<typeof stubFetch>) =>
       tags: JSON.parse((init as RequestInit).body as string).tags,
     }));
 
-vi.mock("../../../api/shopping-list", () => ({ addShoppingFit: vi.fn(async () => ({ entryId: "e1" })) }));
+vi.mock("../../../api/shopping-list", () => ({ addShoppingFit: vi.fn(async () => ({ missing: 1 })) }));
 
 describe("Fittings › fit view", () => {
   test("one ship of the saved fit can be added to the shopping list", async () => {

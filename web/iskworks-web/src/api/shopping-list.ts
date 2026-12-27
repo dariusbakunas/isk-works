@@ -2,38 +2,29 @@ import { json, request } from "./industry/request";
 import type { MarketScope } from "./industry/market";
 import type { MaterialCategory } from "./inventory-analytics";
 
-export type ShoppingEntryKind = "build" | "invention" | "fit" | "items";
+export type ShoppingEntryKind = "build" | "invention" | "fit" | "epic" | "items";
 
 /** One thing on the list. Loose items share a single `items` entry. */
 export interface ShoppingEntry {
   id: string;
   kind: ShoppingEntryKind;
   label: string;
-  /** Attempts or ships; 1 for a Build and for loose items. */
+  /** Times the Build was added, attempts or ships; 1 for Epics and items. */
   quantity: number;
   buildId: string | null;
   fitId: string | null;
-  addedAt: string;
-  shortItems: number;
-  /** Why it isn't counted, ready to show. */
-  problem: string | null;
-}
-
-export interface ShoppingEpic {
-  orderId: string;
-  displayName: string;
-  shortItems: number;
-}
-
-/** Who needs an item: an entry or an Epic. */
-export interface ShoppingItemSource {
-  entryId: string | null;
   orderId: string | null;
+  addedAt: string;
+  /** Items it added; 0 when stock covered everything. */
+  items: number;
+  itemsToBuy: number;
+}
+
+/** How many of an item one entry added. */
+export interface ShoppingItemSource {
+  entryId: string;
   label: string;
-  needed: number;
-  fromStock: number;
-  /** A component meant to be built that has no Build yet. */
-  noBuildYet: boolean;
+  quantity: number;
 }
 
 /** An open personal buy order. */
@@ -54,15 +45,14 @@ export interface ShoppingPurchase {
   transactedAt: string;
 }
 
-/** `needed = fromStock + bought + onOrder + toBuy`. */
 export interface ShoppingItem {
   typeId: number;
   name: string;
   category: MaterialCategory;
-  needed: number;
-  fromStock: number;
+  /** `bought + toBuy`. */
+  quantity: number;
+  /** What was ticked off as bought. */
   bought: number;
-  onOrder: number;
   toBuy: number;
   unitVolumeM3: string | null;
   /** For `toBuy` units; `null` when nothing is for sale. */
@@ -73,18 +63,16 @@ export interface ShoppingItem {
    * an own order leads, or the market is a whole region. */
   suggestedBuyPrice: string | null;
   ownOrderLeads: boolean;
-  /** All of them, so their units can add up to more than `onOrder`. */
+  /** For information: neither these nor `purchases` change `toBuy`. */
   orders: ShoppingOrder[];
-  /** Newest first; their units can add up to more than `bought`. */
+  /** Since it was put on the list, newest first. */
   purchases: ShoppingPurchase[];
   sources: ShoppingItemSource[];
 }
 
 export interface ShoppingList {
   market: { regionId: number; locationId?: number | null; name: string | null };
-  includeEpics: boolean;
   entries: ShoppingEntry[];
-  epics: ShoppingEpic[];
   /** Items still to buy first. */
   items: ShoppingItem[];
   totals: {
@@ -92,8 +80,6 @@ export interface ShoppingList {
     estimatedCost: string;
     volumeM3: string;
     unpricedCount: number;
-    /** An entry has a problem, so its needs are missing. */
-    incomplete: boolean;
   };
   synced: {
     /** When the character that synced longest ago did so. */
@@ -115,17 +101,27 @@ export function getShoppingList(signal?: AbortSignal): Promise<ShoppingList> {
   return request(PATH, { signal });
 }
 
-/** The Builds on the list, without working out what they need. */
-export async function listedBuildIds(signal?: AbortSignal): Promise<string[]> {
-  return (await request<{ buildIds: string[] }>(`${PATH}/builds`, { signal })).buildIds;
+/** The Builds on the list and how many times each was added. */
+export async function listedBuilds(signal?: AbortSignal): Promise<{ buildId: string; quantity: number }[]> {
+  return (await request<{ builds: { buildId: string; quantity: number }[] }>(`${PATH}/builds`, { signal })).builds;
 }
 
-function addEntry(body: object): Promise<{ entryId: string }> {
+/** How many items it was missing; 0 when stock covers everything. */
+export interface Added {
+  missing: number;
+}
+
+function addEntry(body: object): Promise<Added> {
   return request(`${PATH}/entries`, json("POST", body));
 }
 
 export function addShoppingBuild(buildId: string) {
   return addEntry({ kind: "build", buildId });
+}
+
+/** Adds only what the Epic is missing and isn't listed for it yet. */
+export function addShoppingEpic(orderId: string) {
+  return addEntry({ kind: "epic", orderId });
 }
 
 export function addShoppingFit(fitId: string, quantity: number) {
@@ -142,13 +138,14 @@ export function addShoppingItems(lines: ShoppingLine[]): Promise<void> {
   return request(`${PATH}/items`, json("POST", lines));
 }
 
-/** Sets a loose item's quantity; 0 removes it. */
-export function setShoppingItem(typeId: number, quantity: number): Promise<void> {
-  return request(`${PATH}/items/${typeId}`, json("PUT", { quantity }));
+/** Sets how many of an item to buy for an entry; 0 takes it off. */
+export function setShoppingLine(entryId: string, typeId: number, quantity: number): Promise<void> {
+  return request(`${PATH}/entries/${entryId}/items/${typeId}`, json("PUT", { quantity }));
 }
 
-export function setShoppingEntryQuantity(id: string, quantity: number): Promise<void> {
-  return request(`${PATH}/entries/${id}`, json("PATCH", { quantity }));
+/** Ticks off everything listed of the items, or puts it back. */
+export function setShoppingBought(typeIds: number[], bought: boolean): Promise<void> {
+  return request(`${PATH}/bought`, json("PUT", { typeIds, bought }));
 }
 
 export function removeShoppingEntry(id: string): Promise<void> {
@@ -160,6 +157,6 @@ export function clearShoppingList(): Promise<void> {
 }
 
 /** A `null` market is the workspace's default. */
-export function saveShoppingSettings(settings: { market: MarketScope | null; includeEpics: boolean }): Promise<void> {
-  return request(`${PATH}/settings`, json("PUT", settings));
+export function saveShoppingMarket(market: MarketScope | null): Promise<void> {
+  return request(`${PATH}/settings`, json("PUT", { market }));
 }
