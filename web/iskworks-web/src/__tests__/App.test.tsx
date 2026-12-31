@@ -760,6 +760,24 @@ describe("App routes", () => {
     expect(screen.queryByRole("heading", { name: "Agent access" })).not.toBeInTheDocument();
   });
 
+  test("⌘K finds Agent access by what people call it, only when signed in", async () => {
+    const user = userEvent.setup();
+    stubAgentAccess(() => mockResponse(authenticatedSession));
+    const { unmount } = renderApp("/board");
+    await screen.findByRole("navigation", { name: "Primary navigation" });
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(screen.getByRole("combobox", { name: "Go to page or run a command" }), "mcp{Enter}");
+    expect(await screen.findByRole("heading", { name: "Agent access" })).toBeInTheDocument();
+    unmount();
+
+    stubAgentAccess(signInOff);
+    renderApp("/board");
+    await screen.findByRole("navigation", { name: "Primary navigation" });
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(screen.getByRole("combobox", { name: "Go to page or run a command" }), "agent access");
+    expect(screen.queryByRole("option", { name: /Agent access/ })).not.toBeInTheDocument();
+  });
+
   test("⌘K opens the command palette and Enter goes to the chosen page", async () => {
     mockFetchSequence([configuredWorkspace, []]);
     const user = userEvent.setup();

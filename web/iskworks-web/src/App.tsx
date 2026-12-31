@@ -1,4 +1,4 @@
-import { CircleHelp, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bot, CircleHelp, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 
@@ -476,7 +476,18 @@ function AppShell({
       run: () => navigate(HELP_PATH),
     },
     ...(characterName
-      ? [{ id: "action:sign-out", kind: "action" as const, label: "Sign out", group: "Actions", icon: LogOut, keywords: ["logout"], run: signOut }]
+      ? [
+          {
+            id: "action:agent-access",
+            kind: "action" as const,
+            label: "Agent access",
+            group: "Actions",
+            icon: Bot,
+            keywords: ["mcp", "token", "api", "ai", "claude"],
+            run: () => navigate(AGENT_ACCESS_PATH),
+          },
+          { id: "action:sign-out", kind: "action" as const, label: "Sign out", group: "Actions", icon: LogOut, keywords: ["logout"], run: signOut },
+        ]
       : []),
   ];
   const openPalette = () => setPaletteOpen(true);

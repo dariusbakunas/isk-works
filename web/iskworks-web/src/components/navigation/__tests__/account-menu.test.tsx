@@ -1,12 +1,17 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
 import { describe, expect, test, vi } from "vitest";
 
 import { AccountMenu, ApiVersionLine } from "../account-menu";
 
 function renderMenu(props: Partial<Parameters<typeof AccountMenu>[0]> = {}) {
   const onSignOut = vi.fn();
-  render(<AccountMenu apiVersion="v1.2.3 (a1b2c3d)" characterName="Aura Starfall" expanded onSignOut={onSignOut} signingOut={false} {...props} />);
+  render(
+    <MemoryRouter>
+      <AccountMenu apiVersion="v1.2.3 (a1b2c3d)" characterName="Aura Starfall" expanded onSignOut={onSignOut} signingOut={false} {...props} />
+    </MemoryRouter>,
+  );
   return { onSignOut };
 }
 
@@ -36,6 +41,18 @@ describe("AccountMenu", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1);
 
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  test("Agent access sits above Sign out, and opening it closes the menu", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+
+    await user.click(screen.getByRole("button", { name: /Account/ }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Agent access", "Sign out"]);
+    expect(items[0]).toHaveAttribute("href", "/settings/agent-access");
+    await user.click(items[0]);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
