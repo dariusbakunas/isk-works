@@ -514,4 +514,4 @@ impl EsiTransport for MultiIdentityFakeTransport {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -34,6 +34,7 @@ pub struct AppState {
     repository: Arc<dyn WorkspaceRepository>,
     pub(crate) sde_repository: Arc<dyn SdeReadRepository>,
     pub(crate) web_app_origin: String,
+    pub(crate) mcp_enabled: bool,
     readiness_check: Option<Arc<dyn ReadinessCheck>>,
     pub(crate) industry: IndustryDeps,
     pub(crate) market: MarketDeps,
@@ -48,6 +49,7 @@ impl AppState {
             repository,
             sde_repository: Arc::new(UnavailableSdeRepository),
             web_app_origin: "http://127.0.0.1:5173".to_string(),
+            mcp_enabled: false,
             readiness_check: None,
             industry: IndustryDeps::default(),
             market: MarketDeps::default(),
@@ -65,6 +67,14 @@ impl AppState {
     #[must_use]
     pub fn with_web_app_origin(mut self, origin: String) -> Self {
         self.web_app_origin = origin;
+        self
+    }
+
+    /// Serves `/api/mcp` (`ISKWORKS_MCP_ENABLED`), if EVE sign-in is also
+    /// configured.
+    #[must_use]
+    pub fn with_mcp_enabled(mut self, enabled: bool) -> Self {
+        self.mcp_enabled = enabled;
         self
     }
 

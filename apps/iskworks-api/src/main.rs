@@ -203,6 +203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_esi(esi_repository, esi_service)
         .with_auth(auth_service)
         .with_access_token_repository(access_token_repository)
+        .with_mcp_enabled(config.mcp_enabled)
         .with_admin_config(admin_config)
         .with_invite_admin_repository(invite_admin_repository)
         .with_admin_users_repository(admin_users_repository)

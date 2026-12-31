@@ -34,8 +34,9 @@ fn allowed(metadata: &Metadata<'_>) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::Write;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, LazyLock, Mutex};
 
+    use tracing::Dispatch;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::{EnvFilter, Layer};
 
@@ -58,8 +59,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// `tracing` caches, for the whole process, whether anyone wants a log
+    /// line. While only one subscriber exists it asks just the thread that
+    /// logs first, so a parallel test without a subscriber could switch off a
+    /// line another test is capturing. With a second one alive it asks all.
+    static SECOND_SUBSCRIBER: LazyLock<Dispatch> =
+        LazyLock::new(|| Dispatch::new(tracing_subscriber::registry()));
+
     /// Captures this thread's log as `RUST_LOG={directives}` would write it.
     pub(crate) fn capture(directives: &str) -> (Captured, tracing::subscriber::DefaultGuard) {
+        LazyLock::force(&SECOND_SUBSCRIBER);
         let captured = Captured::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::registry().with(

@@ -22,6 +22,7 @@ mod error;
 mod export;
 mod http_metrics;
 mod logging;
+mod mcp;
 pub mod metrics_exporter;
 mod observability;
 mod origin_check;
@@ -212,6 +213,8 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .merge(public_router)
         .merge(authenticated_router)
+        // Outside the session gate: it takes an access token, not a cookie.
+        .merge(mcp::router(&state))
         // Outermost, so `CURRENT_USER` is populated before
         // `require_session_middleware` (on the authenticated sub-router)
         // reads it, and before any handler's `workspace_context()`.
