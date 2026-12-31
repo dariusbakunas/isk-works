@@ -6,10 +6,12 @@ use crate::error::ApiError;
 use crate::{AuthApplicationError, AuthService};
 use std::sync::Arc;
 
-/// Login and administration: EVE SSO auth, admin rules, invites, users and the maintenance notice.
+/// Login and administration: EVE SSO auth, access tokens, admin rules, invites, users and the
+/// maintenance notice.
 #[derive(Clone, Default)]
 pub(crate) struct AdminDeps {
     pub(crate) auth_service: Option<Arc<AuthService>>,
+    pub(super) access_token_repository: Option<Arc<dyn iskworks_core::AccessTokenRepository>>,
     pub(crate) admin_config: iskworks_core::AdminConfig,
     pub(super) invite_admin_repository: Option<Arc<dyn iskworks_core::InviteAdminRepository>>,
     pub(super) admin_users_repository: Option<Arc<dyn iskworks_core::AdminUsersRepository>>,
@@ -22,6 +24,15 @@ impl AppState {
     #[must_use]
     pub fn with_auth(mut self, service: Option<AuthService>) -> Self {
         self.admin.auth_service = service.map(Arc::new);
+        self
+    }
+
+    #[must_use]
+    pub fn with_access_token_repository(
+        mut self,
+        repository: Arc<dyn iskworks_core::AccessTokenRepository>,
+    ) -> Self {
+        self.admin.access_token_repository = Some(repository);
         self
     }
 
@@ -91,6 +102,23 @@ impl AppState {
                 "Invite administration is not available.".to_string(),
             ))
         })
+    }
+
+    pub(crate) fn access_token_service(
+        &self,
+    ) -> Result<
+        iskworks_core::AccessTokenService<Arc<dyn iskworks_core::AccessTokenRepository>>,
+        ApiError,
+    > {
+        self.admin
+            .access_token_repository
+            .clone()
+            .map(iskworks_core::AccessTokenService::new)
+            .ok_or_else(|| {
+                ApiError::Auth(AuthApplicationError::Configuration(
+                    "Access tokens are not available.".to_string(),
+                ))
+            })
     }
 
     pub(crate) fn auth_service(&self) -> Result<Arc<AuthService>, ApiError> {

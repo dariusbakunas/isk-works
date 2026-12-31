@@ -1,3 +1,4 @@
+pub(crate) mod access_tokens;
 pub(crate) mod admin;
 pub(crate) mod assets;
 pub(crate) mod auth;
