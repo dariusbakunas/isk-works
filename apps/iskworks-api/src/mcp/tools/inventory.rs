@@ -417,11 +417,12 @@ mod tests {
     fn runway(short: bool) -> InventoryRunway {
         let owner_id = OwnerId::new();
         let (first, second) = (OrderId::new(), OrderId::new());
-        let epic = |order_id, name: &str| RunwayEpic {
+        // Free stock goes to the older Epic first.
+        let epic = |order_id, name: &str, age| RunwayEpic {
             order_id,
             owner_id,
             display_name: name.into(),
-            created_at: now(),
+            created_at: now() - chrono::Duration::days(age),
         };
         let needs = |order_id, type_id, required, cost: Option<&str>| RunwayRequirement {
             order_id,
@@ -437,7 +438,7 @@ mod tests {
             category,
         };
         let facts = RunwayFacts {
-            epics: vec![epic(first, "Ishtar run"), epic(second, "Rifters")],
+            epics: vec![epic(first, "Ishtar run", 2), epic(second, "Rifters", 1)],
             requirements: vec![
                 needs(first, 1, 10, Some("5")),
                 needs(first, 2, 10, Some("900")),
