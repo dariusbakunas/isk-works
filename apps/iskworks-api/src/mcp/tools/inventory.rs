@@ -11,7 +11,9 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::mcp::response::{isk, limit, matches, Answer, Page, ToolFailure};
+use crate::mcp::response::{
+    is_old_price, isk, limit, matches, shortened, Answer, Page, ToolFailure,
+};
 use crate::mcp::McpServer;
 use crate::routes::inventory::{load_runway, tracked_stock, InventoryItemResponse};
 use crate::workspace_context;
@@ -199,6 +201,23 @@ fn stock_answer(
         notes.push(format!(
             "{unpriced} of {} items have no price in the default market.",
             items.len()
+        ));
+    }
+    // Sorted by value, so the names that matter most come first.
+    let old: Vec<&str> = items
+        .iter()
+        .filter(|item| item.current_price.is_some())
+        .filter(|item| {
+            item.price_source_updated_at
+                .is_some_and(|observed_at| is_old_price(observed_at, now))
+        })
+        .map(|item| item.balance.type_name.as_str())
+        .collect();
+    if !old.is_empty() {
+        notes.push(format!(
+            "The prices of {} items are over a day old, so their values may be off: {}.",
+            old.len(),
+            shortened(old)
         ));
     }
     let uncosted = items
@@ -412,6 +431,35 @@ mod tests {
         let shown = stock(json!({"view": "stock", "limit": 1}));
         assert_eq!(shown["data"]["stock"]["total"], 4);
         assert_eq!(shown["data"]["stock"]["returned"], 1);
+    }
+
+    #[test]
+    fn prices_over_a_day_old_are_named_most_valuable_first() {
+        let aged = |name: &str, price: &str, hours| {
+            let mut item = item(name, 1, 0, Some(price));
+            item.price_source_updated_at = Some(now() - chrono::Duration::hours(hours));
+            item
+        };
+        let notes = |items| {
+            stock_answer(items, &args(json!({"view": "stock"})), now())
+                .unwrap()
+                .notes
+        };
+        let old = notes(vec![
+            aged("Tritanium", "5", 25),
+            aged("Megacyte", "9", 23),
+            aged("Guardian", "100", 500),
+            item("Unpriced", 5, 0, None),
+        ]);
+        assert!(
+            old.contains(
+                &"The prices of 2 items are over a day old, so their values may be off: \
+                  Guardian, Tritanium."
+                    .to_string()
+            ),
+            "{old:?}"
+        );
+        assert_eq!(notes(vec![aged("Megacyte", "9", 23)]).len(), 1);
     }
 
     fn runway(short: bool) -> InventoryRunway {

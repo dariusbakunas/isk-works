@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use iskworks_app::{register_price_demand, PilotChoice, TypeInfoView};
 use iskworks_core::{
     summarize_scoped_orders, MarketError, MarketItemMarketData, MarketRepository, MarketScope,
@@ -17,13 +17,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::default_market;
-use crate::mcp::response::{isk, Answer, ToolFailure};
+use crate::mcp::response::{is_old_price, isk, Answer, ToolFailure};
 use crate::mcp::McpServer;
 use crate::{workspace_context, ApiError, AppState};
 
 const MAX_CHOICES: usize = 10;
-/// Older prices are asked for again.
-const PRICE_MAX_AGE: Duration = Duration::days(1);
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -286,7 +284,7 @@ async fn prices(
 }
 
 fn is_old(checked_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    checked_at.is_none_or(|checked| now - checked > PRICE_MAX_AGE)
+    checked_at.is_none_or(|checked| is_old_price(checked, now))
 }
 
 async fn ask_for_price(
