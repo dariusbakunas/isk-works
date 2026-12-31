@@ -21,6 +21,7 @@ mod csv_cell;
 mod error;
 mod export;
 mod http_metrics;
+mod logging;
 pub mod metrics_exporter;
 mod observability;
 mod origin_check;
@@ -40,6 +41,7 @@ mod unavailable_sde;
 
 pub use auth::{AuthApplicationError, AuthService};
 pub use error::ApiError;
+pub use logging::log_filter;
 
 pub use routes::sde::BlueprintSearchQuery;
 
@@ -282,6 +284,19 @@ fn parse_bool_flag(raw: Option<&str>) -> bool {
     )
 }
 
+/// Unlike the other flags this one defaults to on, and a value it doesn't
+/// know is an error: a typo must not leave the endpoint running.
+fn parse_mcp_enabled(raw: Option<&str>) -> Result<bool, ConfigError> {
+    match raw
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "true" | "1" | "yes") => Ok(true),
+        Some("false" | "0" | "no") => Ok(false),
+        Some(_) => Err(ConfigError::InvalidMcpEnabled),
+    }
+}
+
 /// Fail-closed startup contract: in auth-required mode there must be a
 /// usable `AuthService`. `main.rs` calls this right after
 /// `AuthService::from_env`, so a missing/blank `EVE_SSO_CLIENT_ID` (which
@@ -313,6 +328,9 @@ pub struct ApiConfig {
     /// reads the worker's `ISKWORKS_WORKER_*_FRESHNESS_SECONDS` settings, so
     /// the API and the worker agree on what "fresh" means.
     pub opportunity_freshness: iskworks_core::OpportunityEvidenceFreshness,
+    /// Whether agents may connect to `/api/mcp` (`ISKWORKS_MCP_ENABLED`, on
+    /// unless turned off). It still needs EVE sign-in to be configured.
+    pub mcp_enabled: bool,
 }
 
 impl ApiConfig {
@@ -328,12 +346,15 @@ impl ApiConfig {
             .map_err(ConfigError::InvalidDbPool)?;
         let opportunity_freshness = opportunity_freshness_from_lookup(|name| env::var(name).ok());
 
+        let mcp_enabled = parse_mcp_enabled(env::var("ISKWORKS_MCP_ENABLED").ok().as_deref())?;
+
         Ok(Self {
             database_url,
             listen_addr,
             metrics_addr,
             db_pool,
             opportunity_freshness,
+            mcp_enabled,
         })
     }
 }
@@ -372,6 +393,8 @@ pub enum ConfigError {
     InvalidListenAddr,
     #[error("ISKWORKS_METRICS_ADDR must be a valid socket address")]
     InvalidMetricsAddr,
+    #[error("ISKWORKS_MCP_ENABLED must be true or false")]
+    InvalidMcpEnabled,
     #[error("{0}")]
     InvalidDbPool(String),
     #[error(
@@ -613,6 +636,24 @@ mod auth_mode_tests {
     use tower::ServiceExt;
 
     use crate::test_support::EmptyWorkspaceRepository;
+
+    #[test]
+    fn mcp_is_on_unless_turned_off_and_a_typo_is_an_error() {
+        for on in [
+            None,
+            Some(""),
+            Some(" "),
+            Some("true"),
+            Some("YES"),
+            Some("1"),
+        ] {
+            assert!(parse_mcp_enabled(on).unwrap(), "{on:?}");
+        }
+        for off in ["false", " FALSE ", "0", "no"] {
+            assert!(!parse_mcp_enabled(Some(off)).unwrap(), "{off:?}");
+        }
+        assert!(parse_mcp_enabled(Some("off")).is_err());
+    }
 
     #[test]
     fn parse_bool_flag_only_accepts_explicit_affirmatives() {
