@@ -137,6 +137,11 @@ impl AdminUsersRepository for PgAdminRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(map_error)?;
+            sqlx::query("DELETE FROM access_tokens WHERE user_id = $1")
+                .bind(id.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_error)?;
         }
         tx.commit().await.map_err(map_error)?;
         Ok(true)
@@ -153,8 +158,13 @@ impl AdminUsersRepository for PgAdminRepository {
         let Some(workspace_id) = workspace_id else {
             return Ok(false);
         };
-        // Drop the sessions first so nothing can resolve mid-erase.
+        // Drop the sessions and access tokens first so nothing can resolve mid-erase.
         sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_error)?;
+        sqlx::query("DELETE FROM access_tokens WHERE user_id = $1")
             .bind(id.0)
             .execute(&mut *tx)
             .await

@@ -201,3 +201,20 @@ async fn resolving_does_not_wait_for_a_locked_row(pool: PgPool) {
     assert!(resolved.is_some(), "the erase has not committed yet");
     erase.rollback().await.unwrap();
 }
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn disabling_a_user_removes_their_tokens_for_good(pool: PgPool) {
+    let repo = PgAccessTokenRepository::new(pool.clone());
+    let admin = PgAdminRepository::new(pool.clone());
+    let (a, b) = (provision(&pool, 1).await, provision(&pool, 2).await);
+    let now = Utc::now();
+    insert(&repo, new_token(&a, "a", now)).await;
+    insert(&repo, new_token(&b, "b", now)).await;
+
+    assert!(admin.set_user_disabled(a.id, true).await.unwrap());
+    assert!(repo.list(a.id).await.unwrap().is_empty());
+    assert!(admin.set_user_disabled(a.id, false).await.unwrap());
+    assert_eq!(repo.resolve("a", now).await.unwrap(), None);
+    assert!(repo.resolve("b", now).await.unwrap().is_some());
+}

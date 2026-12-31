@@ -41,6 +41,8 @@ async fn seed(pool: &PgPool, w: Uuid, o: Uuid, sde: Uuid, suffix: i64) {
     let (psrc, obatch, obs, ibatch, ifile, psnap) = (id(), id(), id(), id(), id(), id());
     let c = 900_000 + suffix;
 
+    exec(pool, format!("INSERT INTO access_tokens (id, user_id, name, token_hash, token_hint, created_at, expires_at) SELECT '{}', id, 'Agent', 'token{suffix}', 'a1b2', now(), now() + interval '30 days' FROM users WHERE workspace_id = '{w}'", id())).await;
+
     // ESI.
     exec(pool, format!("INSERT INTO eve_connections (id, workspace_id, owner_id, eve_character_id, character_name, status, granted_scopes, connected_at, updated_at) VALUES ('{conn}','{w}','{o}',{c},'Alt {suffix}','connected','{{}}',now(),now())")).await;
     exec(pool, format!("INSERT INTO eve_connection_tokens (connection_id, refresh_token_envelope, updated_at) VALUES ('{conn}','{{}}',now())")).await;
@@ -93,6 +95,7 @@ async fn seed(pool: &PgPool, w: Uuid, o: Uuid, sde: Uuid, suffix: i64) {
 
 /// Every table the seed touches (plus cascaded children), for before/after counts.
 const SEEDED_TABLES: &[&str] = &[
+    "access_tokens",
     "eve_connections",
     "eve_connection_tokens",
     "eve_oauth_pending_authorizations",
