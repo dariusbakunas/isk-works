@@ -446,6 +446,7 @@ pub(crate) struct EpicSummary {
     pub(crate) order: Order,
     pub(crate) status: OrderStatus,
     pub(crate) rollup: OrderRequirementRollup,
+    pub(crate) unmet: Vec<UnmetRequirement>,
 }
 
 /// The Epics behind the Board's list and the MCP overview.
@@ -474,6 +475,7 @@ pub(crate) async fn epic_summaries(
             order: detail.order,
             status: detail.status,
             rollup: detail.rollup,
+            unmet: unmet_requirements(&detail.requirements),
         });
     }
     Ok(summaries)

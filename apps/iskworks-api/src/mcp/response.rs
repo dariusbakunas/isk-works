@@ -1,6 +1,6 @@
 //! What every tool's answer has in common.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use rmcp::ErrorData;
@@ -85,6 +85,11 @@ impl IntoCallToolResult for ToolFailure {
         }
         Ok(CallToolResult::error(vec![ContentBlock::text(self.message)]).into())
     }
+}
+
+/// Whether a price is too old to pass on without saying so.
+pub(crate) fn is_old_price(observed_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - observed_at > Duration::days(1)
 }
 
 /// ISK as a decimal string with two places.

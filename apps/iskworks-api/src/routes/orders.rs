@@ -46,6 +46,7 @@ use recording::*;
 use requirement_tickets::*;
 use tickets::*;
 use views::*;
+pub(crate) use views::{UnmetReason, UnmetRequirement};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()

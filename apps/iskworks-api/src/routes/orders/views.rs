@@ -222,3 +222,190 @@ pub(super) fn order_detail_response(
         inventory: None,
     }
 }
+
+/// Something an Epic still waits for, as the MCP overview tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnmetRequirement {
+    pub(crate) name: String,
+    pub(crate) kind: RequirementKind,
+    /// How many the plan buys or makes, beyond what it takes from stock.
+    pub(crate) quantity: u64,
+    pub(crate) reason: UnmetReason,
+    /// The ticket it waits on.
+    pub(crate) ticket: Option<String>,
+}
+
+/// In the order an Epic's list shows them: what the user can act on first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum UnmetReason {
+    /// The producing ticket is complete, but the Epic doesn't hold the whole
+    /// output, usually because it was never recorded as inventory.
+    OutputNotHeld,
+    NoTicket,
+    TicketTodo,
+    TicketInProgress,
+}
+
+/// The requirements that aren't satisfied yet, one entry per item and ticket.
+pub(super) fn unmet_requirements(requirements: &[OrderRequirementView]) -> Vec<UnmetRequirement> {
+    let mut unmet: Vec<UnmetRequirement> = Vec::new();
+    for view in requirements
+        .iter()
+        .filter(|view| !view.state.is_satisfied())
+    {
+        let (reason, ticket) = waits_on(view);
+        let requirement = &view.requirement;
+        let listed = unmet.iter_mut().find(|listed| {
+            listed.name == requirement.captured_name
+                && listed.kind == requirement.kind
+                && listed.reason == reason
+                && listed.ticket.as_deref() == ticket
+        });
+        match listed {
+            Some(listed) => {
+                listed.quantity = listed.quantity.saturating_add(requirement.fresh_quantity);
+            }
+            None => unmet.push(UnmetRequirement {
+                name: requirement.captured_name.clone(),
+                kind: requirement.kind,
+                quantity: requirement.fresh_quantity,
+                reason,
+                ticket: ticket.map(ToString::to_string),
+            }),
+        }
+    }
+    unmet.sort_by_key(|unmet| unmet.reason);
+    unmet
+}
+
+fn waits_on(view: &OrderRequirementView) -> (UnmetReason, Option<&str>) {
+    if view.state == RequirementFulfillmentState::NeedsAction {
+        return (UnmetReason::NoTicket, None);
+    }
+    view.linked_tickets
+        .iter()
+        .filter_map(|ticket| {
+            let reason = match ticket.status {
+                TicketStatus::Todo => UnmetReason::TicketTodo,
+                TicketStatus::InProgress => UnmetReason::TicketInProgress,
+                TicketStatus::Complete if ticket.producer => UnmetReason::OutputNotHeld,
+                // A finished purchase already counts; the rest is elsewhere.
+                TicketStatus::Complete | TicketStatus::Canceled => return None,
+            };
+            Some((reason, Some(ticket.display_id.as_str())))
+        })
+        .min_by_key(|(reason, _)| *reason)
+        .unwrap_or((UnmetReason::NoTicket, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use iskworks_core::FulfillmentScope;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn view(
+        name: &str,
+        kind: RequirementKind,
+        state: RequirementFulfillmentState,
+        tickets: &[(&str, TicketStatus)],
+    ) -> OrderRequirementView {
+        OrderRequirementView {
+            requirement: OrderRequirement {
+                id: OrderRequirementId::new(),
+                order_id: OrderId(Uuid::from_u128(1)),
+                type_id: name.len() as i64,
+                captured_name: name.into(),
+                kind,
+                source_build_id: None,
+                required_quantity: 12,
+                fulfillment_scope: FulfillmentScope::Missing,
+                reused_quantity: 2,
+                fresh_quantity: 10,
+                estimated_unit_cost: None,
+                estimated_line_total: None,
+                reused_line_total: None,
+                operation_occurrence_key: None,
+                child_occurrence_key: None,
+                inventory_unit_basis: None,
+                child_produced_quantity: None,
+                child_consumed_quantity: None,
+                child_surplus_quantity: None,
+                child_surplus_retained_basis: None,
+                child_consumed_cost: None,
+                dependency_id: None,
+                price_evidence: None,
+            },
+            state,
+            linked_tickets: tickets
+                .iter()
+                .map(|(display_id, status)| LinkedTicketRef {
+                    id: TicketId::new(),
+                    display_id: (*display_id).into(),
+                    status: *status,
+                    allocated_quantity: 10,
+                    producer: kind != RequirementKind::Buy,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn what_an_epic_waits_for_says_why_with_the_actionable_first() {
+        use RequirementFulfillmentState::{InventorySatisfied, Linked, NeedsAction, Satisfied};
+        use RequirementKind::{Build, Buy, React};
+        let unmet = unmet_requirements(&[
+            view("In stock", Buy, InventorySatisfied, &[]),
+            view(
+                "Done",
+                Build,
+                Satisfied,
+                &[("MFG-1", TicketStatus::Complete)],
+            ),
+            view(
+                "Running",
+                React,
+                Linked,
+                &[("RXN-2", TicketStatus::InProgress)],
+            ),
+            view("Planned", Buy, Linked, &[("ACQ-3", TicketStatus::Todo)]),
+            // Bought in part: the rest needs a new ticket.
+            view(
+                "Partly",
+                Buy,
+                NeedsAction,
+                &[("ACQ-4", TicketStatus::Complete)],
+            ),
+            view("Vexor", Build, Linked, &[("MFG-5", TicketStatus::Complete)]),
+        ]);
+        let shown: Vec<_> = unmet
+            .iter()
+            .map(|unmet| (unmet.name.as_str(), unmet.reason, unmet.ticket.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Vexor", UnmetReason::OutputNotHeld, Some("MFG-5")),
+                ("Partly", UnmetReason::NoTicket, None),
+                ("Planned", UnmetReason::TicketTodo, Some("ACQ-3")),
+                ("Running", UnmetReason::TicketInProgress, Some("RXN-2")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_several_steps_need_is_listed_once() {
+        let isogen = || {
+            view(
+                "Isogen",
+                RequirementKind::Buy,
+                RequirementFulfillmentState::NeedsAction,
+                &[],
+            )
+        };
+        let unmet = unmet_requirements(&[isogen(), isogen()]);
+        assert_eq!(unmet.len(), 1);
+        assert_eq!(unmet[0].quantity, 20);
+    }
+}

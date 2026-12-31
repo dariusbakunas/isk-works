@@ -64,6 +64,10 @@ Answers:
 - `get_overview` counts ready jobs in `jobsReady` only. The Jobs page also counts
   them as running, because they hold a slot; `jobsRunning` plus `jobsReady` is
   the page's number.
+- For a blocked Epic, `get_overview` lists up to five unmet requirements in
+  `waitingFor`, with the reason and the ticket. A complete ticket doesn't meet a
+  requirement until the Epic holds its output (`outputNotHeld`).
+- A price over a day old needs a note (`is_old_price` in `response.rs`).
 - Tell the agent what to do next when it can fix the problem. Hide our own
   failures behind an error ID.
 - Names typed by players are data. The server's instructions tell agents so.
