@@ -59,6 +59,14 @@ impl From<AccessTokenSummary> for AccessTokenDto {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessTokensDto {
+    /// `ISKWORKS_MCP_ENABLED`: whether these tokens open anything right now.
+    mcp_enabled: bool,
+    tokens: Vec<AccessTokenDto>,
+}
+
 // No `Debug`: it holds the raw token.
 #[derive(Serialize)]
 struct CreatedAccessTokenDto {
@@ -91,14 +99,17 @@ fn token_error(error: AccessTokenError) -> ApiError {
 
 async fn list_access_tokens(
     State(state): State<AppState>,
-) -> Result<Json<Vec<AccessTokenDto>>, ApiError> {
+) -> Result<Json<AccessTokensDto>, ApiError> {
     let user_id = current_user_id()?;
     let tokens = state
         .access_token_service()?
         .list(user_id)
         .await
         .map_err(AuthApplicationError::Persistence)?;
-    Ok(Json(tokens.into_iter().map(Into::into).collect()))
+    Ok(Json(AccessTokensDto {
+        mcp_enabled: state.mcp_enabled,
+        tokens: tokens.into_iter().map(Into::into).collect(),
+    }))
 }
 
 async fn create_access_token(
