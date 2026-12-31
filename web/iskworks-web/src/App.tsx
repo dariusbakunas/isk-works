@@ -13,11 +13,13 @@ import { CommandPalette } from "./components/navigation/command-palette";
 import { MobileNav } from "./components/navigation/mobile-nav";
 import { NavigationRail } from "./components/navigation/navigation-rail";
 import type { PaletteEntry } from "./components/navigation/palette-search";
+import { AGENT_ACCESS_PATH } from "./components/navigation/registry";
 import { useNavPinned } from "./components/navigation/use-nav-pinned";
 import { useNavRecents } from "./components/navigation/use-nav-recents";
 import { ToolWindowLayer } from "./components/tool-windows/tool-window-layer";
 import { toolWindowPaletteActions } from "./components/tool-windows/palette-actions";
 import { ToolWindowsProvider, useToolWindows } from "./components/tool-windows/tool-windows-context";
+import { AgentAccessPage } from "./features/agent-access/agent-access-page";
 import { AdminPage } from "./features/admin/admin-page";
 import { LoginPage } from "./features/auth/login-page";
 import {
@@ -388,6 +390,8 @@ function ProtectedShell({
         <Route path="/settings" element={<Navigate replace to="/characters" />} />
         <Route path="/settings/eve" element={<Navigate replace to="/characters" />} />
         <Route path="/settings/eve/callback" element={<EveCallbackPage />} />
+        {/* Tokens belong to a signed-in user; local mode without sign-in has none. */}
+        <Route path={AGENT_ACCESS_PATH} element={characterName ? <AgentAccessPage /> : <Navigate replace to="/" />} />
         <Route path="/admin/*" element={<AdminPage isAdmin={isAdmin} />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

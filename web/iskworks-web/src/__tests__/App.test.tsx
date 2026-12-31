@@ -732,6 +732,34 @@ describe("App routes", () => {
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
 
+  function stubAgentAccess(session: () => unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/session")) return session();
+        if (url.endsWith("/api/workspace")) return mockResponse(configuredWorkspace);
+        if (url.endsWith("/api/access-tokens")) return mockResponse({ mcpEnabled: true, tokens: [] });
+        if (url.endsWith("/api/esi/status")) return mockResponse({ downtime: false, retryAfterSeconds: null });
+        return new Promise<Response>(() => {});
+      }),
+    );
+  }
+  const signInOff = () =>
+    mockResponse({ error: { code: "auth_not_configured", message: "EVE SSO login is not configured." } }, false, 503);
+
+  test("Agent access has its own page, for signed-in users only", async () => {
+    stubAgentAccess(() => mockResponse(authenticatedSession));
+    const { unmount } = renderApp("/settings/agent-access");
+    expect(await screen.findByRole("heading", { name: "Agent access" })).toBeInTheDocument();
+    unmount();
+
+    stubAgentAccess(signInOff);
+    renderApp("/settings/agent-access");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/));
+    expect(screen.queryByRole("heading", { name: "Agent access" })).not.toBeInTheDocument();
+  });
+
   test("⌘K opens the command palette and Enter goes to the chosen page", async () => {
     mockFetchSequence([configuredWorkspace, []]);
     const user = userEvent.setup();

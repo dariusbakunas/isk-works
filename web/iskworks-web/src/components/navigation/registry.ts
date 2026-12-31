@@ -158,6 +158,9 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
+/** Opened from the account menu and ⌘K; not a nav item, so the rail doesn't show it. */
+export const AGENT_ACCESS_PATH = "/settings/agent-access";
+
 export const adminNavItem: NavItem = { label: "Admin", path: "/admin", icon: Shield };
 
 /** Every nav item in display order, with Admin last for admins. */
