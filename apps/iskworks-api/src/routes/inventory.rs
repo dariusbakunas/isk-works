@@ -77,49 +77,49 @@ enum InventoryListScope {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct InventoryItemResponse {
-    balance: InventoryBalance,
-    group_name: Option<String>,
-    packaged_volume_m3: Option<String>,
-    total_volume_m3: Option<String>,
-    reserved_quantity: u64,
+pub(crate) struct InventoryItemResponse {
+    pub(crate) balance: InventoryBalance,
+    pub(crate) group_name: Option<String>,
+    pub(crate) packaged_volume_m3: Option<String>,
+    pub(crate) total_volume_m3: Option<String>,
+    pub(crate) reserved_quantity: u64,
     /// Physical minus reserved, unclamped: a shortfall (reserved exceeding
     /// physical stock) surfaces as a real negative number rather than
     /// disappearing at zero -- see `order::reporting_available_quantity`.
-    available_quantity: i64,
-    cost_quality: CostInputQuality,
-    current_price: Option<Money>,
-    current_value: Option<Money>,
-    historical_difference: Option<MoneyDelta>,
-    historical_comparison_complete: bool,
+    pub(crate) available_quantity: i64,
+    pub(crate) cost_quality: CostInputQuality,
+    pub(crate) current_price: Option<Money>,
+    pub(crate) current_value: Option<Money>,
+    pub(crate) historical_difference: Option<MoneyDelta>,
+    pub(crate) historical_comparison_complete: bool,
     /// Set only when pricing came from an explicitly-selected `?priceSourceId=`
     /// Manual Price List -- `None` (alongside `marketRegionId`/`marketLocationId`
     /// being set instead) when priced against the workspace's default
     /// `MarketScope`, which has no `PriceSource` identity at all.
-    price_source_id: Option<PriceSourceId>,
-    price_source_name: Option<String>,
+    pub(crate) price_source_id: Option<PriceSourceId>,
+    pub(crate) price_source_name: Option<String>,
     /// The default-`MarketScope` counterpart to `price_source_id` --
     /// mutually exclusive with it, same reasoning.
-    market_region_id: Option<i64>,
-    market_location_id: Option<i64>,
-    price_source_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) market_region_id: Option<i64>,
+    pub(crate) market_location_id: Option<i64>,
+    pub(crate) price_source_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     /// `None` means no ESI observation exists for this type -- never
     /// coerced to zero, since ESI never emits a zero-quantity asset row
     /// and a real "observed nothing" and "never observed" are different
     /// facts. See `ProductionRepository::list_esi_observations`.
-    esi_observed_quantity: Option<u64>,
-    ignored_esi_quantity: Option<u64>,
-    included_esi_quantity: Option<u64>,
-    esi_observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) esi_observed_quantity: Option<u64>,
+    pub(crate) ignored_esi_quantity: Option<u64>,
+    pub(crate) included_esi_quantity: Option<u64>,
+    pub(crate) esi_observed_at: Option<chrono::DateTime<chrono::Utc>>,
     /// The part of `reserved_quantity` already in an industry job (see
     /// `ProductionRepository::in_job_quantities`): gone from ESI's view, but
     /// still owned until the ticket records.
-    in_jobs_quantity: u64,
+    pub(crate) in_jobs_quantity: u64,
     /// `included_esi_quantity + in_jobs_quantity - balance.quantity`.
     /// Present only alongside an actual observation, for the same reason
     /// as above.
-    reconciliation_difference: Option<i64>,
-    warnings: Vec<String>,
+    pub(crate) reconciliation_difference: Option<i64>,
+    pub(crate) warnings: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,38 +141,27 @@ async fn list_inventory(
     Query(query): Query<InventoryQuery>,
 ) -> Result<Json<Vec<InventoryItemResponse>>, ApiError> {
     let (workspace_id, owner_id) = workspace_context(&state).await?;
-    let balances = state
-        .inventory_repository()?
-        .list_balances(workspace_id, owner_id)
-        .await?;
-    let observations = state.list_esi_observations(workspace_id, owner_id).await?;
     let source = inventory_pricing_source(&state, workspace_id, query.price_source_id).await?;
-
     let response = match query.scope {
         InventoryListScope::Tracked => {
-            list_tracked_inventory(
-                &state,
-                workspace_id,
-                owner_id,
-                balances,
-                &observations,
-                &source,
-            )
-            .await?
+            list_tracked_inventory(&state, workspace_id, owner_id, &source).await?
         }
         InventoryListScope::Untracked => {
-            list_untracked_inventory(
-                &state,
-                workspace_id,
-                owner_id,
-                &balances,
-                &observations,
-                &source,
-            )
-            .await?
+            list_untracked_inventory(&state, workspace_id, owner_id, &source).await?
         }
     };
     Ok(Json(response))
+}
+
+/// The tracked list priced at the workspace's default market, which neither
+/// fetches prices nor asks for them.
+pub(crate) async fn tracked_stock(
+    state: &AppState,
+    workspace_id: WorkspaceId,
+    owner_id: iskworks_core::OwnerId,
+) -> Result<Vec<InventoryItemResponse>, ApiError> {
+    let source = inventory_pricing_source(state, workspace_id, None).await?;
+    list_tracked_inventory(state, workspace_id, owner_id, &source).await
 }
 
 /// The default view: every `inventory_balances` row the user has actually
@@ -183,10 +172,13 @@ async fn list_tracked_inventory(
     state: &AppState,
     workspace_id: WorkspaceId,
     owner_id: iskworks_core::OwnerId,
-    balances: Vec<InventoryBalance>,
-    observations: &std::collections::BTreeMap<i64, EsiObservation>,
     source: &InventoryPricingSource,
 ) -> Result<Vec<InventoryItemResponse>, ApiError> {
+    let balances = state
+        .inventory_repository()?
+        .list_balances(workspace_id, owner_id)
+        .await?;
+    let observations = state.list_esi_observations(workspace_id, owner_id).await?;
     let coverage = inventory_market_coverage(state, workspace_id, source, &balances).await?;
     let coverage_by_type: std::collections::BTreeMap<_, _> = coverage
         .into_iter()
@@ -253,10 +245,13 @@ async fn list_untracked_inventory(
     state: &AppState,
     workspace_id: WorkspaceId,
     owner_id: iskworks_core::OwnerId,
-    balances: &[InventoryBalance],
-    observations: &std::collections::BTreeMap<i64, EsiObservation>,
     source: &InventoryPricingSource,
 ) -> Result<Vec<InventoryItemResponse>, ApiError> {
+    let balances = state
+        .inventory_repository()?
+        .list_balances(workspace_id, owner_id)
+        .await?;
+    let observations = state.list_esi_observations(workspace_id, owner_id).await?;
     let known_type_ids: std::collections::BTreeSet<i64> =
         balances.iter().map(|balance| balance.key.type_id).collect();
     let phantom_type_ids: Vec<i64> = observations

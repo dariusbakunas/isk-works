@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use chrono::Duration;
 use iskworks_core::AccessTokenService;
 use iskworks_storage::{
-    PgAccessTokenRepository, PgEsiRepository, PgInventoryRepository, PgMarketRepository,
-    PgOrderRepository, PgSdeRepository, PgWorkspaceRepository,
+    PgAccessTokenRepository, PgEsiRepository, PgFacilityRepository, PgIndustryRepository,
+    PgInventoryRepository, PgMarketRepository, PgOrderRepository, PgProductionRepository,
+    PgSdeRepository, PgWorkspaceRepository,
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -15,20 +16,82 @@ use uuid::Uuid;
 use super::*;
 use crate::auth::tests::{login_and_extract_cookie, service_with_identity};
 
-/// What to call each tool with. A tool without an entry fails the test.
-fn calls(tool: &str) -> Vec<Value> {
+/// One user's token and what only they have.
+struct Seeded {
+    user: UserId,
+    token: String,
+    name: &'static str,
+    build: Uuid,
+    /// Tritanium in stock. Tells the users apart where no name shows.
+    owned: u64,
+}
+
+/// What to call each tool with, and what only this user's answer has. A
+/// tool without an entry fails the test.
+fn calls(tool: &str, me: &Seeded) -> Vec<(Value, String)> {
+    let name = me.name;
+    let epic = format!("{name} Epic");
     match tool {
-        "get_overview" => vec![json!({})],
-        "list_jobs" => vec![json!({"state": "active"}), json!({"state": "finished"})],
-        "list_market_orders" => vec![json!({})],
+        "get_overview" => vec![(json!({}), epic)],
+        "list_jobs" => vec![
+            (json!({"state": "active"}), name.into()),
+            (json!({"state": "finished"}), name.into()),
+        ],
+        "list_market_orders" => vec![(json!({}), name.into())],
+        "get_inventory" => vec![
+            (
+                json!({"view": "stock"}),
+                format!("\"quantity\":{}", me.owned),
+            ),
+            (json!({"view": "shortages"}), epic),
+        ],
+        "get_build_plan" => vec![
+            (json!({}), format!("{name} Rifters")),
+            (json!({"build": me.build}), format!("{name} Rifters")),
+        ],
+        "find_opportunities" => vec![(json!({"scope": "t1-frigates"}), format!("{name} Yard"))],
+        "get_skills" => vec![(json!({"character": name}), "Industry".into())],
+        "lookup_item" => vec![(
+            json!({"item": "tritanium"}),
+            format!("\"owned\":{}", me.owned),
+        )],
         other => panic!("add a case for {other}, and data for it in `seed`"),
     }
+}
+
+/// Calls naming something of another user's, and the same call naming
+/// something that doesn't exist. Both must get the same answer.
+fn foreign(other: &Seeded) -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "get_build_plan",
+            json!({"build": other.build}),
+            json!({"build": Uuid::new_v4()}),
+        ),
+        (
+            "get_build_plan",
+            json!({"build": format!("{} Rifters", other.name)}),
+            json!({"build": "Nobody's Rifters"}),
+        ),
+        (
+            "find_opportunities",
+            json!({"scope": "t1-frigates", "facility": format!("{} Yard", other.name)}),
+            json!({"scope": "t1-frigates", "facility": "Nobody's Yard"}),
+        ),
+        (
+            "get_skills",
+            json!({"character": other.name}),
+            json!({"character": "Nobody"}),
+        ),
+    ]
 }
 
 /// Tables a call may change: the token's last use, and the market demand
 /// that opening the matching page registers as well.
 const MAY_CHANGE: &[&str] = &[
     "access_tokens",
+    "industry_adjusted_price_refresh_state",
+    "industry_system_cost_index_registrations",
     "market_price_source_configs",
     "market_source_coverage",
     "price_sources",
@@ -41,6 +104,9 @@ fn app(pool: &PgPool, character_id: i64, name: &str) -> Router {
     build_router(
         AppState::new(Arc::new(PgWorkspaceRepository::new(pool.clone())))
             .with_sde_repository(Arc::new(PgSdeRepository::new(pool.clone())))
+            .with_industry_repository(Arc::new(PgIndustryRepository::new(pool.clone())))
+            .with_facility_repository(Arc::new(PgFacilityRepository::new(pool.clone())))
+            .with_production_repository(Arc::new(PgProductionRepository::new(pool.clone())))
             .with_inventory_repository(Arc::new(PgInventoryRepository::new(pool.clone())))
             .with_order_repository(orders.clone())
             .with_inventory_runway_repository(orders)
@@ -62,9 +128,30 @@ async fn exec(pool: &PgPool, sql: String) {
     }
 }
 
-/// Signs a user in and gives them a character, jobs, an order and an Epic,
-/// all named after them. Returns their user id and token.
-async fn seed(pool: &PgPool, character_id: i64, name: &str) -> (UserId, String) {
+/// The Rifter, its blueprint and minerals, and one skill.
+async fn seed_static_data(pool: &PgPool) -> Uuid {
+    let i = Uuid::new_v4();
+    exec(pool, format!("
+        INSERT INTO sde_imports (id, source_version, source_label, source_checksum, status, active, started_at, completed_at, category_count, group_count, meta_group_count, classified_type_count) VALUES ('{i}','v1','test','mcp','active',true,now(),now(),3,4,1,1);
+        INSERT INTO sde_categories (import_id, category_id, name_en, published) VALUES ('{i}',4,'Material',true),('{i}',6,'Ship',true),('{i}',9,'Blueprint',true),('{i}',16,'Skill',true);
+        INSERT INTO sde_groups (import_id, group_id, name_en, category_id, published) VALUES ('{i}',18,'Mineral',4,true),('{i}',25,'Frigate',6,true),('{i}',105,'Frigate Blueprint',9,true),('{i}',268,'Production',16,true);
+        INSERT INTO sde_meta_groups (import_id, meta_group_id, name_en) VALUES ('{i}',1,'Tech I');
+        INSERT INTO sde_market_groups (import_id, market_group_id, name_en) VALUES ('{i}',1857,'Minerals'),('{i}',64,'Frigates');
+        INSERT INTO sde_types (import_id, type_id, name_en, group_id, group_name_en, market_group_id, meta_group_id, published) VALUES
+          ('{i}',34,'Tritanium',18,'Mineral',1857,NULL,true),('{i}',35,'Pyerite',18,'Mineral',1857,NULL,true),
+          ('{i}',587,'Rifter',25,'Frigate',64,1,true),('{i}',691,'Rifter Blueprint',105,'Frigate Blueprint',NULL,NULL,true),
+          ('{i}',3380,'Industry',268,'Production',NULL,NULL,true);
+        INSERT INTO sde_skills (import_id, type_id, rank, primary_attribute, secondary_attribute, omega_only) VALUES ('{i}',3380,1,'memory','intelligence',false);
+        INSERT INTO sde_blueprint_activities (import_id, blueprint_type_id, activity, duration_seconds) VALUES ('{i}',691,'manufacturing',6000);
+        INSERT INTO sde_blueprint_activity_materials (import_id, blueprint_type_id, activity, material_type_id, quantity, position) VALUES ('{i}',691,'manufacturing',34,32000,0),('{i}',691,'manufacturing',35,6000,1);
+        INSERT INTO sde_blueprint_activity_products (import_id, blueprint_type_id, activity, product_type_id, quantity, position) VALUES ('{i}',691,'manufacturing',587,1,0);
+    ")).await;
+    i
+}
+
+/// Signs a user in and gives them a character with skills, jobs, an order,
+/// an Epic, a planned Build, a facility and stock, named after them.
+async fn seed(pool: &PgPool, sde: Uuid, character_id: i64, name: &'static str) -> Seeded {
     login_and_extract_cookie(&app(pool, character_id, name), "any-code").await;
     let row = sqlx::query(
         "SELECT u.id AS user_id, w.id AS workspace_id, w.owner_id
@@ -106,14 +193,48 @@ async fn seed(pool: &PgPool, character_id: i64, name: &str) -> (UserId, String) 
     exec(pool, format!("INSERT INTO character_market_orders (connection_id, order_id, type_id, region_id, location_id, order_side, is_corporation, price, volume_total, volume_remain, min_volume, order_range, issued_at, duration_days, first_seen_at, last_seen_at) VALUES ('{connection}',{character_id},587,10000002,{facility},'sell',false,1000000,5,5,1,32767,now(),90,now(),now())")).await;
     let (snapshot, order) = (Uuid::new_v4(), Uuid::new_v4());
     exec(pool, format!("INSERT INTO price_snapshots (id, workspace_id, captured_source_name, captured_source_revision, purpose, created_at) VALUES ('{snapshot}','{w}','Prices',1,'build_planning',now())")).await;
-    exec(pool, format!("INSERT INTO orders (id, workspace_id, owner_id, source_build_revision, display_name, runs, recipe_fingerprint, price_snapshot_id, estimated_material_cost, missing_price_count, created_at, updated_at) VALUES ('{order}','{w}','{o}',1,'{name} Epic',1,'fp','{snapshot}',0,0,now(),now())")).await;
+    exec(pool, format!("INSERT INTO orders (id, workspace_id, owner_id, source_build_revision, display_name, runs, recipe_fingerprint, price_snapshot_id, estimated_material_cost, missing_price_count, planning_snapshot_version, created_at, updated_at) VALUES ('{order}','{w}','{o}',1,'{name} Epic',1,'fp','{snapshot}',0,0,3,now(),now())")).await;
     exec(pool, format!("INSERT INTO order_requirements (id, order_id, type_id, captured_name, kind, required_quantity, fresh_quantity) VALUES ('{}','{order}',34,'Tritanium','buy',5,5)", Uuid::new_v4())).await;
+
+    exec(pool, format!("INSERT INTO order_requirements (id, order_id, type_id, captured_name, kind, required_quantity, fresh_quantity) VALUES ('{}','{order}',35,'Pyerite','buy',500,500)", Uuid::new_v4())).await;
+
+    let scopes = format!(
+        "ARRAY['{}','{}']",
+        iskworks_esi::SKILLS_SCOPE,
+        iskworks_esi::SKILL_QUEUE_SCOPE
+    );
+    exec(
+        pool,
+        format!("UPDATE eve_connections SET granted_scopes = {scopes} WHERE id = '{connection}'"),
+    )
+    .await;
+    let skills = json!({"total_sp": character_id * 1000, "unallocated_sp": 0, "skills": [
+        {"skill_id": 3380, "trained_skill_level": 5, "active_skill_level": 5, "skillpoints_in_skill": 256_000},
+    ]});
+    exec(pool, format!("INSERT INTO character_source_sync_state (connection_id, source_kind, refresh_state, summary, observed_at) VALUES ('{connection}','skills','current','{skills}',now()) ON CONFLICT (connection_id, source_kind) DO UPDATE SET refresh_state = excluded.refresh_state, summary = excluded.summary, observed_at = excluded.observed_at")).await;
+    exec(pool, format!("INSERT INTO industry_facility_profiles (id, workspace_id, display_name, facility_kind, role, solar_system_id, solar_system_name, security_class, manual_system_cost_index, created_at, updated_at) VALUES ('{}','{w}','{name} Yard','npc_station','manufacturing',30000142,'Jita','high_sec',0.05,now(),now())", Uuid::new_v4())).await;
+    let owned = character_id as u64;
+    exec(pool, format!("INSERT INTO inventory_balances (workspace_id, owner_id, type_id, captured_name, quantity, total_historical_cost, revision, last_activity_at) VALUES ('{w}','{o}',34,'Tritanium',{owned},5,1,now())")).await;
+    let build = Uuid::new_v4();
+    exec(pool, format!("
+        INSERT INTO builds (id, workspace_id, owner_id, display_name, product_type_id, product_name, product_quantity_per_run, source_sde_dataset_id, source_sde_version, recipe_fingerprint, runs, created_at, updated_at, recipe_kind, blueprint_type_id, blueprint_name, duration_seconds_per_run, plan_root_build_id) VALUES ('{build}','{w}','{o}','{name} Rifters',587,'Rifter',1,'{sde}','v1','fp',1,now(),now(),'manufacturing',691,'Rifter Blueprint',6000,'{build}');
+        INSERT INTO build_recipe_materials (build_id, type_id, captured_name, quantity_per_run, sort_order) VALUES ('{build}',34,'Tritanium',32000,0),('{build}',35,'Pyerite',6000,1);
+        INSERT INTO build_recipe_products (build_id, type_id, captured_name, quantity_per_run, sort_order) VALUES ('{build}',587,'Rifter',1,0);
+        INSERT INTO production_dependencies (workspace_id, plan_root_build_id, consumer_build_id, component_type_id, sourcing) VALUES ('{w}','{build}','{build}',34,'buy'),('{w}','{build}','{build}',35,'buy');
+        INSERT INTO build_draft_planning (build_id, planning_input, updated_at) VALUES ('{build}','{{\"blueprintSelection\":null}}',now());
+    ")).await;
 
     let created = AccessTokenService::new(PgAccessTokenRepository::new(pool.clone()))
         .create(user, "Agent", 30, Utc::now())
         .await
         .unwrap();
-    (user, created.token.expose().to_string())
+    Seeded {
+        user,
+        token: created.token.expose().to_string(),
+        name,
+        build,
+        owned,
+    }
 }
 
 /// A hash of every table's rows.
@@ -139,31 +260,45 @@ async fn contents(pool: &PgPool) -> BTreeMap<String, Option<String>> {
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
 async fn each_token_sees_only_its_own_workspace_and_changes_nothing(pool: PgPool) {
-    let (_, kira) = seed(&pool, 1001, "Kira").await;
-    let (_, mox) = seed(&pool, 2002, "Mox").await;
+    let sde = seed_static_data(&pool).await;
+    let kira = seed(&pool, sde, 1001, "Kira").await;
+    let mox = seed(&pool, sde, 2002, "Mox").await;
     let app = app(&pool, 1001, "Kira");
     let before = contents(&pool).await;
 
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-    let (_, _, listed) = send(&app, request(Some(&kira), &list)).await;
+    let (_, _, listed) = send(&app, request(Some(&kira.token), &list)).await;
     let listed = listed["result"]["tools"].as_array().unwrap().clone();
     assert!(!listed.is_empty());
-    for tool in listed {
-        let tool = tool["name"].as_str().unwrap();
-        for arguments in calls(tool) {
-            for (token, own, other) in [(&kira, "Kira", "Mox"), (&mox, "Mox", "Kira")] {
-                let ask = request(Some(token), &call(tool, arguments.clone()));
-                let (status, _, body) = send(&app, ask).await;
+    for (me, other) in [(&kira, &mox), (&mox, &kira)] {
+        let ask = |tool: &str, arguments: &Value| {
+            let ask = request(Some(&me.token), &call(tool, arguments.clone()));
+            let app = &app;
+            async move {
+                let (status, _, body) = send(app, ask).await;
                 assert_eq!(status, StatusCode::OK);
-                assert_eq!(body["result"]["isError"], false, "{tool}: {body}");
-                let data = body["result"]["structuredContent"]["data"].to_string();
-                assert!(data.contains(own), "{tool} {arguments}: {body}");
-                assert!(!body.to_string().contains(other), "{tool}: {body}");
-                if tool == "get_overview" {
-                    assert!(data.contains(&format!("{own} Epic")), "{body}");
-                    assert!(!body.to_string().contains("could not be loaded"), "{body}");
-                }
+                body["result"].clone()
             }
+        };
+        for tool in &listed {
+            let tool = tool["name"].as_str().unwrap();
+            for ((arguments, own), (_, others)) in
+                calls(tool, me).into_iter().zip(calls(tool, other))
+            {
+                let result = ask(tool, &arguments).await;
+                assert_eq!(result["isError"], false, "{tool}: {result}");
+                let data = result["structuredContent"]["data"].to_string();
+                assert!(data.contains(&own), "{tool} {arguments}: {result}");
+                let text = result.to_string();
+                assert!(!text.contains(other.name), "{tool}: {result}");
+                assert!(own == others || !data.contains(&others), "{tool}: {result}");
+                assert!(!text.contains("could not be loaded"), "{result}");
+            }
+        }
+        for (tool, theirs, nobodys) in foreign(other) {
+            let result = ask(tool, &theirs).await;
+            assert_eq!(result["isError"], true, "{tool} {theirs}: {result}");
+            assert_eq!(result, ask(tool, &nobodys).await, "{tool} {theirs}");
         }
     }
 
@@ -186,7 +321,8 @@ async fn each_token_sees_only_its_own_workspace_and_changes_nothing(pool: PgPool
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_cookie_opens_nothing_and_a_disabled_user_is_locked_out(pool: PgPool) {
-    let (user, token) = seed(&pool, 1001, "Kira").await;
+    let sde = seed_static_data(&pool).await;
+    let Seeded { user, token, .. } = seed(&pool, sde, 1001, "Kira").await;
     let app = app(&pool, 1001, "Kira");
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
 
@@ -208,4 +344,52 @@ async fn a_cookie_opens_nothing_and_a_disabled_user_is_locked_out(pool: PgPool) 
     let (status, _, disabled) = send(&app, request(Some(&token), &list)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(disabled, no_token);
+}
+
+/// Agents may loop over items, so a lookup leaves fetching to the worker
+/// and never moves a refresh that is already planned.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn looking_an_item_up_only_asks_for_its_price(pool: PgPool) {
+    let sde = seed_static_data(&pool).await;
+    let kira = seed(&pool, sde, 1001, "Kira").await;
+    let app = app(&pool, 1001, "Kira");
+    let look_up = || async {
+        let ask = call("lookup_item", json!({"item": "34"}));
+        let (_, _, body) = send(&app, request(Some(&kira.token), &ask)).await;
+        body["result"]["structuredContent"]["notes"].to_string()
+    };
+    let planned = || async {
+        sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+            "SELECT next_refresh_at FROM public_market_coverage WHERE type_id = 34",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert!(planned().await.is_empty());
+    assert!(look_up().await.contains("no price yet"));
+    assert_eq!(planned().await.len(), 1);
+
+    exec(
+        &pool,
+        "UPDATE public_market_coverage SET next_refresh_at = '2030-01-01T00:00:00Z'".into(),
+    )
+    .await;
+    look_up().await;
+    let later = "2030-01-01T00:00:00Z".parse().unwrap();
+    assert_eq!(planned().await, [Some(later)]);
+}
+
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_build_without_a_saved_plan_says_so(pool: PgPool) {
+    let sde = seed_static_data(&pool).await;
+    let kira = seed(&pool, sde, 1001, "Kira").await;
+    exec(&pool, "DELETE FROM build_draft_planning".into()).await;
+    let ask = call("get_build_plan", json!({"build": kira.build}));
+    let app = app(&pool, 1001, "Kira");
+    let (_, _, body) = send(&app, request(Some(&kira.token), &ask)).await;
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("no saved plan yet"), "{text}");
 }

@@ -29,6 +29,7 @@ mod operation_metrics;
 mod order_plan;
 mod pi_planner;
 mod planetary;
+mod price_demand;
 mod public_contracts;
 mod public_market;
 mod shopping_list;
@@ -46,6 +47,7 @@ pub use build_worksheet::{BuildWorksheetCoordinator, BuildWorksheetError};
 pub use calendar::{CalendarEntriesService, CalendarMilestone, CalendarRange, CalendarService};
 pub use character_roster::{
     CharacterDetail, CharacterRosterEntry, CharacterRosterService, IndustryJobDto,
+    SkillQueueEntryDto,
 };
 pub use character_sync::{AccessTokenProvider, CharacterSyncOutcome, CharacterSyncService};
 pub use contracts::{
@@ -101,6 +103,7 @@ pub use planetary::FakePlanetaryCharacters;
 pub use planetary::{
     PlanetaryCharacter, PlanetaryCharacterSource, PlanetaryOverview, PlanetaryService,
 };
+pub use price_demand::register_price_demand;
 pub use public_contracts::{
     ContractIngestSettings, ContractPassReport, ListRunReport, OfferedSummary, PublicContractBid,
     PublicContractDetail, PublicContractIngest, PublicContractItemLine, PublicContractRow,

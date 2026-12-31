@@ -525,6 +525,27 @@ impl BuildMaterialsCoordinator {
         Ok((revision, Some(planning)))
     }
 
+    /// What `build`'s saved plan costs today: the same figures the Build
+    /// page shows before anything is edited. `None` when it has no saved plan.
+    pub async fn saved_plan_cost(
+        &self,
+        workspace_id: WorkspaceId,
+        build: &iskworks_core::Build,
+    ) -> Result<Option<(BuildPlanRevision, BuildCostProjection)>, BuildMaterialsError> {
+        let Some(command) = self
+            .preview
+            .industry_service()
+            .reconstruct_preview_command(workspace_id, build)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (revision, cost) = self
+            .preview_plan_with_planning_cost(workspace_id, build.owner_id, command)
+            .await?;
+        Ok(cost.map(|cost| (revision, cost)))
+    }
+
     /// The frozen plan of one Build-backed ticket for `build` (whose `runs`
     /// the caller has already set to the ticket's runs): the coverage-aware
     /// snapshot ([`BuildPreviewCoordinator::calculate_epic_snapshot`]) with,

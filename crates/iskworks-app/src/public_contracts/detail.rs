@@ -134,7 +134,7 @@ impl PublicContractsService {
             .filter(|item| item.blueprint.is_none())
             .map(|item| item.type_id)
             .collect();
-        shared::register_price_demand(
+        crate::register_price_demand(
             &*self.market,
             workspace_id,
             price_scope,
@@ -142,7 +142,8 @@ impl PublicContractsService {
             &type_names,
             now,
         )
-        .await?;
+        .await
+        .map_err(crate::contracts::ContractsError::from)?;
         let market_types: Vec<i64> = market_types.into_iter().collect();
         let lowest_sells =
             shared::lowest_sells(&*self.market, workspace_id, price_scope, &market_types).await?;

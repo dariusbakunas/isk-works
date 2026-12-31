@@ -309,6 +309,34 @@ async fn the_sixty_first_request_in_a_minute_is_refused() {
     assert_eq!(body["error"]["code"], "rate_limited");
 }
 
+/// With the real tools: these fail for lack of data, but only after the
+/// limit let them through.
+#[tokio::test]
+async fn the_eleventh_heavy_call_in_a_minute_is_refused() {
+    let tokens = KnownTokens::default();
+    let token = token_for(&tokens, "Kira");
+    let state = state(tokens);
+    let app = endpoint(McpServer::new(state.clone())).with_state(state);
+    let refused = |tool: &'static str, arguments: Value| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            let (status, _, body) = send(&app, request(Some(&token), &call(tool, arguments))).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = body["result"]["content"][0]["text"].as_str().unwrap();
+            text.contains("10 times a minute")
+        }
+    };
+    let scope = || json!({"scope": "t1-frigates"});
+    for _ in 0..5 {
+        assert!(!refused("find_opportunities", scope()).await);
+        assert!(!refused("get_build_plan", json!({"build": "Rifters"})).await);
+    }
+    assert!(refused("find_opportunities", scope()).await);
+    assert!(refused("get_build_plan", json!({"build": "Rifters"})).await);
+    assert!(!refused("get_build_plan", json!({})).await);
+    assert!(!refused("lookup_item", json!({"item": "Rifter"})).await);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tool_that_takes_too_long_is_stopped() {
     let (app, token) = test_app();
@@ -412,7 +440,7 @@ fn even_a_trace_log_has_no_arguments_answers_or_tokens() {
         assert!(!text.contains("PRIVATE-ARGUMENT"), "{text}");
         assert!(!text.contains(&token) && !text.contains("Kira"), "{text}");
         assert!(
-            text.contains("mcp tool call") && text.contains("test_echo"),
+            text.contains("mcp tool call") && text.contains("test_echo") && text.contains("bytes="),
             "{text}"
         );
     });

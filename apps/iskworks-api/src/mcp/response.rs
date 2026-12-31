@@ -111,6 +111,20 @@ pub(crate) fn limit(requested: Option<u32>) -> Result<usize, ToolFailure> {
     }
 }
 
+/// Whether `text` contains `search`, ignoring case. No search matches all.
+pub(crate) fn matches(text: &str, search: Option<&str>) -> bool {
+    search.is_none_or(|search| text.to_lowercase().contains(&search.trim().to_lowercase()))
+}
+
+/// The first ten of `names`, then how many more there are.
+pub(crate) fn shortened<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.into_iter().collect();
+    match names.len().checked_sub(10) {
+        Some(more) if more > 0 => format!("{} and {more} more", names[..10].join(", ")),
+        _ => names.join(", "),
+    }
+}
+
 /// The user's character with this name, ignoring case.
 pub(crate) fn pick_character<'a>(
     wanted: &str,
@@ -146,6 +160,13 @@ mod tests {
         for bad in [0, 51] {
             assert!(limit(Some(bad)).unwrap_err().message.contains("1 and 50"));
         }
+    }
+
+    #[test]
+    fn a_long_list_of_names_is_cut() {
+        assert_eq!(shortened(["a", "b"]), "a, b");
+        assert_eq!(shortened(vec!["a"; 10]), ["a"; 10].join(", "));
+        assert!(shortened(vec!["a"; 12]).ends_with("a and 2 more"));
     }
 
     #[test]
