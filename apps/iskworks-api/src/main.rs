@@ -141,6 +141,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         invite_repository.clone();
     let auth_service =
         AuthService::from_env(user_repository, session_repository, invite_repository)?;
+    let access_token_repository = Arc::new(iskworks_storage::PgAccessTokenRepository::new(
+        repository.pool().clone(),
+    ));
     let admin_repository = Arc::new(iskworks_storage::PgAdminRepository::new(
         repository.pool().clone(),
     ));
@@ -201,6 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_esi_status(public_esi_transport)
         .with_esi(esi_repository, esi_service)
         .with_auth(auth_service)
+        .with_access_token_repository(access_token_repository)
         .with_admin_config(admin_config)
         .with_invite_admin_repository(invite_admin_repository)
         .with_admin_users_repository(admin_users_repository)

@@ -16,6 +16,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Transaction}
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod access_tokens;
 mod admin;
 mod assets;
 mod auth;
@@ -36,6 +37,7 @@ mod order;
 mod pool;
 mod pool_metrics;
 mod production;
+pub use access_tokens::PgAccessTokenRepository;
 pub use admin::PgAdminRepository;
 pub use assets::PgAssetBrowserRepository;
 pub use auth::{

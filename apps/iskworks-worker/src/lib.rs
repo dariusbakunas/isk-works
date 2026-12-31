@@ -171,6 +171,7 @@ async fn auth_gc_loop(worker: Arc<EvidenceWorker>, interval: Duration, cancel: C
                         sessions = outcome.sessions,
                         login_authorizations = outcome.login_authorizations,
                         link_authorizations = outcome.link_authorizations,
+                        access_tokens = outcome.access_tokens,
                         "purged expired auth rows"
                     ),
                     Err(error) => {

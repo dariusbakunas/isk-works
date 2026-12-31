@@ -9,6 +9,7 @@ use iskworks_sde::{
     NoopProgressReporter, SdeDatasetRequirements,
 };
 
+mod access_tokens;
 mod auth_sessions;
 mod fits;
 mod pi_planner;

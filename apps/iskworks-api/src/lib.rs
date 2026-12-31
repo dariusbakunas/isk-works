@@ -173,6 +173,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let authenticated_router = Router::new()
         .route("/api/esi/status", get(esi_status))
+        .merge(routes::access_tokens::router())
         .merge(routes::assets::router())
         .merge(routes::blueprint_library::router())
         .merge(routes::workspace::router())

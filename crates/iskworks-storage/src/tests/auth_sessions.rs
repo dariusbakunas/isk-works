@@ -155,7 +155,9 @@ async fn users_workspace_id_is_unique_at_the_schema_level(pool: PgPool) {
 /// rows, and an anonymous caller can mint a pending login row per request.
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
-async fn purge_expired_removes_only_dead_sessions_and_stale_pending_authorizations(pool: PgPool) {
+async fn purge_expired_removes_only_dead_credentials_and_stale_pending_authorizations(
+    pool: PgPool,
+) {
     let users = PgUserRepository::new(pool.clone());
     let user = users
         .claim_unclaimed_workspace_or_provision(
@@ -224,6 +226,23 @@ async fn purge_expired_removes_only_dead_sessions_and_stale_pending_authorizatio
     .await
     .unwrap();
 
+    // Expired tokens stay listed for 30 days before they go.
+    for (hash, expires_at) in [
+        ("live-token", now + Duration::days(1)),
+        ("expired-token", now - Duration::days(29)),
+        ("old-token", now - Duration::days(31)),
+    ] {
+        sqlx::query("INSERT INTO access_tokens (id, user_id, name, token_hash, token_hint, created_at, expires_at) VALUES ($1, $2, 'Agent', $3, 'a1b2', $4, $5)")
+            .bind(Uuid::new_v4())
+            .bind(user.id.0)
+            .bind(hash)
+            .bind(expires_at - Duration::days(30))
+            .bind(expires_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
     let purged = PgAuthMaintenance::new(pool.clone())
         .purge_expired(now)
         .await
@@ -234,6 +253,7 @@ async fn purge_expired_removes_only_dead_sessions_and_stale_pending_authorizatio
             sessions: 1,
             login_authorizations: 1,
             link_authorizations: 1,
+            access_tokens: 1,
         }
     );
 
@@ -250,6 +270,10 @@ async fn purge_expired_removes_only_dead_sessions_and_stale_pending_authorizatio
         }
     };
     assert_eq!(remaining("sessions", "token_hash").await, ["live-session"]);
+    assert_eq!(
+        remaining("access_tokens", "token_hash").await,
+        ["expired-token", "live-token"]
+    );
     assert_eq!(
         remaining("login_oauth_pending_authorizations", "state_hash").await,
         ["fresh-login"]
