@@ -3,6 +3,7 @@
 
 pub(super) mod build_plan;
 pub(super) mod inventory;
+pub(super) mod item;
 pub(super) mod jobs;
 pub(super) mod market_orders;
 pub(super) mod opportunities;
@@ -25,6 +26,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_build_plan",
     "find_opportunities",
     "get_skills",
+    "lookup_item",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -35,6 +37,7 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::build_plan_router()
         + McpServer::opportunities_router()
         + McpServer::skills_router()
+        + McpServer::item_router()
 }
 
 /// The market the user prices things at, and its name when known.
