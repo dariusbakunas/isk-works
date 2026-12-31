@@ -188,6 +188,8 @@ export function isAuthRoute(pathname: string): boolean {
     pathname.startsWith("/api/auth/") ||
     // Admin invite endpoints return/accept plaintext invite codes.
     pathname.startsWith("/api/admin/") ||
+    // Creating an access token returns it; the list holds user-typed names.
+    /^\/api\/access-tokens(\/|$)/.test(pathname) ||
     pathname.startsWith("/api/eve/oauth/") ||
     /\/api\/eve\/connections\/authorize$/.test(pathname) ||
     /\/api\/eve\/connections\/[^/]+\/refresh$/.test(pathname)

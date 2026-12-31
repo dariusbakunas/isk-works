@@ -1,3 +1,4 @@
+import connectYourAgent from "./connect-your-agent.md?raw";
 import gettingStarted from "./getting-started.md?raw";
 import selfHosting from "./self-hosting.md?raw";
 import whereItRuns from "./where-it-runs.md?raw";
@@ -15,6 +16,7 @@ export type HelpSection = {
 // file next to this one and listing it here.
 export const HELP_SECTIONS: HelpSection[] = [
   { slug: "getting-started", title: "Getting started", source: gettingStarted },
+  { slug: "connect-your-agent", title: "Connect your AI agent", source: connectYourAgent },
   { slug: "self-hosting", title: "Self-hosting", source: selfHosting },
   {
     slug: "where-it-runs",

@@ -107,7 +107,13 @@ export function LegalPage() {
           </div>
           <p>
             <strong>Who can see it.</strong> Your workspace is private to your account. We do not sell or
-            share your data and do not use it for advertising.
+            share your data and do not use it for advertising. A tool you give an access token to can read it
+            too, as described next.
+          </p>
+          <p>
+            <strong>Agent access.</strong> If you create an access token, the tool you give it to can read your
+            workspace. What that tool does with the data is between you and its provider. You can revoke a token
+            at any time.
           </p>
           {isLogRocketEnabled() ? (
             <p>

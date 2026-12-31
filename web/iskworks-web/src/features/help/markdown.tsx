@@ -33,6 +33,12 @@ const components: Components = {
   code: ({ children }) => (
     <code className="rounded bg-panel-strong px-1 py-0.5 font-mono text-[0.8125rem]">{children}</code>
   ),
+  // The block draws the box, so the code inside drops its inline one.
+  pre: ({ children }) => (
+    <pre className="my-2 overflow-x-auto rounded border border-border bg-panel-strong px-3 py-2 text-[0.8125rem] [&>code]:bg-transparent [&>code]:p-0">
+      {children}
+    </pre>
+  ),
   blockquote: ({ children }) => (
     <blockquote className="my-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-1 text-sm">{children}</blockquote>
   ),

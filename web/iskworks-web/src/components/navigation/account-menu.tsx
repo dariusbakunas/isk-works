@@ -1,7 +1,9 @@
-import { ChevronDown, Info, LogOut } from "lucide-react";
+import { Bot, ChevronDown, Info, LogOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { CharacterName, PRIVATE_ATTR } from "../../observability/private";
+import { AGENT_ACCESS_PATH } from "./registry";
 
 function initials(name: string): string {
   const letters = name
@@ -15,7 +17,7 @@ const rowFocus = "focus-visible:outline focus-visible:outline-2 focus-visible:-o
 
 /**
  * The rail's account row: the signed-in character and the API version, with
- * a menu (opening upward, from the bottom of the rail) holding Sign out.
+ * a menu (opening upward, from the bottom of the rail) holding Agent access and Sign out.
  */
 export function AccountMenu({
   characterName,
@@ -85,6 +87,15 @@ export function AccountMenu({
             <CharacterName className="block text-[11px] font-medium text-bright" name={characterName} />
             <div className="mt-0.5 font-mono text-[8px] text-subtle">{apiVersion}</div>
           </div>
+          <Link
+            className={`flex h-9 w-full items-center gap-2 px-3 text-[10px] text-foreground hover:bg-hover ${rowFocus}`}
+            onClick={() => setOpen(false)}
+            role="menuitem"
+            to={AGENT_ACCESS_PATH}
+          >
+            <Bot aria-hidden="true" className="h-[13px] w-[13px] text-muted" />
+            Agent access
+          </Link>
           <button
             className={`flex h-9 w-full items-center gap-2 px-3 text-[10px] text-foreground hover:bg-hover disabled:opacity-60 ${rowFocus}`}
             disabled={signingOut}

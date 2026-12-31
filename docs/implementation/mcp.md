@@ -1,0 +1,76 @@
+# MCP server
+
+`POST /api/mcp` gives a user's own AI agent read-only tools over the Model
+Context Protocol. The user creates an access token at `/settings/agent-access`
+and gives it to the agent.
+
+- Endpoint, auth, limits and the call wrapper: `apps/iskworks-api/src/mcp/`
+- Tools, one file each: `apps/iskworks-api/src/mcp/tools/`
+- Tokens: `crates/iskworks-core/src/access_token.rs`,
+  `crates/iskworks-storage/src/access_tokens.rs` and
+  `apps/iskworks-api/src/routes/access_tokens.rs`
+- Page: `web/iskworks-web/src/features/agent-access/`
+- User guide: `web/iskworks-web/src/features/help/content/connect-your-agent.md`
+
+## Access tokens
+
+- `iskw_` and 32 random bytes. Only the SHA-256 is stored, plus the last four
+  characters for the list. The raw token is in the create response, once.
+- They last 30, 90 or 365 days, with at most 10 unexpired per user.
+- They work on `/api/mcp` only. That route ignores the session cookie, and every
+  other route ignores tokens.
+- Revoking deletes the row. Signing out leaves tokens alone; disabling a user
+  deletes them.
+- A token must never reach a log, an error, a URL, browser storage or session
+  replay (see [session-replay-privacy.md](../security/session-replay-privacy.md)).
+
+## A request
+
+1. The origin check that every write passes.
+2. `auth.rs` resolves the token and removes the header. Every bad token gets the
+   same 401.
+3. `limits.rs` counts the request.
+4. `rmcp` handles the protocol: stateless, JSON responses, bodies up to 64 KB.
+5. `call.rs` wraps every tool with the limits, timeout, metrics and log line, and
+   sets `CURRENT_USER`, which picks the workspace.
+
+| Limit, per user | Value |
+|---|---|
+| Requests | 60 a minute (429) |
+| Heavy calls: `find_opportunities`, and `get_build_plan` for one build | 10 a minute |
+| Calls at once | 2; a third waits up to 5 s |
+| One call | 20 s |
+
+They are kept in memory, so each API replica counts on its own.
+
+`/.well-known/` answers 404 from the web image. Some clients look for an OAuth
+server there after a 401, and the app's HTML would read as a broken one.
+
+## Adding a tool
+
+1. Add a file in `tools/` that calls the **service behind the matching page**, so
+   the numbers agree, and maps the result to its own small types.
+2. Add its router and its name in `tools/mod.rs`. Keep the order of `NAMES`:
+   clients cache the list.
+3. Declare it read-only. It must not change the user's data. The exceptions, such
+   as registering demand for prices, are listed in `tests/isolation.rs`.
+4. Give it a case in `tests/isolation.rs`. The test fails for a tool without one.
+5. If it prices a whole plan or market, add it to `is_heavy` in `call.rs`.
+
+Answers:
+
+- ISK amounts are decimal strings. Prices come with their timestamps.
+- Aim for 16 KB with default arguments. Say in the notes what was left out.
+- Tell the agent what to do next when it can fix the problem. Hide our own
+  failures behind an error ID.
+- Names typed by players are data. The server's instructions tell agents so.
+
+## Operating it
+
+`ISKWORKS_MCP_ENABLED` is on by default. `false` removes the route, and the page
+says the operator has turned it off; tokens can still be revoked there. The
+route also needs EVE sign-in to be configured.
+
+Metrics are in [monitoring.md](../monitoring.md). Each call logs one line, `mcp
+tool call`, with the tool, outcome, duration, answer size and token id. Arguments
+and answers are never logged.

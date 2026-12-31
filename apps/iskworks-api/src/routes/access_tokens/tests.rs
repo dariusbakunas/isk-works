@@ -163,8 +163,8 @@ async fn the_token_is_shown_once_and_only_on_create() {
     assert_eq!(status, StatusCode::OK);
     let mut expected = created.clone();
     expected.as_object_mut().unwrap().remove("token");
-    assert_eq!(listed, json!([expected]));
-    let mut keys: Vec<_> = listed[0].as_object().unwrap().keys().collect();
+    assert_eq!(listed, json!({ "mcpEnabled": false, "tokens": [expected] }));
+    let mut keys: Vec<_> = listed["tokens"][0].as_object().unwrap().keys().collect();
     keys.sort();
     assert_eq!(
         keys,
@@ -179,6 +179,27 @@ async fn the_token_is_shown_once_and_only_on_create() {
     );
     let text = listed.to_string();
     assert!(!text.contains(token.expose()) && !text.contains(&token.hash()));
+}
+
+/// The page tells the user when the operator has turned the endpoint off.
+#[tokio::test]
+async fn the_list_says_whether_mcp_is_on() {
+    for on in [true, false] {
+        let app = super::router()
+            .with_state(state(&Arc::new(MemoryTokens::default())).with_mcp_enabled(on));
+        let request = Request::get("/api/access-tokens")
+            .body(Body::empty())
+            .unwrap();
+        let response = CURRENT_USER
+            .scope(Some(user()), app.oneshot(request))
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(listed, json!({ "mcpEnabled": on, "tokens": [] }));
+    }
 }
 
 #[tokio::test]
@@ -248,7 +269,7 @@ async fn a_user_can_revoke_only_their_own_tokens() {
         Value::Null,
     )
     .await;
-    assert_eq!(others, json!([]));
+    assert_eq!(others["tokens"], json!([]));
 
     let (status, _, _) = call(&tokens, Some(&owner), Method::DELETE, &own, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

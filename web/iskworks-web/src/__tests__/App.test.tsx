@@ -351,6 +351,7 @@ describe("About & Legal page", () => {
 
     expect(await screen.findByRole("heading", { name: "About, privacy & legal" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "CCP notice" })).toBeInTheDocument();
+    expect(screen.getByText(/If you create an access token, the tool you give it to can read your workspace/)).toBeInTheDocument();
     expect(screen.getAllByText(/© 2014 CCP hf\. All rights reserved\./).length).toBeGreaterThan(0);
     expect(screen.getByText(/contact the operator of this instance and we will erase it/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -397,6 +398,16 @@ describe("Help page", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Where it runs" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /beaver in a space suit, sitting in a wooden barn office/i })).toBeInTheDocument();
+  });
+
+  test("explains how to connect an agent, with commands in blocks that scroll", async () => {
+    stubNoFetch();
+
+    renderApp("/help/connect-your-agent");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Connect your AI agent" })).toBeInTheDocument();
+    const command = screen.getByText(/^claude mcp add --transport http/);
+    expect(command.closest("pre")).toHaveClass("overflow-x-auto");
   });
 
   test("sections without a hero render no illustration", async () => {
@@ -730,6 +741,52 @@ describe("App routes", () => {
 
     expect(await screen.findByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+  });
+
+  function stubAgentAccess(session: () => unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/session")) return session();
+        if (url.endsWith("/api/workspace")) return mockResponse(configuredWorkspace);
+        if (url.endsWith("/api/access-tokens")) return mockResponse({ mcpEnabled: true, tokens: [] });
+        if (url.endsWith("/api/esi/status")) return mockResponse({ downtime: false, retryAfterSeconds: null });
+        return new Promise<Response>(() => {});
+      }),
+    );
+  }
+  const signInOff = () =>
+    mockResponse({ error: { code: "auth_not_configured", message: "EVE SSO login is not configured." } }, false, 503);
+
+  test("Agent access has its own page, for signed-in users only", async () => {
+    stubAgentAccess(() => mockResponse(authenticatedSession));
+    const { unmount } = renderApp("/settings/agent-access");
+    expect(await screen.findByRole("heading", { name: "Agent access" })).toBeInTheDocument();
+    unmount();
+
+    stubAgentAccess(signInOff);
+    renderApp("/settings/agent-access");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/));
+    expect(screen.queryByRole("heading", { name: "Agent access" })).not.toBeInTheDocument();
+  });
+
+  test("⌘K finds Agent access by what people call it, only when signed in", async () => {
+    const user = userEvent.setup();
+    stubAgentAccess(() => mockResponse(authenticatedSession));
+    const { unmount } = renderApp("/board");
+    await screen.findByRole("navigation", { name: "Primary navigation" });
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(screen.getByRole("combobox", { name: "Go to page or run a command" }), "mcp{Enter}");
+    expect(await screen.findByRole("heading", { name: "Agent access" })).toBeInTheDocument();
+    unmount();
+
+    stubAgentAccess(signInOff);
+    renderApp("/board");
+    await screen.findByRole("navigation", { name: "Primary navigation" });
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(screen.getByRole("combobox", { name: "Go to page or run a command" }), "agent access");
+    expect(screen.queryByRole("option", { name: /Agent access/ })).not.toBeInTheDocument();
   });
 
   test("⌘K opens the command palette and Enter goes to the chosen page", async () => {

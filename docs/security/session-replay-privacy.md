@@ -66,7 +66,8 @@ when release images are built) tags recordings; it falls back to `"dev"`.
   remember to mark new forms.
 - Free-form rendered text: generic Ticket titles, inventory event notes,
   blueprint assumption notes, price-source names & descriptions, saved
-  finance-filter names, facility names, user-entered Build names.
+  finance-filter names, facility names, user-entered Build names, access
+  token names.
 - Character identity: EVE character names (`<CharacterName>`) and portraits
   (`EveCharacterPortrait` is `data-private`; alt/aria text omits the name).
 - Finance: the transaction summary strip, the transaction table body, and
@@ -81,6 +82,9 @@ when release images are built) tags recordings; it falls back to `"dev"`.
 - OAuth `state` / `code` / PKCE values (query string **and** bodies)
 - EVE access / refresh tokens, `TOKEN_ENCRYPTION_KEY` (never reaches the
   frontend anyway)
+- Access tokens (`iskw_…`) and the setup command that contains one: hidden on
+  the Agent access page (`<Private hard>`), and `/api/access-tokens` bodies are
+  dropped
 - Invite codes — `invite` / `inviteCode` / `code` query params and body keys
   are redacted, and `/api/auth/*` and `/api/admin/*` bodies are dropped
 
@@ -98,7 +102,8 @@ requests still show up. On top of that:
   session_token, secret, sig, signature, code_verifier, code_challenge,
   invite, invite_code, invitecode`
   → `[redacted]`.
-- **Auth / OAuth / admin routes** (`/api/auth/*`, `/api/admin/*`, `/api/eve/oauth/*`,
+- **Auth / OAuth / admin / access token routes** (`/api/auth/*`, `/api/admin/*`,
+  `/api/access-tokens`, `/api/access-tokens/*`, `/api/eve/oauth/*`,
   `/api/eve/connections/authorize`, `/api/eve/connections/:id/refresh`):
   request **and** response body dropped entirely.
 - **Financial routes** (`/api/finance/*`, `*/wallet-transactions`,
