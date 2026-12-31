@@ -89,6 +89,9 @@ describe("route classification", () => {
     expect(isAuthRoute("/api/eve/connections/authorize")).toBe(true);
     expect(isAuthRoute("/api/eve/connections/abc-123/refresh")).toBe(true);
     expect(isAuthRoute("/api/admin/invites")).toBe(true);
+    expect(isAuthRoute("/api/access-tokens")).toBe(true);
+    expect(isAuthRoute("/api/access-tokens/abc-123")).toBe(true);
+    expect(isAuthRoute("/api/access-tokens-other")).toBe(false);
     expect(isAuthRoute("/api/builds")).toBe(false);
   });
 
@@ -270,6 +273,37 @@ describe("sanitizeResponse", () => {
     // Progression structure and non-identity fields stay visible.
     expect(parsed[0].corporationName).toBe("Test Corp");
     expect(parsed[0].totalSp).toBe(5_000_000);
+  });
+});
+
+describe("access token routes", () => {
+  const TOKEN = "iskw_SYNTHETIC0000000000000000000000000000000000";
+  const row = { id: "t1", name: "MY AGENT NAME", tokenHint: "0000" };
+
+  it.each([
+    ["list", "GET", "/api/access-tokens", undefined, { mcpEnabled: true, tokens: [row] }],
+    ["create", "POST", "/api/access-tokens", { name: row.name, expiresInDays: 90 }, { token: TOKEN, ...row }],
+    ["revoke", "DELETE", "/api/access-tokens/t1", undefined, { error: { message: row.name } }],
+  ])("drops both bodies on %s and keeps the metadata", (_case, method, url, sent, received) => {
+    const request = sanitizeRequest({
+      reqId: "1",
+      url,
+      method,
+      headers: {},
+      body: sent && JSON.stringify(sent),
+    });
+    const response = sanitizeResponse({
+      reqId: "1",
+      url,
+      method,
+      status: 201,
+      headers: {},
+      body: JSON.stringify(received),
+    });
+
+    expect(request).toMatchObject({ url, method, body: undefined });
+    expect(response).toMatchObject({ url, method, status: 201, body: undefined });
+    expect(JSON.stringify([request, response])).not.toMatch(/SYNTHETIC|MY AGENT NAME|tokenHint/);
   });
 });
 
