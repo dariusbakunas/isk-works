@@ -776,3 +776,18 @@ async fn store_errors_keep_their_http_contracts() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_public_text_hides_internal_detail_and_keeps_curated_messages() {
+    hold_internal_log_lock!();
+    let internal = ApiError::Store(StoreError::Persistence("relation \"x\"".into())).into_public();
+    assert_eq!(
+        internal.message,
+        "A storage error occurred. Please try again."
+    );
+    assert!(internal.correlation_id.is_some());
+
+    let curated = ApiError::Store(StoreError::Validation("from is late".into())).into_public();
+    assert_eq!(curated.message, "validation failed: from is late");
+    assert_eq!(curated.correlation_id, None);
+}
