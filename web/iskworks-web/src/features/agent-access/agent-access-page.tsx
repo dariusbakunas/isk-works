@@ -25,11 +25,14 @@ const EXPIRY_DAYS: AccessTokenExpiryDays[] = [30, 90, 365];
 const COLUMNS: OperationalColumn[] = [
   { key: "name", label: "Name", width: "minmax(130px,1fr)", sticky: true },
   { key: "token", label: "Token", width: "110px" },
-  { key: "created", label: "Created", width: "170px", hideBelow: "desktop" },
+  { key: "created", label: "Created", width: "120px", hideBelow: "desktop" },
   { key: "lastUsed", label: "Last used", width: "170px", hideBelow: "tablet" },
-  { key: "expires", label: "Expires", width: "180px", hideBelow: "tablet" },
+  { key: "expires", label: "Expires", width: "170px", hideBelow: "tablet" },
   { key: "actions", label: "", width: "90px", align: "right" },
 ];
+
+const DAY = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+const formatDay = (value: string) => DAY.format(new Date(value));
 
 const hintLabel = (token: AccessToken) => `iskw_…${token.tokenHint}`;
 
@@ -247,17 +250,20 @@ function TokenTable({
             <OperationalTableRow
               cells={{
                 name: (
-                  <span className={`min-w-0 truncate ${tone}`}>
+                  // The table grows to its content, so a long name wraps
+                  // instead of pushing Revoke out of view.
+                  <span className={`block max-w-[130px] break-words sm:max-w-[240px] ${tone}`}>
                     <Private>{token.name}</Private>
                     {expired ? <span className="sm:hidden"> (expired)</span> : null}
                   </span>
                 ),
                 token: <span className={`font-mono text-xs ${tone}`}>{hintLabel(token)}</span>,
-                created: <span className="text-muted">{formatDate(token.createdAt)}</span>,
+                created: <span className="text-muted">{formatDay(token.createdAt)}</span>,
                 lastUsed: <span className="text-muted">{token.lastUsedAt ? formatDate(token.lastUsedAt) : "Never"}</span>,
                 expires: (
                   <span className={tone}>
-                    {expired ? `Expired ${formatDate(token.expiresAt)}` : formatDate(token.expiresAt)}
+                    {expired ? "Expired " : ""}
+                    {formatDay(token.expiresAt)}
                   </span>
                 ),
                 actions: (
