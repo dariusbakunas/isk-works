@@ -336,13 +336,16 @@ mod tests {
         }
     }
 
-    fn listed(answer: &Answer<Skills>) -> Vec<(&str, Vec<(&str, i16, Option<i16>)>)> {
+    /// Every skill as "group: name level", then "/active" when it differs.
+    fn listed(answer: &Answer<Skills>) -> Vec<String> {
         let groups = answer.data.groups.as_ref().unwrap().iter();
         groups
-            .map(|group| {
-                let skills = group.skills.iter();
-                let skills = skills.map(|s| (s.name.as_str(), s.level, s.active_level));
-                (group.group.as_str(), skills.collect())
+            .flat_map(|group| {
+                group.skills.iter().map(|skill| {
+                    let active = skill.active_level.map(|level| format!("/{level}"));
+                    let active = active.unwrap_or_default();
+                    format!("{}: {} {}{active}", group.group, skill.name, skill.level)
+                })
             })
             .collect()
     }
@@ -357,13 +360,12 @@ mod tests {
         assert_eq!(
             listed(&answer),
             [
-                (
-                    "Production",
-                    vec![("Industry", 5, Some(3)), ("Mass Production", 4, None)]
-                ),
-                ("Trade", vec![("Accounting", 5, None)]),
+                "Production: Industry 5/3",
+                "Production: Mass Production 4",
+                "Trade: Accounting 5",
             ]
         );
+        assert_eq!(answer.data.groups.as_ref().unwrap().len(), 2);
         assert_eq!(answer.data.alpha_clone, Some(true));
         let queue = answer.data.queue.unwrap();
         assert_eq!((queue.len(), queue[0].level), (1, 5), "the first is done");
@@ -379,8 +381,7 @@ mod tests {
                 &args(Some(search)),
                 now(),
             );
-            let count: usize = listed(&answer).iter().map(|(_, skills)| skills.len()).sum();
-            count
+            listed(&answer).len()
         };
         assert_eq!(find("CAPITAL"), 1);
         assert_eq!(find("production"), 3);
@@ -419,7 +420,7 @@ mod tests {
             &args(Some("skill")),
             now(),
         );
-        assert_eq!(listed(&answer)[0].1.len(), MAX_FOUND);
+        assert_eq!(listed(&answer).len(), MAX_FOUND);
         assert!(answer.notes[1].starts_with("130 skills match"));
     }
 
