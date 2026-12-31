@@ -61,6 +61,9 @@ Answers:
 
 - ISK amounts are decimal strings. Prices come with their timestamps.
 - Aim for 16 KB with default arguments. Say in the notes what was left out.
+- `get_overview` counts ready jobs in `jobsReady` only. The Jobs page also counts
+  them as running, because they hold a slot; `jobsRunning` plus `jobsReady` is
+  the page's number.
 - Tell the agent what to do next when it can fix the problem. Hide our own
   failures behind an error ID.
 - Names typed by players are data. The server's instructions tell agents so.

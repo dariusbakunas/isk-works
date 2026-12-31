@@ -35,6 +35,7 @@ fn calls(tool: &str, me: &Seeded) -> Vec<(Value, String)> {
         "get_overview" => vec![(json!({}), epic)],
         "list_jobs" => vec![
             (json!({"state": "active"}), name.into()),
+            (json!({"state": "ready"}), name.into()),
             (json!({"state": "finished"}), name.into()),
         ],
         "list_market_orders" => vec![(json!({}), name.into())],
@@ -181,11 +182,16 @@ async fn seed(pool: &PgPool, sde: Uuid, character_id: i64, name: &'static str) -
         }
     };
     let facility = 1_050_000_000_000 + character_id;
-    let running = json!({"activeCount": 1, "jobs": [{
+    let running = json!({"activeCount": 2, "jobs": [{
         "job_id": character_id, "activity_id": 1, "status": "active", "blueprint_type_id": 691,
         "product_type_id": 587, "facility_id": facility, "runs": 1,
         "start_date": Utc::now().to_rfc3339(),
         "end_date": (Utc::now() + Duration::hours(2)).to_rfc3339(),
+    }, {
+        "job_id": character_id + 2000, "activity_id": 1, "status": "ready", "blueprint_type_id": 691,
+        "product_type_id": 587, "facility_id": facility, "runs": 1,
+        "start_date": (Utc::now() - Duration::hours(3)).to_rfc3339(),
+        "end_date": (Utc::now() - Duration::hours(1)).to_rfc3339(),
     }]});
     exec(pool, format!("INSERT INTO character_source_sync_state (connection_id, source_kind, refresh_state, summary, observed_at) VALUES ('{connection}','industry_jobs','current','{running}',now()) ON CONFLICT (connection_id, source_kind) DO UPDATE SET refresh_state = excluded.refresh_state, summary = excluded.summary, observed_at = excluded.observed_at")).await;
     exec(pool, format!("INSERT INTO market_location_names (workspace_id, location_id, location_name, owner_id, solar_system_id, resolved_at, updated_at) VALUES ('{w}',{facility},'{name} Factory',98000001,30000142,now(),now())")).await;
