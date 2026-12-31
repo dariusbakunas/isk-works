@@ -1,6 +1,7 @@
 //! One file per tool: its input, its answer, and the mapping from the
 //! service behind the matching page.
 
+pub(super) mod build_plan;
 pub(super) mod inventory;
 pub(super) mod jobs;
 pub(super) mod market_orders;
@@ -16,6 +17,7 @@ pub(super) const NAMES: &[&str] = &[
     "list_jobs",
     "list_market_orders",
     "get_inventory",
+    "get_build_plan",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -23,4 +25,5 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::jobs_router()
         + McpServer::market_orders_router()
         + McpServer::inventory_router()
+        + McpServer::build_plan_router()
 }
