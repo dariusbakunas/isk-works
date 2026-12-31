@@ -405,7 +405,7 @@ fn epic(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use iskworks_core::order::{Order, OrderRequirementRollup};
     use iskworks_core::{
         ConnectedCharacterId, ConnectionStatus, Money, OwnerId, PriceSnapshotId, RunwayKpis,
@@ -420,7 +420,11 @@ mod tests {
         value.parse().unwrap()
     }
 
-    fn entry(name: &str, wallet: Option<&str>, slots: Option<u64>) -> CharacterRosterEntry {
+    pub(crate) fn entry(
+        name: &str,
+        wallet: Option<&str>,
+        slots: Option<u64>,
+    ) -> CharacterRosterEntry {
         CharacterRosterEntry {
             connection_id: ConnectedCharacterId::new(),
             eve_character_id: 1,

@@ -47,6 +47,7 @@ pub use build_worksheet::{BuildWorksheetCoordinator, BuildWorksheetError};
 pub use calendar::{CalendarEntriesService, CalendarMilestone, CalendarRange, CalendarService};
 pub use character_roster::{
     CharacterDetail, CharacterRosterEntry, CharacterRosterService, IndustryJobDto,
+    SkillQueueEntryDto,
 };
 pub use character_sync::{AccessTokenProvider, CharacterSyncOutcome, CharacterSyncService};
 pub use contracts::{
