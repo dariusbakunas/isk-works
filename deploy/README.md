@@ -176,6 +176,10 @@ login. Every product and reference/search API endpoint requires a valid
 session; the only anonymous routes are `/api/health`, `/api/ready`, login initiation, the
 session probe, logout, and the EVE OAuth callback.
 
+`/api/mcp` is the one route that takes a user's access token instead of a
+session. It serves read-only tools to the user's own AI agent. It is on by
+default; set `ISKWORKS_MCP_ENABLED=false` in `.env` to turn it off.
+
 With auth configured, the API also refuses (403) any state-changing request a
 browser sent from an origin other than `WEB_APP_URL`, so `WEB_APP_URL` must be
 the exact origin users load the app from. That covers what `SameSite=Lax`
