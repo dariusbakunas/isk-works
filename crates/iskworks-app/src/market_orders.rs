@@ -548,17 +548,7 @@ impl MarketOrdersService {
             group.unavailable = self
                 .unavailable(workspace_id, group, &structure_books, &public_books, now)
                 .await?;
-            group.orders.sort_by(|a, b| {
-                status_rank(a.standing.status)
-                    .cmp(&status_rank(b.standing.status))
-                    .then_with(|| {
-                        b.standing
-                            .gap_percent
-                            .unwrap_or_default()
-                            .cmp(&a.standing.gap_percent.unwrap_or_default())
-                    })
-                    .then_with(|| a.order_id.cmp(&b.order_id))
-            });
+            group.orders.sort_by(compare_urgency);
         }
         let mut locations: Vec<MarketOrderLocation> = groups.into_values().collect();
         locations.sort_by(|a, b| {
@@ -798,6 +788,20 @@ fn books_needed(
         }
     }
     (public_types, structure_types)
+}
+
+/// The order to show orders in: outbid first, the widest gap on top.
+#[must_use]
+pub fn compare_urgency(a: &MarketOrderRow, b: &MarketOrderRow) -> std::cmp::Ordering {
+    status_rank(a.standing.status)
+        .cmp(&status_rank(b.standing.status))
+        .then_with(|| {
+            b.standing
+                .gap_percent
+                .unwrap_or_default()
+                .cmp(&a.standing.gap_percent.unwrap_or_default())
+        })
+        .then_with(|| a.order_id.cmp(&b.order_id))
 }
 
 fn status_rank(status: StandingStatus) -> u8 {

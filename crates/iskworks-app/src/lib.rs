@@ -80,10 +80,10 @@ pub use jobs::{
 };
 pub use manual_sync_gate::manual_sync_wait_seconds;
 pub use market_orders::{
-    BookUnavailable, DepthOrder, EsiStructureLocationResolver, MarketOrderLocation,
-    MarketOrderLocationKind, MarketOrderRow, MarketOrdersError, MarketOrdersOverview,
-    MarketOrdersService, MarketOrdersSummary, OrderDepth, StructureLocationResolver,
-    TraderCharacter, TraderCharacterSource,
+    compare_urgency, BookUnavailable, DepthOrder, EsiStructureLocationResolver,
+    MarketOrderLocation, MarketOrderLocationKind, MarketOrderRow, MarketOrdersError,
+    MarketOrdersOverview, MarketOrdersService, MarketOrdersSummary, OrderDepth,
+    StructureLocationResolver, TraderCharacter, TraderCharacterSource,
 };
 pub use order_plan::{OrderPlanCoordinator, OrderPlanError};
 pub use pi_planner::{
