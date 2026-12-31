@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use iskworks_app::{ActiveJobs, CharacterRosterEntry, MarketOrdersOverview};
-use iskworks_core::order::{OrderId, OrderStatus};
+use iskworks_core::order::{OrderId, OrderStatus, RequirementKind};
 use iskworks_core::{CharacterHealth, InventoryRunway, RunwayEpicReadiness, RunwayFilter};
 use rmcp::handler::server::wrapper::Json;
 use rmcp::{tool, tool_router};
@@ -16,11 +16,15 @@ use super::{jobs, market_orders};
 use crate::mcp::response::{isk, Answer, ToolFailure};
 use crate::mcp::McpServer;
 use crate::routes::inventory::load_runway;
-use crate::routes::orders::{epic_summaries, ArchivedFilter, EpicSummary};
+use crate::routes::orders::{
+    epic_summaries, ArchivedFilter, EpicSummary, UnmetReason, UnmetRequirement,
+};
 use crate::{workspace_context, ApiError};
 
 /// Characters and Epics each.
 const MAX_ENTRIES: usize = 50;
+/// Per Epic.
+const MAX_WAITING_FOR: usize = 5;
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -128,7 +132,7 @@ struct Market {
 #[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 enum EpicStatus {
-    /// Something it needs is still missing.
+    /// Some requirements aren't met; `waitingFor` says which and why.
     Blocked,
     /// Everything is there; final assembly can start.
     Ready,
@@ -147,6 +151,66 @@ struct Epic {
     materials_covered_percent: Option<f64>,
     /// ISK needed to buy what is still short.
     shortfall_value: Option<String>,
+    /// What a blocked Epic waits for, what the user can act on first. At
+    /// most five.
+    waiting_for: Vec<WaitingFor>,
+    /// How many there are, including those left out of `waitingFor`.
+    waiting_for_total: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct WaitingFor {
+    item: String,
+    source: Source,
+    /// How many the Epic plans to buy or make.
+    quantity: u64,
+    reason: WaitingReason,
+    /// The ISK Works ticket it waits on.
+    ticket: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum Source {
+    Buy,
+    Build,
+    React,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum WaitingReason {
+    /// Its ticket is complete, but the Epic doesn't hold all of the output.
+    /// Usually the user still has to record the output on that ticket.
+    OutputNotHeld,
+    /// Nothing is under way: the user has to create a ticket for it.
+    NoTicket,
+    /// Its ticket hasn't been started.
+    TicketTodo,
+    /// Its ticket is being worked on.
+    TicketInProgress,
+}
+
+impl From<UnmetRequirement> for WaitingFor {
+    fn from(unmet: UnmetRequirement) -> Self {
+        Self {
+            item: unmet.name,
+            source: match unmet.kind {
+                RequirementKind::Buy => Source::Buy,
+                RequirementKind::Build => Source::Build,
+                RequirementKind::React => Source::React,
+            },
+            quantity: unmet.quantity,
+            reason: match unmet.reason {
+                UnmetReason::OutputNotHeld => WaitingReason::OutputNotHeld,
+                UnmetReason::NoTicket => WaitingReason::NoTicket,
+                UnmetReason::TicketTodo => WaitingReason::TicketTodo,
+                UnmetReason::TicketInProgress => WaitingReason::TicketInProgress,
+            },
+            ticket: unmet.ticket,
+        }
+    }
 }
 
 struct Parts {
@@ -163,7 +227,7 @@ impl McpServer {
         name = "get_overview",
         description = "Start here. What needs the user's attention and what is free: characters \
                        with wallets, job slots and skill queues, job counts, how market orders \
-                       stand, and the progress of production projects (Epics).",
+                       stand, and the progress of production projects (Epics) and what blocks them.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_overview(&self) -> Result<Json<Answer<Overview>>, ToolFailure> {
@@ -394,6 +458,10 @@ fn epic(
         OrderStatus::Complete | OrderStatus::Canceled => return None,
     };
     let coverage = coverage.and_then(|coverage| coverage.get(&epic.order.id));
+    let unmet = match status {
+        EpicStatus::Blocked => epic.unmet,
+        EpicStatus::Ready | EpicStatus::InProgress => Vec::new(),
+    };
     Some(Epic {
         name: epic.order.display_name,
         status,
@@ -403,6 +471,12 @@ fn epic(
             .and_then(|coverage| coverage.covered_percent)
             .map(|percent| (percent * 100.0).round() / 100.0),
         shortfall_value: coverage.map(|coverage| isk(coverage.short_value.0)),
+        waiting_for_total: unmet.len(),
+        waiting_for: unmet
+            .into_iter()
+            .take(MAX_WAITING_FOR)
+            .map(Into::into)
+            .collect(),
     })
 }
 
@@ -488,6 +562,15 @@ pub(crate) mod tests {
                 total: 9,
                 ..OrderRequirementRollup::default()
             },
+            unmet: (0..7)
+                .map(|n| UnmetRequirement {
+                    name: format!("Part {n}"),
+                    kind: RequirementKind::Build,
+                    quantity: 2,
+                    reason: UnmetReason::OutputNotHeld,
+                    ticket: Some(format!("MFG-{n}")),
+                })
+                .collect(),
         }
     }
 
@@ -563,18 +646,27 @@ pub(crate) mod tests {
         assert_eq!(data["market"]["outbid"], 2);
         assert_eq!(data["market"]["sellValue"], "937200000.00");
         assert_eq!(data["shortfallValue"], "1500.50");
+        let waiting: Vec<Value> = (0..5)
+            .map(|n| {
+                json!({
+                    "item": format!("Part {n}"), "source": "build", "quantity": 2,
+                    "reason": "outputNotHeld", "ticket": format!("MFG-{n}"),
+                })
+            })
+            .collect();
         assert_eq!(
             data["epics"],
             json!([
                 {
                     "name": "Ishtar batch", "status": "blocked", "requirementsMet": 4,
                     "requirementsTotal": 9, "materialsCoveredPercent": 40.13,
-                    "shortfallValue": "1500.50",
+                    "shortfallValue": "1500.50", "waitingFor": waiting,
+                    "waitingForTotal": 7,
                 },
                 {
                     "name": "No runway row", "status": "ready", "requirementsMet": 4,
                     "requirementsTotal": 9, "materialsCoveredPercent": null,
-                    "shortfallValue": null,
+                    "shortfallValue": null, "waitingFor": [], "waitingForTotal": 0,
                 },
             ])
         );
