@@ -80,5 +80,6 @@ For each component, choose **Buy** or **Build**. A component you build becomes i
 - **Planetary**: Planetary Interaction overview.
 - **Finance**: wallet transactions and analytics.
 - **Opportunities**: what's profitable to build right now.
+- **[Agent access](/settings/agent-access)**: let your own AI agent read your workspace ([how to connect it](/help/connect-your-agent)).
 
 Stuck or found a bug? Ask in the [community channel](support:) or contact the operator of this instance.

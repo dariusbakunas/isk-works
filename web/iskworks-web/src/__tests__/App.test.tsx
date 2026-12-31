@@ -351,6 +351,7 @@ describe("About & Legal page", () => {
 
     expect(await screen.findByRole("heading", { name: "About, privacy & legal" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "CCP notice" })).toBeInTheDocument();
+    expect(screen.getByText(/If you create an access token, the tool you give it to can read your workspace/)).toBeInTheDocument();
     expect(screen.getAllByText(/© 2014 CCP hf\. All rights reserved\./).length).toBeGreaterThan(0);
     expect(screen.getByText(/contact the operator of this instance and we will erase it/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -397,6 +398,16 @@ describe("Help page", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Where it runs" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /beaver in a space suit, sitting in a wooden barn office/i })).toBeInTheDocument();
+  });
+
+  test("explains how to connect an agent, with commands in blocks that scroll", async () => {
+    stubNoFetch();
+
+    renderApp("/help/connect-your-agent");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Connect your AI agent" })).toBeInTheDocument();
+    const command = screen.getByText(/^claude mcp add --transport http/);
+    expect(command.closest("pre")).toHaveClass("overflow-x-auto");
   });
 
   test("sections without a hero render no illustration", async () => {
