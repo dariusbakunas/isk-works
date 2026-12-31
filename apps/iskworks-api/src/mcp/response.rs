@@ -1,0 +1,165 @@
+//! What every tool's answer has in common.
+
+use chrono::{DateTime, Utc};
+use rmcp::handler::server::tool::IntoCallToolResult;
+use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
+use rmcp::ErrorData;
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::{Decimal, RoundingStrategy};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use super::call;
+use crate::ApiError;
+
+pub(crate) const DEFAULT_LIMIT: u32 = 20;
+pub(crate) const MAX_LIMIT: u32 = 50;
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Answer<T> {
+    /// When this answer was put together. Parts of it can be older and then
+    /// carry their own time.
+    pub(crate) as_of: DateTime<Utc>,
+    pub(crate) data: T,
+    /// What is missing, estimated or out of date in `data`. Tell the user
+    /// about notes that affect your answer.
+    pub(crate) notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Page<T> {
+    /// How many entries match, including those left out by `limit`.
+    pub(crate) total: usize,
+    pub(crate) returned: usize,
+    pub(crate) items: Vec<T>,
+}
+
+impl<T> Page<T> {
+    pub(crate) fn first(mut items: Vec<T>, limit: usize) -> Self {
+        let total = items.len();
+        items.truncate(limit);
+        Self {
+            total,
+            returned: items.len(),
+            items,
+        }
+    }
+}
+
+/// Why a tool has no answer, in words an agent can act on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolFailure {
+    pub(crate) message: String,
+    /// Our fault rather than the caller's.
+    pub(crate) internal: bool,
+}
+
+impl ToolFailure {
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            internal: false,
+        }
+    }
+}
+
+impl<E: Into<ApiError>> From<E> for ToolFailure {
+    fn from(error: E) -> Self {
+        let public = error.into().into_public();
+        match public.correlation_id {
+            Some(id) => Self {
+                message: format!("{} (Error ID: {id})", public.message),
+                internal: true,
+            },
+            None => Self::invalid(public.message),
+        }
+    }
+}
+
+impl IntoCallToolResult for ToolFailure {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
+        if self.internal {
+            call::mark_internal();
+        }
+        Ok(CallToolResult::error(vec![ContentBlock::text(self.message)]).into())
+    }
+}
+
+/// ISK as a decimal string with two places.
+pub(crate) fn isk(value: Decimal) -> String {
+    format!(
+        "{:.2}",
+        value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
+    )
+}
+
+/// A percentage with at most two places.
+pub(crate) fn percent(value: Decimal) -> Option<f64> {
+    value
+        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
+        .to_f64()
+}
+
+pub(crate) fn limit(requested: Option<u32>) -> Result<usize, ToolFailure> {
+    match requested.unwrap_or(DEFAULT_LIMIT) {
+        limit @ 1..=MAX_LIMIT => Ok(limit as usize),
+        _ => Err(ToolFailure::invalid(format!(
+            "limit must be between 1 and {MAX_LIMIT}."
+        ))),
+    }
+}
+
+/// The user's character with this name, ignoring case.
+pub(crate) fn pick_character<'a>(
+    wanted: &str,
+    mut names: Vec<&'a str>,
+) -> Result<&'a str, ToolFailure> {
+    let folded = wanted.trim().to_lowercase();
+    if let Some(name) = names.iter().find(|name| name.to_lowercase() == folded) {
+        return Ok(name);
+    }
+    names.sort_unstable();
+    Err(ToolFailure::invalid(if names.is_empty() {
+        "No characters are connected.".to_string()
+    } else {
+        format!("No such character. Connected: {}.", names.join(", "))
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isk_always_has_two_places() {
+        for (raw, shown) in [("5", "5.00"), ("1.005", "1.01"), ("-2.349", "-2.35")] {
+            assert_eq!(isk(raw.parse().unwrap()), shown);
+        }
+    }
+
+    #[test]
+    fn limits_have_a_range() {
+        assert_eq!(limit(None).unwrap(), 20);
+        assert_eq!(limit(Some(50)).unwrap(), 50);
+        for bad in [0, 51] {
+            assert!(limit(Some(bad)).unwrap_err().message.contains("1 and 50"));
+        }
+    }
+
+    #[test]
+    fn characters_match_without_case_and_a_miss_lists_them() {
+        let names = vec!["Mox", "Kira Vantor"];
+        assert_eq!(
+            pick_character(" kira vantor", names.clone()).unwrap(),
+            "Kira Vantor"
+        );
+        let miss = pick_character("Kir", names).unwrap_err();
+        assert_eq!(
+            miss.message,
+            "No such character. Connected: Kira Vantor, Mox."
+        );
+        assert!(!miss.internal);
+    }
+}

@@ -71,7 +71,11 @@ impl EsiTransport for FakeLoginTransport {
     }
 }
 
-fn service_with_identity(pool: PgPool, character_id: i64, character_name: &str) -> AuthService {
+pub(crate) fn service_with_identity(
+    pool: PgPool,
+    character_id: i64,
+    character_name: &str,
+) -> AuthService {
     AuthService::new_for_tests(
         Arc::new(PgUserRepository::new(pool.clone())),
         Arc::new(PgSessionRepository::new(pool.clone())),
@@ -354,7 +358,7 @@ async fn an_access_token_is_not_accepted_in_place_of_a_session(pool: PgPool) {
     }
 }
 
-async fn login_and_extract_cookie(app: &axum::Router, code: &str) -> String {
+pub(crate) async fn login_and_extract_cookie(app: &axum::Router, code: &str) -> String {
     crate::routes::esi::tests::login(app, code).await
 }
 

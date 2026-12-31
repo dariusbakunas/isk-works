@@ -47,6 +47,7 @@ pub fn install(addr: SocketAddr) -> Result<(), BuildError> {
     iskworks_esi::init_metrics();
     iskworks_app::init_sync_metrics();
     iskworks_storage::init_metrics();
+    crate::mcp::init_metrics();
     let version = std::env::var("APP_VERSION").unwrap_or_else(|_| "dev".to_string());
     metrics::gauge!("iskworks_build_info", "service" => "api", "version" => version).set(1.0);
     Ok(())

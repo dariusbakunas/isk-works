@@ -100,6 +100,9 @@ services:
       #   docker compose run --rm --entrypoint iskworks-admin iskworks-api invite create
       # See docs/security/invite-only-alpha.md.
       ISKWORKS_INVITE_REQUIRED: ${ISKWORKS_INVITE_REQUIRED:-true}
+      # Lets users connect their own AI agent to /api/mcp (read-only, with an
+      # access token). Set ISKWORKS_MCP_ENABLED=false in .env to turn it off.
+      ISKWORKS_MCP_ENABLED: ${ISKWORKS_MCP_ENABLED:-true}
       # Comma-separated EVE character ids who may open the in-app Admin
       # section (create/list/disable invites). Empty = no admins; the CLI
       # above remains the bootstrap path.
