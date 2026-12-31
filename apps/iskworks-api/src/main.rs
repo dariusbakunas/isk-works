@@ -33,9 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // RUST_LOG filters only the fmt layer. The pool metrics layer needs
     // sqlx's TRACE acquire events, which a global filter would drop.
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        ))
+        .with(tracing_subscriber::fmt::layer().with_filter(iskworks_api::log_filter()))
         .with(iskworks_storage::db_pool_metrics_layer())
         .init();
 
@@ -205,6 +203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_esi(esi_repository, esi_service)
         .with_auth(auth_service)
         .with_access_token_repository(access_token_repository)
+        .with_mcp_enabled(config.mcp_enabled)
         .with_admin_config(admin_config)
         .with_invite_admin_repository(invite_admin_repository)
         .with_admin_users_repository(admin_users_repository)

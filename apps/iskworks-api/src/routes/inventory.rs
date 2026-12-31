@@ -1129,6 +1129,7 @@ fn inventory_item_response(
 }
 
 mod analytics;
+pub(crate) use analytics::load_runway;
 
 #[cfg(test)]
 mod tests;
