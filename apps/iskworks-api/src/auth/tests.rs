@@ -287,6 +287,73 @@ async fn anonymous_callers_cannot_create_a_workspace_or_hit_reference_routes(poo
     assert_eq!(after, 1);
 }
 
+/// An access token must not open the REST API: many reads there are POSTs, so
+/// it could not be called read-only.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_access_token_is_not_accepted_in_place_of_a_session(pool: PgPool) {
+    use axum::body::Body;
+    use axum::http::{header, Method, Request, StatusCode};
+    use tower::ServiceExt;
+
+    let tokens = Arc::new(iskworks_storage::PgAccessTokenRepository::new(pool.clone()));
+    let state = crate::AppState::new(Arc::new(iskworks_storage::PgWorkspaceRepository::new(
+        pool.clone(),
+    )))
+    .with_auth(Some(service_with_identity(pool, 1, "Pilot")))
+    .with_access_token_repository(tokens.clone());
+    let app = crate::build_router(state);
+    let cookie = login_and_extract_cookie(&app, "any-code").await;
+    let body = r#"{"name":"Agent","expiresInDays":30}"#;
+
+    let created = app
+        .clone()
+        .oneshot(
+            Request::post("/api/access-tokens")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let token = response_json(created).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let live = iskworks_core::AccessTokenService::new(tokens)
+        .resolve(&token, Utc::now())
+        .await
+        .unwrap();
+    assert!(live.is_some(), "the token itself is valid");
+
+    for (method, uri) in [
+        (Method::GET, "/api/access-tokens"),
+        (Method::POST, "/api/access-tokens"),
+        (Method::GET, "/api/workspace"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method.clone())
+                    .uri(uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}"
+        );
+    }
+}
+
 async fn login_and_extract_cookie(app: &axum::Router, code: &str) -> String {
     crate::routes::esi::tests::login(app, code).await
 }

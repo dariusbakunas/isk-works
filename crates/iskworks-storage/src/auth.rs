@@ -434,18 +434,24 @@ fn map_json_error(error: serde_json::Error) -> AuthError {
 /// purge drops it -- long enough to look at a failed sign-in afterwards.
 const PENDING_AUTHORIZATION_RETENTION_HOURS: i64 = 24;
 
+/// How long an expired access token stays listed, so its owner can see why a
+/// tool stopped working.
+const EXPIRED_ACCESS_TOKEN_RETENTION_DAYS: i64 = 30;
+
 /// Rows removed by one `PgAuthMaintenance::purge_expired` pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AuthPurgeOutcome {
     pub sessions: u64,
     pub login_authorizations: u64,
     pub link_authorizations: u64,
+    pub access_tokens: u64,
 }
 
-/// Deletes auth rows nothing reads anymore: expired sessions, and pending
-/// login / character-link authorizations past their 10-minute window (plus
-/// a retention margin). Nothing else ever deletes them, and an anonymous
-/// caller can create a pending login row per request.
+/// Deletes auth rows nothing reads anymore: expired sessions, access tokens
+/// that expired a while ago, and pending login / character-link authorizations
+/// past their 10-minute window (plus a retention margin). Nothing else ever
+/// deletes them, and an anonymous caller can create a pending login row per
+/// request.
 #[derive(Clone)]
 pub struct PgAuthMaintenance {
     pool: PgPool,
@@ -479,10 +485,17 @@ impl PgAuthMaintenance {
                 .await
                 .map_err(map_sqlx_error)?
                 .rows_affected();
+        let access_tokens = sqlx::query("DELETE FROM access_tokens WHERE expires_at < $1")
+            .bind(now - chrono::Duration::days(EXPIRED_ACCESS_TOKEN_RETENTION_DAYS))
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
         Ok(AuthPurgeOutcome {
             sessions,
             login_authorizations,
             link_authorizations,
+            access_tokens,
         })
     }
 }

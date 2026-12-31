@@ -1,3 +1,4 @@
+mod access_token;
 mod admin;
 mod application;
 mod assets;
@@ -64,6 +65,12 @@ mod type_info;
 mod worksheet;
 mod workspace;
 
+pub use access_token::{
+    AccessToken, AccessTokenError, AccessTokenId, AccessTokenRepository, AccessTokenService,
+    AccessTokenSummary, CreatedAccessToken, InsertAccessToken, NewAccessToken, ResolvedAccessToken,
+    ACCESS_TOKEN_EXPIRY_DAYS, ACCESS_TOKEN_PREFIX, MAX_ACCESS_TOKEN_NAME_CHARS,
+    MAX_ACTIVE_ACCESS_TOKENS,
+};
 pub use admin::{
     validate_maintenance_notice, validate_new_invite, AdminConfig, AdminConfigError,
     AdminUserSummary, AdminUsersRepository, InviteAdminRepository, InviteFieldError, InviteStatus,
