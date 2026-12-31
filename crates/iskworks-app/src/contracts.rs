@@ -29,7 +29,7 @@ use crate::universe_graph::UniverseJumpGraph;
 pub(crate) mod shared;
 
 /// Structure IDs are far above every NPC station ID.
-const MIN_STRUCTURE_ID: i64 = 1_000_000_000_000;
+pub(crate) const MIN_STRUCTURE_ID: i64 = 1_000_000_000_000;
 /// The SDE category of blueprints, which are never valued (Q4).
 const BLUEPRINT_CATEGORY_ID: i64 = 9;
 /// Longer routes than this are shown without a jump count.
@@ -511,7 +511,7 @@ impl ContractsService {
         type_names: &HashMap<i64, String>,
         now: DateTime<Utc>,
     ) -> Result<(), ContractsError> {
-        shared::register_price_demand(
+        crate::register_price_demand(
             &*self.market,
             workspace_id,
             scope,
@@ -520,6 +520,7 @@ impl ContractsService {
             now,
         )
         .await
+        .map_err(ContractsError::from)
     }
 
     async fn lowest_sells(
