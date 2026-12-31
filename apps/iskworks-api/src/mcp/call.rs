@@ -12,7 +12,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer};
 
 use super::auth::McpCaller;
-use super::limits::{CALL_TIMEOUT, CONCURRENT_CALLS};
+use super::limits::{seconds, CALL_TIMEOUT, CONCURRENT_CALLS, HEAVY_PER_MINUTE};
 use super::McpServer;
 use crate::CURRENT_USER;
 
@@ -97,6 +97,20 @@ impl Drop for Report {
     }
 }
 
+/// Whether a call prices a whole plan or market scope. Listing the plans
+/// doesn't.
+fn is_heavy(request: &CallToolRequestParams) -> bool {
+    match request.name.as_ref() {
+        "find_opportunities" => true,
+        "get_build_plan" => request
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("build"))
+            .is_some_and(|build| !build.is_null()),
+        _ => false,
+    }
+}
+
 fn failed(message: impl Into<String>) -> Result<CallToolResponse, ErrorData> {
     Ok(CallToolResult::error(vec![ContentBlock::text(message.into())]).into())
 }
@@ -154,6 +168,18 @@ impl McpServer {
                 )),
             );
         };
+        // After the slot, so a call that never ran costs nothing.
+        if is_heavy(&request) {
+            if let Err(wait) = self.limits.admit_heavy(caller.user.user_id, Instant::now()) {
+                return (
+                    Outcome::Limited,
+                    failed(format!(
+                        "This tool can run {HEAVY_PER_MINUTE} times a minute. Try again in {}s.",
+                        seconds(wait)
+                    )),
+                );
+            }
+        }
         // rmcp runs handlers in a task of their own, which loses the scope
         // the middleware could have set.
         let call = CURRENT_USER.scope(
