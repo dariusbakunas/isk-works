@@ -5,11 +5,15 @@ pub(super) mod build_plan;
 pub(super) mod inventory;
 pub(super) mod jobs;
 pub(super) mod market_orders;
+pub(super) mod opportunities;
 pub(super) mod overview;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 
+use iskworks_core::{MarketScope, WorkspaceId};
+
 use super::McpServer;
+use crate::{ApiError, AppState};
 
 /// The order `tools/list` uses. Keep it stable: clients cache the list.
 pub(super) const NAMES: &[&str] = &[
@@ -18,6 +22,7 @@ pub(super) const NAMES: &[&str] = &[
     "list_market_orders",
     "get_inventory",
     "get_build_plan",
+    "find_opportunities",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -26,4 +31,22 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::market_orders_router()
         + McpServer::inventory_router()
         + McpServer::build_plan_router()
+        + McpServer::opportunities_router()
+}
+
+/// The market the user prices things at, and its name when known.
+async fn default_market(
+    state: &AppState,
+    workspace_id: WorkspaceId,
+) -> Result<(MarketScope, Option<String>), ApiError> {
+    let scope = state.workspace_default_market_scope(workspace_id).await?;
+    let name = match scope.location_id {
+        Some(location_id) => state
+            .market_repository()?
+            .resolve_order_location_names(workspace_id, &[location_id])
+            .await?
+            .remove(&location_id),
+        None => None,
+    };
+    Ok((scope, name))
 }
