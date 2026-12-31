@@ -244,7 +244,7 @@ Two settings tune the pool (both services):
 - `outcome` is one of:
   - `ok`.
   - `tool_error`: the agent asked for something it can fix, such as an unknown character.
-  - `limited`: the user already had two calls running for 5 seconds.
+  - `limited`: the user already had two calls running for 5 seconds, or made more than 10 heavy calls (`find_opportunities`, or `get_build_plan` for one build) in a minute.
   - `timeout`: stopped after 20 seconds.
   - `cancelled`: the agent disconnected first.
   - `internal`: our fault. The log has the details under the error ID the agent got.

@@ -78,6 +78,8 @@ struct Report {
     token_id: AccessTokenId,
     started: Instant,
     outcome: Outcome,
+    /// The answer's size as text. The structured copy is as big again.
+    bytes: usize,
 }
 
 impl Drop for Report {
@@ -91,6 +93,7 @@ impl Drop for Report {
             tool = self.tool,
             outcome,
             duration_ms = elapsed.as_millis() as u64,
+            bytes = self.bytes,
             token_id = %self.token_id.0,
             "mcp tool call"
         );
@@ -109,6 +112,14 @@ fn is_heavy(request: &CallToolRequestParams) -> bool {
             .is_some_and(|build| !build.is_null()),
         _ => false,
     }
+}
+
+fn text_bytes(response: &CallToolResponse) -> usize {
+    let CallToolResponse::Complete(result) = response else {
+        return 0;
+    };
+    let texts = result.content.iter().filter_map(ContentBlock::as_text);
+    texts.map(|text| text.text.len()).sum()
 }
 
 fn failed(message: impl Into<String>) -> Result<CallToolResponse, ErrorData> {
@@ -137,6 +148,7 @@ impl McpServer {
             token_id: caller.token_id,
             started: Instant::now(),
             outcome: Outcome::Internal,
+            bytes: 0,
         };
         if known.is_none() {
             report.outcome = Outcome::ToolError;
@@ -150,6 +162,7 @@ impl McpServer {
             done = self.run_limited(caller, request, context) => done,
         };
         report.outcome = outcome;
+        report.bytes = result.as_ref().map_or(0, text_bytes);
         result
     }
 
