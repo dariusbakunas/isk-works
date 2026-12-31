@@ -103,8 +103,9 @@ struct Totals {
     free_manufacturing_slots: Option<u64>,
     free_reaction_slots: Option<u64>,
     free_research_slots: Option<u64>,
+    /// Not finished yet, paused ones included. Leaves out `jobsReady`.
     jobs_running: Option<u32>,
-    /// Finished in game and waiting to be delivered.
+    /// Finished in game and waiting to be delivered. They still hold a slot.
     jobs_ready: Option<u32>,
     jobs_ending_within_a_day: Option<u32>,
 }
@@ -246,7 +247,8 @@ fn build(parts: Parts, now: DateTime<Utc>) -> Result<Answer<Overview>, ToolFailu
         free_manufacturing_slots: None,
         free_reaction_slots: None,
         free_research_slots: None,
-        jobs_running: running.map(|jobs| jobs.running),
+        // The summary counts ready jobs as running, since they hold a slot.
+        jobs_running: running.map(|jobs| jobs.running.saturating_sub(jobs.ready)),
         jobs_ready: running.map(|jobs| jobs.ready),
         jobs_ending_within_a_day: running.map(|jobs| jobs.ending_within_day),
     };

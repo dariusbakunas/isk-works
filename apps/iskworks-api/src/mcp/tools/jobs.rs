@@ -20,6 +20,7 @@ const DEFAULT_HISTORY_DAYS: i64 = 30;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum JobsState {
     Active,
+    Ready,
     Finished,
 }
 
@@ -79,7 +80,8 @@ impl From<JobStatus> for Status {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ListJobsArgs {
     /// `active` for jobs still occupying a slot, including ones ready to
-    /// deliver; `finished` for delivered and cancelled ones.
+    /// deliver; `ready` for only those waiting to be delivered; `finished`
+    /// for delivered and cancelled ones.
     pub(crate) state: JobsState,
     /// Only this character's jobs. The name, in any case.
     pub(crate) character: Option<String>,
@@ -126,8 +128,8 @@ impl McpServer {
     #[tool(
         name = "list_jobs",
         description = "Industry jobs (manufacturing, reactions, research, copying, invention) of \
-                       the user's characters. Active jobs come soonest-ending first, finished \
-                       ones newest first.",
+                       the user's characters. Active and ready jobs come soonest-ending first, \
+                       finished ones newest first.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_jobs(
@@ -138,7 +140,7 @@ impl McpServer {
         let (workspace_id, _) = workspace_context(&self.state).await?;
         let service = self.state.jobs_service()?;
         let answer = match args.state {
-            JobsState::Active => {
+            JobsState::Active | JobsState::Ready => {
                 if args.from.is_some() || args.to.is_some() {
                     return Err(ToolFailure::invalid(
                         "from and to only apply to finished jobs.",
@@ -173,7 +175,11 @@ fn active_answer(
     now: DateTime<Utc>,
 ) -> Result<Answer<Page<Job>>, ToolFailure> {
     let notes = sync_notes(&active.characters);
-    answer(active.jobs, &active.characters, notes, args, now)
+    let mut jobs = active.jobs;
+    if args.state == JobsState::Ready {
+        jobs.retain(|job| job.status == JobStatus::Ready);
+    }
+    answer(jobs, &active.characters, notes, args, now)
 }
 
 fn finished_answer(
@@ -302,12 +308,17 @@ pub(crate) mod tests {
         }
     }
 
-    fn job(id: ConnectedCharacterId, job_id: i64, activity: IndustryActivity) -> JobView {
+    fn job(
+        id: ConnectedCharacterId,
+        job_id: i64,
+        activity: IndustryActivity,
+        status: JobStatus,
+    ) -> JobView {
         JobView {
             connection_id: id,
             job_id,
             activity,
-            status: JobStatus::Ready,
+            status,
             blueprint_type_id: 1,
             blueprint_name: Some("Ishtar Blueprint".into()),
             product_type_id: Some(2),
@@ -336,12 +347,12 @@ pub(crate) mod tests {
                 character(MOX, "Mox", JobsSyncState::Stale),
             ],
             jobs: vec![
-                job(KIRA, 1, IndustryActivity::Manufacturing),
-                job(MOX, 2, IndustryActivity::Invention),
-                job(KIRA, 3, IndustryActivity::Invention),
+                job(KIRA, 1, IndustryActivity::Manufacturing, JobStatus::Ready),
+                job(MOX, 2, IndustryActivity::Invention, JobStatus::Active),
+                job(KIRA, 3, IndustryActivity::Invention, JobStatus::Paused),
             ],
             summary: RunningJobSummary {
-                running: 2,
+                running: 3,
                 ready: 1,
                 ending_within_day: 1,
             },
@@ -394,6 +405,21 @@ pub(crate) mod tests {
             miss.message,
             "No such character. Connected: Kira Vantor, Mox."
         );
+    }
+
+    #[test]
+    fn ready_leaves_out_jobs_still_running() {
+        let run = |value| {
+            let answer = active_answer(active(), &args(value), Utc::now()).unwrap();
+            serde_json::to_value(answer).unwrap()
+        };
+        let ready = run(json!({"state": "ready", "limit": 1}));
+        assert_eq!(ready["data"]["total"], 1);
+        assert_eq!(ready["data"]["items"][0]["status"], "ready");
+        assert_eq!(ready["notes"].as_array().unwrap().len(), 1);
+        let mox = run(json!({"state": "ready", "character": "Mox"}));
+        assert_eq!(mox["data"]["total"], 0);
+        assert_eq!(run(json!({"state": "active"}))["data"]["total"], 3);
     }
 
     #[test]
