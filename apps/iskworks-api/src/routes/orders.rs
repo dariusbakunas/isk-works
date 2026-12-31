@@ -41,6 +41,7 @@ mod views;
 use coverage::*;
 use job_progress::*;
 use order_lifecycle::*;
+pub(crate) use order_lifecycle::{epic_summaries, ArchivedFilter, EpicSummary};
 use recording::*;
 use requirement_tickets::*;
 use tickets::*;

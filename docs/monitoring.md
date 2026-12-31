@@ -237,7 +237,18 @@ Two settings tune the pool (both services):
 | `iskworks_http_requests_total` | counter | `route`, `method`, `status_class` (`2xx`…`5xx`) | API requests (API only). |
 | `iskworks_http_request_duration_seconds` | histogram | `route`, `method` | Time from receiving the request to sending the response headers. This covers session lookup; streamed bodies such as CSV exports aren't covered. |
 | `iskworks_operation_duration_seconds` | histogram | `operation` | Time spent in a known-heavy operation, in whichever process ran it. |
+| `iskworks_mcp_tool_calls_total` | counter | `tool`, `outcome` | Tool calls from users' AI agents through `/api/mcp` (API only). |
+| `iskworks_mcp_tool_duration_seconds` | histogram | `tool` | Time per call, including any wait for a free slot. |
 
+- `tool` is one of our tools, or `unknown` for any other name an agent sends.
+- `outcome` is one of:
+  - `ok`.
+  - `tool_error`: the agent asked for something it can fix, such as an unknown character.
+  - `limited`: the user already had two calls running for 5 seconds.
+  - `timeout`: stopped after 20 seconds.
+  - `cancelled`: the agent disconnected first.
+  - `internal`: our fault. The log has the details under the error ID the agent got.
+- Requests refused before they reach a tool (a bad token, more than 60 a minute) only show in `iskworks_http_requests_total` for `/api/mcp`, as `4xx`.
 - `route` is the API's route template, e.g. `/api/builds/:build_id`, never the raw path. Requests that match no route share `route="unmatched"`.
 - `method` is a standard HTTP method, or `other`.
 - `operation` is one of:

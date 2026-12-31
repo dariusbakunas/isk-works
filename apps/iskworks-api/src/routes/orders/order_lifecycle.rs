@@ -396,7 +396,7 @@ pub(super) struct OrderSummaryResponse {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum ArchivedFilter {
+pub(crate) enum ArchivedFilter {
     #[default]
     Active,
     Archived,
@@ -429,12 +429,38 @@ pub(super) async fn list_orders(
     Query(query): Query<ListOrdersQuery>,
 ) -> Result<Json<Vec<OrderSummaryResponse>>, ApiError> {
     let (workspace_id, owner_id) = workspace_context(&state).await?;
+    let summaries = epic_summaries(&state, workspace_id, owner_id, query.archived)
+        .await?
+        .into_iter()
+        .map(|epic| OrderSummaryResponse {
+            order: epic.order,
+            status: epic.status,
+            rollup: epic.rollup,
+        })
+        .collect();
+    Ok(Json(summaries))
+}
+
+/// An Epic with its derived status and requirement counts.
+pub(crate) struct EpicSummary {
+    pub(crate) order: Order,
+    pub(crate) status: OrderStatus,
+    pub(crate) rollup: OrderRequirementRollup,
+}
+
+/// The Epics behind the Board's list and the MCP overview.
+pub(crate) async fn epic_summaries(
+    state: &AppState,
+    workspace_id: iskworks_core::WorkspaceId,
+    owner_id: iskworks_core::OwnerId,
+    archived: ArchivedFilter,
+) -> Result<Vec<EpicSummary>, ApiError> {
     let repository = state.order_repository()?;
     let orders: Vec<Order> = repository
         .list_orders(workspace_id, owner_id)
         .await?
         .into_iter()
-        .filter(|order| match query.archived {
+        .filter(|order| match archived {
             ArchivedFilter::Active => order.archived_at.is_none(),
             ArchivedFilter::Archived => order.archived_at.is_some(),
             ArchivedFilter::All => true,
@@ -444,13 +470,13 @@ pub(super) async fn list_orders(
     let mut summaries = Vec::with_capacity(orders.len());
     for order in &orders {
         let detail = order_detail(order, &mut data)?;
-        summaries.push(OrderSummaryResponse {
+        summaries.push(EpicSummary {
             order: detail.order,
             status: detail.status,
             rollup: detail.rollup,
         });
     }
-    Ok(Json(summaries))
+    Ok(summaries)
 }
 
 #[derive(Debug, Serialize)]

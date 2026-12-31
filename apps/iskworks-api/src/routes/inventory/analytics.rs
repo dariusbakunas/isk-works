@@ -7,8 +7,8 @@ use axum::{Json, Router};
 use chrono::{Duration, NaiveDate, Utc};
 use iskworks_core::{
     build_consumption, build_runway, ConsumptionQuery, Granularity, InventoryConsumption,
-    InventoryError, InventoryRunway, MaterialCategory, RunwayFilter, MAX_CONSUMPTION_RANGE_DAYS,
-    MAX_DAILY_RANGE_DAYS,
+    InventoryError, InventoryRunway, MaterialCategory, RunwayFilter, WorkspaceId,
+    MAX_CONSUMPTION_RANGE_DAYS, MAX_DAILY_RANGE_DAYS,
 };
 use serde::Deserialize;
 
@@ -58,11 +58,20 @@ async fn get_runway(
 ) -> Result<Json<InventoryRunway>, ApiError> {
     let filter = params.filter()?;
     let (workspace_id, _) = workspace_context(&state).await?;
+    Ok(Json(load_runway(&state, workspace_id, &filter).await?))
+}
+
+/// The report behind the Runway page and the MCP overview.
+pub(crate) async fn load_runway(
+    state: &AppState,
+    workspace_id: WorkspaceId,
+    filter: &RunwayFilter,
+) -> Result<InventoryRunway, ApiError> {
     let facts = state
         .inventory_runway_repository()?
         .runway_facts(workspace_id)
         .await?;
-    Ok(Json(build_runway(&facts, &filter)))
+    Ok(build_runway(&facts, filter))
 }
 
 #[derive(Debug, Deserialize)]

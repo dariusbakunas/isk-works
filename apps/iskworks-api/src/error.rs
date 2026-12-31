@@ -738,6 +738,25 @@ use store::*;
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let (status, body, detail) = self.into_parts();
+        match detail {
+            Some(detail) => (
+                status,
+                Json(DetailedErrorEnvelope {
+                    error: DetailedErrorBody { body, detail },
+                }),
+            )
+                .into_response(),
+            None => (status, Json(ErrorEnvelope { error: body })).into_response(),
+        }
+    }
+}
+
+impl ApiError {
+    /// What a client may see of this error. An internal failure is redacted
+    /// here and logged once, so every way of reporting an error goes
+    /// through this.
+    fn into_parts(self) -> (StatusCode, ErrorBody, Option<ErrorDetail>) {
         // Classify before `self` is moved into the match: an internal
         // implementation failure must never ship its diagnostic text.
         let internal = self.internal_failure();
@@ -945,16 +964,13 @@ impl IntoResponse for ApiError {
             body.correlation_id = Some(correlation_id.to_string());
         }
 
-        match detail {
-            Some(detail) => (
-                status,
-                Json(DetailedErrorEnvelope {
-                    error: DetailedErrorBody { body, detail },
-                }),
-            )
-                .into_response(),
-            None => (status, Json(ErrorEnvelope { error: body })).into_response(),
-        }
+        (status, body, detail)
+    }
+
+    /// The same public text for callers that don't answer with an HTTP
+    /// response of their own, such as MCP tools.
+    pub(crate) fn into_public(self) -> ErrorBody {
+        self.into_parts().1
     }
 }
 
