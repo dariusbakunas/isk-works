@@ -9,6 +9,7 @@ pub(super) mod market_orders;
 pub(super) mod opportunities;
 pub(super) mod overview;
 pub(super) mod skills;
+pub(super) mod tickets;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 
@@ -27,6 +28,7 @@ pub(super) const NAMES: &[&str] = &[
     "find_opportunities",
     "get_skills",
     "lookup_item",
+    "list_tickets",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -38,6 +40,7 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::opportunities_router()
         + McpServer::skills_router()
         + McpServer::item_router()
+        + McpServer::tickets_router()
 }
 
 /// The market the user prices things at, and its name when known.

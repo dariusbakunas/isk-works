@@ -172,10 +172,20 @@ struct WaitingFor {
 
 #[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-enum Source {
+pub(crate) enum Source {
     Buy,
     Build,
     React,
+}
+
+impl From<RequirementKind> for Source {
+    fn from(kind: RequirementKind) -> Self {
+        match kind {
+            RequirementKind::Buy => Self::Buy,
+            RequirementKind::Build => Self::Build,
+            RequirementKind::React => Self::React,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
@@ -196,11 +206,7 @@ impl From<UnmetRequirement> for WaitingFor {
     fn from(unmet: UnmetRequirement) -> Self {
         Self {
             item: unmet.name,
-            source: match unmet.kind {
-                RequirementKind::Buy => Source::Buy,
-                RequirementKind::Build => Source::Build,
-                RequirementKind::React => Source::React,
-            },
+            source: unmet.kind.into(),
             quantity: unmet.quantity,
             reason: match unmet.reason {
                 UnmetReason::OutputNotHeld => WaitingReason::OutputNotHeld,
