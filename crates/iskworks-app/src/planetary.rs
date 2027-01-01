@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use iskworks_core::planetary::{
     derive_planet, parse_planets_summary, rollup, Attention, ExcludedExport, PlanetLayout,
-    PlanetView, PlanetaryInputs, PlanetaryPreferences, PlanetaryPreferencesRepository,
-    SchematicRecipe, StorageKind, TypeFacts,
+    PlanetProblem, PlanetView, PlanetaryInputs, PlanetaryPreferences,
+    PlanetaryPreferencesRepository, SchematicRecipe, StorageKind, TypeFacts,
 };
 use iskworks_core::{
     summarize_scoped_orders, ConnectedCharacterId, MarketRefreshState, MarketRepository,
@@ -110,6 +110,10 @@ pub struct PlanetaryCharacterDto {
     pub next_expiry_at: Option<DateTime<Utc>>,
     pub alert_count: usize,
     pub planets: Vec<PlanetDto>,
+    /// Colonies were synced but couldn't be read, so `planets` is empty
+    /// without that meaning there are none. Only the MCP tools read this.
+    #[serde(skip)]
+    pub unreadable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +128,9 @@ pub struct PlanetDto {
     pub upgrade_level: i64,
     pub last_update: DateTime<Utc>,
     pub attention: Option<Attention>,
+    /// What `attention` is about. Only the MCP tools read this.
+    #[serde(skip)]
+    pub problems: Vec<PlanetProblem>,
     pub isk_per_month: String,
     pub extractors: Vec<ExtractorDto>,
     pub production: Vec<ProductionDto>,
@@ -202,21 +209,21 @@ fn sde_error(error: impl std::fmt::Display) -> StoreError {
     StoreError::Persistence(error.to_string())
 }
 
-/// Parsed colonies for one character, or `None` when it has no usable
-/// planets summary (never synced, missing scope, or unreadable).
-fn layouts(character: &PlanetaryCharacter) -> Vec<PlanetLayout> {
-    character
+/// Parsed colonies for one character: none without a planets summary (never
+/// synced or missing scope), `None` when the summary is unreadable.
+fn layouts(character: &PlanetaryCharacter) -> Option<Vec<PlanetLayout>> {
+    let summary = character
         .planets_source
         .as_ref()
-        .and_then(|source| source.summary.as_ref())
-        .and_then(|summary| match parse_planets_summary(summary) {
-            Ok(planets) => Some(planets),
-            Err(error) => {
-                tracing::warn!(%error, character = character.eve_character_id, "unreadable planets summary");
-                None
-            }
+        .and_then(|source| source.summary.as_ref());
+    let Some(summary) = summary else {
+        return Some(Vec::new());
+    };
+    parse_planets_summary(summary)
+        .inspect_err(|error| {
+            tracing::warn!(%error, character = character.eve_character_id, "unreadable planets summary");
         })
-        .unwrap_or_default()
+        .ok()
 }
 
 impl PlanetaryService {
@@ -298,9 +305,9 @@ impl PlanetaryService {
                 .cmp(&position(b.eve_character_id))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        let layouts: Vec<Vec<PlanetLayout>> = characters.iter().map(layouts).collect();
+        let layouts: Vec<Option<Vec<PlanetLayout>>> = characters.iter().map(layouts).collect();
 
-        let all_planets = || layouts.iter().flatten();
+        let all_planets = || layouts.iter().flatten().flatten();
         let schematic_ids: Vec<i64> = all_planets()
             .flat_map(|planet| planet.pins.iter().filter_map(|pin| pin.schematic_id))
             .collect::<BTreeSet<_>>()
@@ -432,6 +439,7 @@ impl PlanetaryService {
         for (character, planets) in characters.iter().zip(layouts.iter()) {
             let mut views: Vec<(&PlanetLayout, PlanetView)> = planets
                 .iter()
+                .flatten()
                 .map(|layout| {
                     let excluded = excluded_by_planet
                         .get(&(character.eve_character_id, layout.planet_id))
@@ -514,6 +522,7 @@ impl PlanetaryService {
                 isk_per_month: fmt(character_rollup.isk_per_month),
                 next_expiry_at: character_rollup.next_expiry.map(|(_, at)| at),
                 alert_count: character_rollup.alert_count,
+                unreadable: planets.is_none(),
                 planets: views
                     .into_iter()
                     .map(|(layout, view)| {
@@ -666,6 +675,7 @@ fn planet_dto(
         upgrade_level: layout.upgrade_level,
         last_update: layout.last_update,
         attention: view.attention,
+        problems: view.problems(),
         isk_per_month: fmt(view.isk_per_month),
         extractors: view
             .extractors
@@ -734,5 +744,125 @@ fn planet_dto(
                     .collect(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iskworks_core::planetary::PlanetaryPreferences;
+    use iskworks_core::{CharacterSourceKind, CharacterSourceSyncState};
+    use serde_json::{json, Value};
+    use uuid::Uuid;
+
+    use super::*;
+
+    struct Bare;
+
+    #[async_trait]
+    impl PlanetaryPreferencesRepository for Bare {
+        async fn planetary_preferences(
+            &self,
+            _: WorkspaceId,
+        ) -> Result<PlanetaryPreferences, StoreError> {
+            Ok(PlanetaryPreferences::default())
+        }
+
+        async fn save_planetary_preferences(
+            &self,
+            _: WorkspaceId,
+            _: &PlanetaryPreferences,
+        ) -> Result<(), StoreError> {
+            unreachable!()
+        }
+    }
+
+    #[async_trait]
+    impl iskworks_sde::FakeSdeRead for Bare {
+        async fn type_reference(
+            &self,
+            _: &[i64],
+        ) -> Result<BTreeMap<i64, iskworks_sde::TypeReference>, iskworks_sde::SdeError> {
+            Ok(BTreeMap::new())
+        }
+
+        async fn planet_schematics(
+            &self,
+            _: &[i64],
+        ) -> Result<BTreeMap<i64, iskworks_sde::PlanetSchematic>, iskworks_sde::SdeError> {
+            Ok(BTreeMap::new())
+        }
+
+        async fn planet_references(
+            &self,
+            _: &[i64],
+        ) -> Result<BTreeMap<i64, PlanetReference>, iskworks_sde::SdeError> {
+            Ok(BTreeMap::new())
+        }
+    }
+
+    impl iskworks_core::FakeMarketRepository for Bare {}
+
+    fn character(name: &str, summary: Option<Value>) -> PlanetaryCharacter {
+        let connection_id = ConnectedCharacterId(Uuid::new_v4());
+        PlanetaryCharacter {
+            connection_id,
+            eve_character_id: 1,
+            name: name.into(),
+            scope_granted: true,
+            planets_source: Some(CharacterSourceSyncState {
+                connection_id,
+                source_kind: CharacterSourceKind::Planets,
+                refresh_state: MarketRefreshState::Current,
+                observed_at: Some(Utc::now()),
+                last_error: None,
+                summary,
+                last_attempted_at: None,
+                next_refresh_at: None,
+            }),
+            skills_summary: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn problems_and_unreadable_colonies_stay_out_of_the_web_response() {
+        let now = Utc::now();
+        let colony = json!({"planets": [{
+            "planet_id": 7, "planet_type": "barren", "solar_system_id": 8, "upgrade_level": 5,
+            "num_pins": 1, "last_update": now.to_rfc3339(), "pins": [{
+                "pin_id": 1, "type_id": 2_848,
+                "install_time": (now - chrono::Duration::hours(72)).to_rfc3339(),
+                "expiry_time": (now - chrono::Duration::hours(1)).to_rfc3339(),
+                "extractor": {"product_type_id": 2_267, "qty_per_cycle": 6_000,
+                              "cycle_time_seconds": 1_800, "head_count": 8},
+            }],
+        }]});
+        let characters = vec![
+            character("A fine one", Some(colony)),
+            character("Broken", Some(json!({"planets": "?"}))),
+            character("Never synced", None),
+        ];
+        let service = PlanetaryService::new(
+            Arc::new(FakePlanetaryCharacters(characters)),
+            Arc::new(Bare),
+            Arc::new(Bare),
+            Arc::new(Bare),
+        );
+
+        let overview = service
+            .assemble(WorkspaceId(Uuid::nil()), None)
+            .await
+            .unwrap();
+
+        let unreadable: Vec<bool> = overview.characters.iter().map(|c| c.unreadable).collect();
+        assert_eq!(unreadable, [false, true, false]);
+        assert_eq!(
+            overview.characters[0].planets[0].problems,
+            [PlanetProblem::ExtractorsExpired]
+        );
+        let sent = serde_json::to_value(&overview).unwrap();
+        assert!(sent["characters"][1].get("unreadable").is_none());
+        assert!(sent["characters"][0]["planets"][0]
+            .get("problems")
+            .is_none());
     }
 }
