@@ -1,6 +1,6 @@
 # Connect your AI agent
 
-If you use an AI agent such as Claude Code, it can read your ISK Works workspace and answer questions about it. It connects over MCP, a standard way to give agents tools.
+If you use an AI agent such as Claude, it can read your ISK Works workspace and answer questions about it. It connects over MCP, a standard way to give agents tools.
 
 > Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock and orders.
 
@@ -19,6 +19,19 @@ Treat it like a password: anyone who has it can read your workspace. Use a separ
 ## 2. Set up your agent
 
 The address to connect to is this site's address followed by `/api/mcp`.
+
+### Claude on the web
+
+1. In Claude, open **[Connectors](https://claude.ai/customize/connectors)**, choose **Add**, then **Add custom connector**.
+2. Enter the address, `https://SITE/api/mcp`, and continue.
+3. Under **Sign-in method**, choose **API key** and paste your token. Under **Send as**, choose **Authorization: Bearer**. Don't type "Bearer" yourself.
+4. Choose **Add**. In a chat, press **+**, then **Connectors**, and check that ISK Works is on.
+
+Claude connects from its own servers, so your ISK Works site must be reachable from the internet.
+
+> On a Team or Enterprise plan, a connector is added for the whole organization. Everyone who uses it would read **your** workspace with your token.
+
+To change the token later, remove the connector and add it again.
 
 ### Claude Code
 
@@ -42,7 +55,7 @@ bearer_token_env_var = "ISK_WORKS_TOKEN"
 
 ### Other agents
 
-Any agent that supports remote MCP servers over HTTP works, if it lets you set a header. The header is `Authorization`, and its value is `Bearer`, a space, and your token. Agents that only offer a sign-in button can't connect yet.
+Any agent that supports remote MCP servers over HTTP works, if it lets you set a header. The header is `Authorization`, and its value is `Bearer`, a space, and your token. Agents that only offer a sign-in button can't connect.
 
 ## 3. Ask something
 
@@ -61,7 +74,7 @@ Prices and character data are as fresh as they are in ISK Works. An agent can al
 
 ## Disconnect
 
-Revoke the token on **[Agent access](/settings/agent-access)**. It stops working at once. Signing out of ISK Works does not revoke tokens. Then remove the server from your agent; in Claude Code:
+Revoke the token on **[Agent access](/settings/agent-access)**. It stops working at once. Signing out of ISK Works does not revoke tokens. Then remove the server from your agent. In Claude on the web, open the connector's menu and choose **Remove**. In Claude Code:
 
 ```
 claude mcp remove --scope user isk-works
