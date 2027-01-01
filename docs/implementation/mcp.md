@@ -24,6 +24,14 @@ and gives it to the agent.
 - A token must never reach a log, an error, a URL, browser storage or session
   replay (see [session-replay-privacy.md](../security/session-replay-privacy.md)).
 
+## No OAuth
+
+Agents sign in with an access token only. An OAuth server was planned as the last
+phase and shelved on 2027-01-01: the client it was meant for, Claude on the web,
+accepts the token as an API key for a custom connector, confirmed against a
+deployed instance. Only agents that offer nothing but a sign-in button are left
+out. Reconsider it if users ask for one of those.
+
 ## A request
 
 1. The origin check that every write passes.
