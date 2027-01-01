@@ -2,13 +2,13 @@
 
 If you use an AI agent such as Claude, it can read your ISK Works workspace and answer questions about it. It connects over MCP, a standard way to give agents tools.
 
-> Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock and orders.
+> Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock, orders and your notes on tickets.
 
 ## What it can and can't do
 
-It can read your characters, skills, industry jobs, open market orders, stock, build plans, opportunities, and item details and prices.
+It can read your characters, skills, industry jobs, open market orders, stock, blueprints, build plans, Board tickets, planets and saved PI plans, opportunities, and item details and prices.
 
-It **can't change anything**: there are no tools that write. It also can't see your contracts, transactions, planets or fittings.
+It **can't change anything**: there are no tools that write. It also can't see your contracts, transactions or fittings.
 
 ## 1. Create a token
 
@@ -63,6 +63,9 @@ Any agent that supports remote MCP servers over HTTP works, if it lets you set a
 - "Why is this build's margin so thin?"
 - "Which of my market orders have been outbid?"
 - "What am I short of for my active epics?"
+- "Which tickets can I start right now?"
+- "Do my planets need anything today?"
+- "Which of my blueprints still need research?"
 
 Prices and character data are as fresh as they are in ISK Works. An agent can also misread numbers, so check them here before you commit ISK.
 

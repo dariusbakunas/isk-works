@@ -78,6 +78,17 @@ Answers:
 - A price over a day old needs a note (`is_old_price` in `response.rs`).
   `find_opportunities` uses the Opportunities page's own limit instead, and marks
   each affected product with `oldPrices`.
+- A tool never does the writes its page does on load. `list_tickets` reads stored
+  job links without linking new jobs, and `list_blueprints` doesn't attach
+  invention costs to copies. The worker links jobs after each sync, so the links
+  are at most one sync behind.
+- `get_planets` and `lookup_item` only register demand for missing or old prices
+  (`register_price_demand`). The worker fetches them.
+- `list_blueprints` counts blueprints of the same type, kind, ME and TE as one
+  entry, in the database. Its search looks at blueprint and product names only,
+  while the page's also finds characters and locations.
+- "We can't see it" must never read as "there is none". `get_planets` and
+  `list_blueprints` name the characters whose permission or data is missing.
 - Tell the agent what to do next when it can fix the problem. Hide our own
   failures behind an error ID.
 - Names typed by players are data. The server's instructions tell agents so.
