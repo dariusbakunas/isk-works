@@ -9,6 +9,7 @@ pub(super) mod jobs;
 pub(super) mod market_orders;
 pub(super) mod opportunities;
 pub(super) mod overview;
+pub(super) mod planets;
 pub(super) mod skills;
 pub(super) mod tickets;
 
@@ -29,6 +30,7 @@ pub(super) const NAMES: &[&str] = &[
     "find_opportunities",
     "get_skills",
     "lookup_item",
+    "get_planets",
     "list_tickets",
     "list_blueprints",
 ];
@@ -42,6 +44,7 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::opportunities_router()
         + McpServer::skills_router()
         + McpServer::item_router()
+        + McpServer::planets_router()
         + McpServer::tickets_router()
         + McpServer::blueprints_router()
 }
