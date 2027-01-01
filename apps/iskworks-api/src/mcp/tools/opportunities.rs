@@ -149,7 +149,9 @@ impl McpServer {
     #[tool(
         name = "find_opportunities",
         description = "Ranks products by what one run would earn at current market prices, \
-                       buying all materials. Limited to a few calls a minute.",
+                       buying all materials. Assumes fully researched blueprints unless told \
+                       otherwise; list_blueprints has the real ME and TE. Limited to a few calls \
+                       a minute.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn find_opportunities(

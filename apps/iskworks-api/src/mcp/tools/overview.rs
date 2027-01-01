@@ -525,6 +525,7 @@ pub(crate) mod tests {
             calendar_scope_missing: false,
             market_orders_scope_missing: false,
             contracts_scope_missing: false,
+            blueprints_scope_missing: false,
             manufacturing_active_jobs: Some(3),
             manufacturing_max_jobs: slots,
             reaction_active_jobs: Some(0),

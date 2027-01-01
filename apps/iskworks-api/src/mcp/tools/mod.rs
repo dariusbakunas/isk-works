@@ -1,6 +1,7 @@
 //! One file per tool: its input, its answer, and the mapping from the
 //! service behind the matching page.
 
+pub(super) mod blueprints;
 pub(super) mod build_plan;
 pub(super) mod inventory;
 pub(super) mod item;
@@ -29,6 +30,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_skills",
     "lookup_item",
     "list_tickets",
+    "list_blueprints",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -41,6 +43,7 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::skills_router()
         + McpServer::item_router()
         + McpServer::tickets_router()
+        + McpServer::blueprints_router()
 }
 
 /// The market the user prices things at, and its name when known.
