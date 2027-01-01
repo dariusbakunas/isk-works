@@ -195,6 +195,62 @@ pub struct BlueprintLibraryFacets {
     pub locations: Vec<AssetFilterOption>,
 }
 
+/// Which blueprints to count together with [`BlueprintLibraryRepository::groups`].
+#[derive(Debug, Clone, Eq, PartialEq, Default)]
+pub struct BlueprintGroupQuery {
+    /// Part of the blueprint's or its product's name. Unlike
+    /// [`BlueprintLibraryQuery::search`], not of a character or location.
+    pub search: String,
+    pub kind: Option<BlueprintKind>,
+    pub activity: Option<BlueprintActivity>,
+    /// See [`BlueprintLibraryQuery::needs_research`].
+    pub needs_research: bool,
+    pub connection_id: Option<Uuid>,
+    pub limit: u16,
+}
+
+/// Where some blueprints of a group are.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BlueprintPlace {
+    pub character_name: Option<String>,
+    pub location_name: Option<String>,
+    pub count: u64,
+}
+
+/// Blueprints of one type, kind, ME and TE.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct BlueprintGroup {
+    pub blueprint_name: String,
+    pub product_name: Option<String>,
+    pub activity: BlueprintActivity,
+    pub kind: BlueprintKind,
+    pub material_efficiency: u8,
+    pub time_efficiency: u8,
+    pub count: u64,
+    /// Licensed runs of all its copies, and of the largest one. `None` where
+    /// no copy has a known number.
+    pub total_runs: Option<u64>,
+    pub largest_runs: Option<u64>,
+    /// The places holding most of them, at most
+    /// [`BLUEPRINT_GROUP_PLACES`].
+    pub places: Vec<BlueprintPlace>,
+    pub place_count: u64,
+    /// When the character synced longest ago was last read.
+    pub oldest_observed_at: DateTime<Utc>,
+}
+
+pub const BLUEPRINT_GROUP_PLACES: i64 = 2;
+
+#[derive(Debug, Clone, Eq, PartialEq, Default)]
+pub struct BlueprintGroupPage {
+    pub groups: Vec<BlueprintGroup>,
+    /// Groups matching the query, and the blueprints in them.
+    pub total: u64,
+    pub blueprints: u64,
+    /// Workspace-wide, ignoring the query.
+    pub summary: BlueprintLibrarySummary,
+}
+
 #[async_trait]
 pub trait BlueprintLibraryRepository: Send + Sync {
     async fn list(
@@ -202,6 +258,14 @@ pub trait BlueprintLibraryRepository: Send + Sync {
         workspace_id: WorkspaceId,
         query: &ValidatedBlueprintLibraryQuery,
     ) -> Result<BlueprintLibraryPage, IndustryError>;
+
+    /// Blueprints counted by type, kind, ME and TE: by name, originals
+    /// first, best researched first.
+    async fn groups(
+        &self,
+        workspace_id: WorkspaceId,
+        query: &BlueprintGroupQuery,
+    ) -> Result<BlueprintGroupPage, IndustryError>;
 
     /// Filter options over the whole workspace set (not the filtered page).
     async fn facets(
