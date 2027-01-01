@@ -1,12 +1,13 @@
 //! `find_opportunities`: what is worth building at today's prices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use iskworks_core::{
     profitability_scope, EvaluateOpportunitiesCommand, FacilityRole, IndustryFacilityProfile,
     OpportunityCandidate, OpportunityCompleteness, OpportunityEvaluation,
-    OpportunityEvidenceQuality, OpportunitySystemIndexSource, ProfitabilityScopeId,
+    OpportunityEvidenceQuality, OpportunitySystemIndexSource, OpportunityWarningDetails,
+    OpportunityWarningKind, ProfitabilityScopeId,
 };
 use iskworks_sde::CandidateRecipeKind;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -127,6 +128,20 @@ pub(crate) struct Opportunity {
     sell_order_quantity: Option<u64>,
     /// How far to trust the prices behind it. Warn the user about `weak`.
     evidence: Evidence,
+    /// Null when every price behind it is up to date.
+    old_prices: Option<OldPrices>,
+}
+
+/// Out-of-date prices a product's profit relies on.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OldPrices {
+    /// The product's own price, so its `sellValue` may be off.
+    product: bool,
+    /// How many of its materials, so its `cost` may be off.
+    materials: usize,
+    /// When the oldest of them was last checked.
+    oldest_checked_at: Option<DateTime<Utc>>,
 }
 
 #[tool_router(router = opportunities_router, vis = "pub(crate)")]
@@ -287,10 +302,10 @@ fn opportunities_answer(
         .filter(|candidate| {
             candidate.valuations.sell_side.completeness == OpportunityCompleteness::Complete
         })
-        .map(|candidate| opportunity(candidate))
+        .map(|candidate| opportunity(candidate, evaluation.calculated_at))
         .collect();
 
-    let notes = notes(&evaluation, ranking.len() - products.len());
+    let notes = notes(&evaluation, ranking.len() - products.len(), &products);
     let context = &evaluation.context;
     Ok(Answer {
         as_of: now,
@@ -309,7 +324,7 @@ fn opportunities_answer(
     })
 }
 
-fn opportunity(candidate: &OpportunityCandidate) -> Opportunity {
+fn opportunity(candidate: &OpportunityCandidate, calculated_at: DateTime<Utc>) -> Opportunity {
     let sell = &candidate.valuations.sell_side;
     let book = candidate.output_market_evidence.as_ref();
     let decimal = |text: &Option<String>| text.as_ref()?.parse::<Decimal>().ok();
@@ -337,10 +352,43 @@ fn opportunity(candidate: &OpportunityCandidate) -> Opportunity {
             OpportunityEvidenceQuality::Qualified => Evidence::Qualified,
             OpportunityEvidenceQuality::Weak => Evidence::Weak,
         },
+        old_prices: old_prices(candidate, calculated_at),
     }
 }
 
-fn notes(evaluation: &OpportunityEvaluation, incomplete: usize) -> Vec<String> {
+fn old_prices(candidate: &OpportunityCandidate, calculated_at: DateTime<Utc>) -> Option<OldPrices> {
+    let (mut old, mut oldest_age) = (HashSet::new(), None);
+    for warning in &candidate.warnings {
+        if warning.kind != OpportunityWarningKind::StaleMarketEvidence {
+            continue;
+        }
+        old.extend(warning.type_ids.iter().copied());
+        // The age, not `observed_at`: a price confirmed since it was fetched
+        // is only as old as that check.
+        if let Some(OpportunityWarningDetails::StaleMarketEvidence { age_seconds, .. }) =
+            &warning.details
+        {
+            oldest_age = oldest_age.max(Some(*age_seconds));
+        }
+    }
+    if old.is_empty() {
+        return None;
+    }
+    let product = old.remove(&candidate.product_type_id);
+    Some(OldPrices {
+        product,
+        materials: old.len(),
+        oldest_checked_at: oldest_age
+            .and_then(|seconds| Duration::try_seconds(i64::try_from(seconds).ok()?))
+            .and_then(|age| calculated_at.checked_sub_signed(age)),
+    })
+}
+
+fn notes(
+    evaluation: &OpportunityEvaluation,
+    incomplete: usize,
+    products: &[Opportunity],
+) -> Vec<String> {
     let readiness = &evaluation.readiness;
     let mut notes = vec![
         "Profit is before sales tax, broker fees, hauling and the cost of the blueprint."
@@ -368,8 +416,10 @@ fn notes(evaluation: &OpportunityEvaluation, incomplete: usize) -> Vec<String> {
     }
     if readiness.market_stale_count > 0 {
         notes.push(format!(
-            "Prices of {} items are out of date.",
-            readiness.market_stale_count
+            "Prices of {} items are out of date. They affect {} of {} products; see oldPrices.",
+            readiness.market_stale_count,
+            products.iter().filter(|p| p.old_prices.is_some()).count(),
+            products.len()
         ));
     }
     notes
@@ -645,6 +695,51 @@ mod tests {
     }
 
     #[test]
+    fn a_product_says_which_of_its_prices_are_old() {
+        use iskworks_core::{OpportunityEvidenceState, OpportunityWarning};
+        let mut evaluation = evaluation();
+        let calculated_at = evaluation.calculated_at;
+        let old = |type_id, hours: u64| OpportunityWarning {
+            kind: OpportunityWarningKind::StaleMarketEvidence,
+            message: String::new(),
+            type_ids: vec![type_id],
+            details: Some(OpportunityWarningDetails::StaleMarketEvidence {
+                // Fetched long ago but confirmed since: the age counts.
+                observed_at: calculated_at - Duration::days(60),
+                age_seconds: hours * 3600,
+                freshness_target_seconds: 3600,
+                refresh_state: OpportunityEvidenceState::Stale,
+            }),
+        };
+        let thin = OpportunityWarning {
+            kind: OpportunityWarningKind::ThinOutputBook,
+            message: String::new(),
+            type_ids: vec![2],
+            details: None,
+        };
+        // Its own price and two materials.
+        evaluation.candidates[0].warnings = vec![old(1, 5), old(34, 48), old(35, 7)];
+        evaluation.candidates[1].warnings = vec![thin];
+        // Incomplete, so it isn't listed and doesn't count.
+        evaluation.candidates[2].warnings = vec![old(34, 48)];
+
+        let args = args(json!({"scope": "t1-frigates", "rankBy": "profit", "limit": 2}));
+        let answer =
+            opportunities_answer(evaluation, "Forge".into(), None, &args, calculated_at).unwrap();
+        let shown = serde_json::to_value(answer).unwrap();
+        let items = &shown["data"]["products"]["items"];
+        assert_eq!(
+            items[0]["oldPrices"],
+            json!({
+                "product": true, "materials": 2, "oldestCheckedAt": "2026-12-29T12:00:00Z",
+            })
+        );
+        assert!(items[1]["oldPrices"].is_null());
+        let notes = shown["notes"].to_string();
+        assert!(notes.contains("They affect 1 of 2 products"), "{notes}");
+    }
+
+    #[test]
     fn an_answer_carries_its_assumptions_and_what_is_missing() {
         let shown = run(json!({"scope": "t1-frigates", "rankBy": "profit", "limit": 1}));
         let data = &shown["data"];
@@ -657,7 +752,7 @@ mod tests {
                 "product": "Item 1", "quantity": 1, "cost": "141.50", "sellValue": "1000.00",
                 "profit": "858.50", "marginPercent": 85.85, "profitPerHour": "1300.72",
                 "immediateSaleProfit": null, "durationSeconds": 50, "sellOrders": null,
-                "sellOrderQuantity": null, "evidence": "weak",
+                "sellOrderQuantity": null, "evidence": "weak", "oldPrices": null,
             }])
         );
         let notes = shown["notes"].to_string();
@@ -666,7 +761,7 @@ mod tests {
             "1 products are left out",
             "2 special-edition",
             "1 items have no prices yet",
-            "Prices of 4 items",
+            "Prices of 4 items are out of date. They affect 0 of 2 products",
         ] {
             assert!(notes.contains(text), "{text}: {notes}");
         }
