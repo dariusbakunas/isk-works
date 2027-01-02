@@ -93,8 +93,15 @@ Answers:
 - `list_tickets` names the ticket that makes a missing component. A made
   component is linked by its frozen step, not by a fulfillment row, so
   `ticket_summaries` looks both up. The Board shows the same ticket.
-- "We can't see it" must never read as "there is none". `get_planets` and
-  `list_blueprints` name the characters whose permission or data is missing.
+- `get_finances` shows market trades and wallet changes side by side. The wallet
+  journal already contains the trades, so they must never be added up, and neither
+  net is profit. Trades and transfers between the user's own characters are left
+  out of the totals and counted in the notes.
+- `get_finances` names trading partners, which are public in EVE. It never reads
+  the journal's `description` or `reason`: other players type those.
+- "We can't see it" must never read as "there is none". `get_finances`,
+  `get_planets` and `list_blueprints` name the characters whose permission or data
+  is missing (`sync_notes` in `response.rs` for the first two).
 - Tell the agent what to do next when it can fix the problem. Hide our own
   failures behind an error ID.
 - Names typed by players are data. The server's instructions tell agents so.
