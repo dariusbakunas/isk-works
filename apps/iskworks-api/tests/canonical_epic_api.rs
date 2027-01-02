@@ -696,6 +696,52 @@ async fn delayed_tickets_use_frozen_evidence_and_reuse_the_one_operation_ticket(
     assert_eq!(dec(&acquisition["estimatedLineTotal"]), Decimal::from(125));
 }
 
+/// A made component's ticket is linked by its frozen step, not by a
+/// fulfillment row. Completing it doesn't meet the need: its output does.
+#[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_waiting_ticket_names_the_ticket_that_makes_its_component(pool: PgPool) {
+    let fx = fixture(&pool).await;
+    let plan = canonical_plan(&fx).await;
+    let (status, order) = create_epic(&fx, &plan.root).await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    let order_id = order["id"].as_str().unwrap().to_string();
+
+    let blocker = |tickets: &[Value], waiting: i64, item: i64| {
+        let ticket = tickets.iter().find(|t| t["typeId"] == waiting).unwrap();
+        let blockers = ticket["blockedBy"].as_array().unwrap();
+        blockers
+            .iter()
+            .find(|blocker| blocker["typeId"] == item)
+            .unwrap_or_else(|| panic!("{waiting} doesn't wait for {item}: {ticket}"))
+            .clone()
+    };
+    let tickets = order_tickets(&fx, &order_id).await;
+    let x = tickets.iter().find(|t| t["typeId"] == X).unwrap();
+    for consumer in [A, B] {
+        let on_x = blocker(&tickets, consumer, X);
+        assert_eq!(on_x["representativeFulfillingTicketId"], x["id"]);
+        assert_eq!(
+            on_x["representativeFulfillingTicketDisplayId"],
+            x["displayId"]
+        );
+        assert_eq!(on_x["representativeFulfillingTicketStatus"], "todo");
+    }
+    // Nobody has a ticket to buy Tritanium yet.
+    let on_tritanium = blocker(&tickets, X, TRITANIUM);
+    assert!(on_tritanium["representativeFulfillingTicketId"].is_null());
+
+    for step in ["start", "complete"] {
+        let path = format!("/api/tickets/{}/{step}", x["id"].as_str().unwrap());
+        let (status, body) = send(&fx.app, "POST", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let before = blocker(&tickets, A, X);
+    let after = blocker(&order_tickets(&fx, &order_id).await, A, X);
+    assert_eq!(after["representativeFulfillingTicketStatus"], "complete");
+    assert_eq!(after["outstandingQuantity"], before["outstandingQuantity"]);
+}
+
 #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
 #[sqlx::test(migrations = "../../migrations")]
 async fn workflow_status_has_no_side_effects_and_record_production_posts_once(pool: PgPool) {
