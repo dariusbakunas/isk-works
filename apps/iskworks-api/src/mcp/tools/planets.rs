@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use iskworks_app::{register_price_demand, PlanetDto, PlanetaryCharacterDto, SavedPlanSummaryDto};
 use iskworks_core::planetary::PlanetProblem;
-use iskworks_core::{MarketError, MarketRefreshState, MarketRepository, MarketScope, WorkspaceId};
+use iskworks_core::{
+    is_source_stale, CharacterSourceKind, MarketError, MarketRefreshState, MarketRepository,
+    MarketScope, WorkspaceId,
+};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use rust_decimal::Decimal;
@@ -142,6 +145,9 @@ pub(crate) struct PlanetRow {
     /// When the owner last opened the colony in game. Everything in storage
     /// is as of then.
     last_update: DateTime<Utc>,
+    /// When ISK Works last loaded the colony from EVE. Anything the owner did
+    /// since then, such as restarting extractors, is missing.
+    synced_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -196,7 +202,8 @@ impl McpServer {
                        need, and their problems, the most urgent first; or the plans saved for new \
                        colonies. EVE updates a colony only when its owner opens it in game, so \
                        storage is as of each colony's lastUpdate and input run-out times are \
-                       estimates from then. Extractor expiry times are exact.",
+                       estimates from then. Extractor expiry times are exact, unless the owner \
+                       restarted the extractors after syncedAt.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_planets(
@@ -334,7 +341,11 @@ fn colonies_answer(
         let name = pick_character(wanted, names)?.to_string();
         characters.retain(|character| character.name == name);
     }
-    let mut notes = character_notes(&characters);
+    let mut notes = character_notes(&characters, now);
+    let synced: HashMap<String, Option<DateTime<Utc>>> = characters
+        .iter()
+        .map(|character| (character.name.clone(), character.sync.observed_at))
+        .collect();
 
     let mut planets: Vec<(&str, &PlanetDto)> = characters
         .iter()
@@ -397,7 +408,10 @@ fn colonies_answer(
                     items: page
                         .items
                         .into_iter()
-                        .map(|(character, planet)| row(character, planet, now))
+                        .map(|(character, planet)| {
+                            let synced_at = synced.get(character).copied().flatten();
+                            row(character, planet, synced_at, now)
+                        })
                         .collect(),
                 },
             }),
@@ -408,23 +422,31 @@ fn colonies_answer(
 }
 
 /// Says whose colonies can't be seen, so that none is never taken for no
-/// colonies.
-fn character_notes(characters: &[PlanetaryCharacterDto]) -> Vec<String> {
+/// colonies, and whose are out of date.
+fn character_notes(characters: &[PlanetaryCharacterDto], now: DateTime<Utc>) -> Vec<String> {
     if characters.is_empty() {
         return vec!["No characters are connected.".to_string()];
     }
-    let (mut denied, mut unreadable, mut unsynced, mut failed) = (vec![], vec![], vec![], vec![]);
+    let (mut denied, mut unreadable, mut unsynced) = (vec![], vec![], vec![]);
+    let (mut failed, mut stale) = (vec![], vec![]);
+    let (mut oldest_failed, mut oldest_stale) = (now, now);
     for character in characters {
         let group = if !character.scope_granted {
             &mut denied
         } else if character.unreadable {
             &mut unreadable
-        } else if character.sync.observed_at.is_none() {
-            &mut unsynced
-        } else if character.sync.refresh_state == MarketRefreshState::Failed {
-            &mut failed
+        } else if let Some(synced_at) = character.sync.observed_at {
+            if character.sync.refresh_state == MarketRefreshState::Failed {
+                oldest_failed = oldest_failed.min(synced_at);
+                &mut failed
+            } else if is_source_stale(CharacterSourceKind::Planets, synced_at, now) {
+                oldest_stale = oldest_stale.min(synced_at);
+                &mut stale
+            } else {
+                continue;
+            }
         } else {
-            continue;
+            &mut unsynced
         };
         group.push(character.name.as_str());
     }
@@ -447,8 +469,19 @@ fn character_notes(characters: &[PlanetaryCharacterDto]) -> Vec<String> {
         ),
         about(
             failed,
-            "The last update of the colonies of {} from EVE failed, so changes made in game since \
-             then are missing.",
+            &format!(
+                "The last update of the colonies of {{}} from EVE failed, so changes made in game \
+                 since the one before are missing. The oldest data is from {}.",
+                oldest_failed.format("%Y-%m-%d %H:%M UTC")
+            ),
+        ),
+        about(
+            stale,
+            &format!(
+                "The colonies of {{}} were last loaded from EVE over an hour ago, the oldest at {}. \
+                 Changes made in game since then are missing, such as extractors the user restarted.",
+                oldest_stale.format("%Y-%m-%d %H:%M UTC")
+            ),
         ),
     ]
     .into_iter()
@@ -518,7 +551,12 @@ fn next_to_run_out(planet: &PlanetDto, now: DateTime<Utc>) -> Option<DateTime<Ut
         .min()
 }
 
-fn row(character: &str, planet: &PlanetDto, now: DateTime<Utc>) -> PlanetRow {
+fn row(
+    character: &str,
+    planet: &PlanetDto,
+    synced_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> PlanetRow {
     PlanetRow {
         planet: planet.name.clone(),
         planet_type: planet.planet_type.clone(),
@@ -567,6 +605,7 @@ fn row(character: &str, planet: &PlanetDto, now: DateTime<Utc>) -> PlanetRow {
             .map(|storage| decimal(&storage.value))
             .sum()),
         last_update: planet.last_update,
+        synced_at,
     }
 }
 
@@ -805,7 +844,7 @@ mod tests {
                 "inputs": [{"item": "Water", "unitsPerHour": "40",
                             "runsOutAt": "2027-01-04T14:00:00Z"}],
                 "fullestStoragePercent": 57.0, "storedValue": "1000.50",
-                "lastUpdate": "2026-12-31T12:00:00Z",
+                "lastUpdate": "2026-12-31T12:00:00Z", "syncedAt": "2027-01-02T12:00:00Z",
             })
         );
         assert_eq!(colonies["pricedAt"], "Jita 4-4");
@@ -836,6 +875,31 @@ mod tests {
         assert_eq!(none["data"]["colonies"]["planets"]["total"], 0);
         let nobody = shown(vec![], &fresh(), json!({}));
         assert_eq!(nobody["notes"], json!(["No characters are connected."]));
+    }
+
+    #[test]
+    fn colonies_not_synced_for_over_an_hour_are_named() {
+        let synced = |name: &str, minutes: i64| {
+            let mut character = character(name, vec![expiring(planet("Jita IV"), -4)]);
+            character.sync.observed_at = Some(now() - Duration::minutes(minutes));
+            character
+        };
+        let characters = vec![synced("Kira", 60), synced("Mox", 61), synced("Ann", 200)];
+        let old = shown(characters, &fresh(), json!({}));
+        assert_eq!(
+            old["notes"],
+            json!([
+                "The colonies of Mox, Ann were last loaded from EVE over an hour ago, the oldest \
+                 at 2027-01-02 08:40 UTC. Changes made in game since then are missing, such as \
+                 extractors the user restarted."
+            ])
+        );
+        let mut failed = synced("Mox", 200);
+        failed.sync.refresh_state = MarketRefreshState::Failed;
+        let notes = shown(vec![failed], &fresh(), json!({}))["notes"].clone();
+        assert_eq!(notes.as_array().unwrap().len(), 1);
+        let note = notes[0].as_str().unwrap();
+        assert!(note.contains("failed") && note.contains("2027-01-02 08:40 UTC"));
     }
 
     #[test]

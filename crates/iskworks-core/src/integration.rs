@@ -200,6 +200,16 @@ fn source_stale_after(kind: CharacterSourceKind) -> chrono::Duration {
     refresh_interval * 2
 }
 
+/// Whether data read at `observed_at` has missed at least one refresh.
+#[must_use]
+pub fn is_source_stale(
+    kind: CharacterSourceKind,
+    observed_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> bool {
+    now.signed_duration_since(observed_at) > source_stale_after(kind)
+}
+
 /// Rolls a connection's OAuth/scope health and its five per-source sync
 /// states up into the single badge the roster card shows. Priority order:
 /// a broken connection always wins over stale data, since reconnecting is
@@ -236,9 +246,7 @@ pub fn character_health(
     }
     let any_stale = sources.iter().any(|source| match source.observed_at {
         None => source.refresh_state == MarketRefreshState::Failed,
-        Some(observed_at) => {
-            now.signed_duration_since(observed_at) > source_stale_after(source.source_kind)
-        }
+        Some(observed_at) => is_source_stale(source.source_kind, observed_at, now),
     });
     if any_stale {
         CharacterHealth::Stale
