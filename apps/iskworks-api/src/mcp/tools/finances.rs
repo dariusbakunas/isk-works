@@ -334,16 +334,19 @@ fn summary_answer(
 ) -> Answer<Finances> {
     let range = &analytics.range;
     let mut notes = character_notes(characters, now);
-    notes.extend(history_note(
-        "trade",
+    notes.extend(trade_history_note(
         analytics.earliest_observed_at.map(|at| at.date_naive()),
         range.date_from,
     ));
-    notes.extend(history_note(
-        "wallet entry",
-        changes.available_from,
-        range.date_from,
-    ));
+    if let Some(from) = changes
+        .available_from
+        .filter(|from| *from > range.date_from)
+    {
+        notes.push(format!(
+            "The first wallet entry on record is from {from}, so tradingFees and walletChanges \
+             only cover the time since then. Don't compare them with trades from before it."
+        ));
+    }
     let own = &analytics.excluded_intra_account;
     if own.transaction_count > 0 {
         notes.push(format!(
@@ -500,8 +503,9 @@ fn wallet(changes: &WalletChanges) -> Wallet {
 /// EVE's own names speak for themselves, but for these.
 fn reason_name(ref_type: &str) -> String {
     match ref_type {
-        "market_escrow" => "market_escrow: set aside for buy orders when they were placed; what \
-                            comes in is from canceled or expired ones"
+        "market_escrow" => "market_escrow: paid for market purchases, on the spot or when a buy \
+                            order was placed; what comes in is from canceled or expired orders. \
+                            Not what is still in open orders"
             .to_string(),
         "market_transaction" => "market_transaction: market sales".to_string(),
         other => other.to_string(),
@@ -516,7 +520,7 @@ fn trades_answer(
 ) -> Answer<Finances> {
     let mut notes = character_notes(characters, now);
     let earliest = page.earliest.map(|at| at.date_naive());
-    notes.extend(history_note("trade", earliest, range.date_from));
+    notes.extend(trade_history_note(earliest, range.date_from));
     let items: Vec<TradeRow> = page
         .trades
         .into_iter()
@@ -572,10 +576,10 @@ fn character_notes(characters: &[CharacterRosterEntry], now: DateTime<Utc>) -> V
 }
 
 /// EVE only hands out recent history, so a period can begin before ours does.
-fn history_note(what: &str, earliest: Option<NaiveDate>, from: NaiveDate) -> Option<String> {
+fn trade_history_note(earliest: Option<NaiveDate>, from: NaiveDate) -> Option<String> {
     let earliest = earliest.filter(|earliest| *earliest > from)?;
     Some(format!(
-        "The first {what} on record is from {earliest}. Anything before that is missing here."
+        "The first trade on record is from {earliest}. Anything before that is missing here."
     ))
 }
 
@@ -832,6 +836,14 @@ mod tests {
         );
     }
 
+    /// Most escrow entries pay for something bought on the spot.
+    #[test]
+    fn escrow_does_not_read_as_isk_still_tied_up() {
+        let name = reason_name("market_escrow");
+        assert!(name.contains("paid for market purchases"), "{name}");
+        assert!(name.contains("Not what is still in open orders"), "{name}");
+    }
+
     #[test]
     fn small_reasons_are_folded_and_still_counted() {
         let names: Vec<String> = (0..13).map(|n| format!("reason_{n}")).collect();
@@ -864,8 +876,9 @@ mod tests {
             json!([
                 "The first trade on record is from 2027-01-05. Anything before that is missing \
                  here.",
-                "The first wallet entry on record is from 2027-01-09. Anything before that is \
-                 missing here.",
+                "The first wallet entry on record is from 2027-01-09, so tradingFees and \
+                 walletChanges only cover the time since then. Don't compare them with trades \
+                 from before it.",
                 "trading leaves out 2 trades worth 40.00 ISK between the user's own characters.",
                 "walletChanges leaves out transfers between the user's own characters: 900.00 ISK \
                  in and 800.00 ISK out.",
