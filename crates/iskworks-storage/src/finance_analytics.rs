@@ -61,16 +61,24 @@ struct BaseParams<'a> {
     inventory_buys: InventoryBuys,
 }
 
-fn midnight(date: NaiveDate) -> DateTime<Utc> {
+pub(crate) fn midnight(date: NaiveDate) -> DateTime<Utc> {
     Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight is valid"))
 }
 
-fn money(mut value: Decimal) -> Money {
+pub(crate) fn money(mut value: Decimal) -> Money {
     value.rescale(4);
     Money(value)
 }
 
-fn map_sqlx(error: sqlx::Error) -> FinanceError {
+/// The journal entries of a workspace (`$1`), and of some of its characters when
+/// `$2` names any.
+pub(crate) const JOURNAL_SCOPE: &str = "
+          FROM esi_wallet_journal j
+          JOIN eve_connections c ON c.id=j.connection_id
+          WHERE c.workspace_id=$1 AND c.disconnected_at IS NULL
+            AND (cardinality($2::uuid[]) = 0 OR j.connection_id = ANY($2))";
+
+pub(crate) fn map_sqlx(error: sqlx::Error) -> FinanceError {
     crate::pool_metrics::observe_error(&error);
     FinanceError::Persistence(error.to_string())
 }
@@ -386,7 +394,7 @@ async fn excluded_trades(
     })
 }
 
-async fn earliest_observed(
+pub(crate) async fn earliest_observed(
     pool: &PgPool,
     workspace_id: WorkspaceId,
     connection_ids: &[Uuid],
@@ -425,10 +433,7 @@ async fn fee_rows(
           SELECT j.ref_type, j.amount,
                  (j.occurred_at AT TIME ZONE 'UTC')::date AS day,
                  ((j.occurred_at AT TIME ZONE 'UTC')::date BETWEEN $4 AND $5) AS in_cur
-          FROM esi_wallet_journal j
-          JOIN eve_connections c ON c.id=j.connection_id
-          WHERE c.workspace_id=$1 AND c.disconnected_at IS NULL
-            AND (cardinality($2::uuid[]) = 0 OR j.connection_id = ANY($2))
+          {JOURNAL_SCOPE}
             AND j.ref_type = ANY($3)
             AND j.occurred_at >= $6 AND j.occurred_at < $7
         ) fees
@@ -462,25 +467,18 @@ async fn fee_rows(
         .collect())
 }
 
-async fn earliest_journal(
+pub(crate) async fn earliest_journal(
     pool: &PgPool,
     workspace_id: WorkspaceId,
     connection_ids: &[Uuid],
 ) -> Result<Option<NaiveDate>, FinanceError> {
-    let earliest: Option<DateTime<Utc>> = sqlx::query_scalar(
-        r"
-        SELECT MIN(j.occurred_at)
-        FROM esi_wallet_journal j
-        JOIN eve_connections c ON c.id=j.connection_id
-        WHERE c.workspace_id=$1 AND c.disconnected_at IS NULL
-          AND (cardinality($2::uuid[]) = 0 OR j.connection_id = ANY($2))
-        ",
-    )
-    .bind(workspace_id.0)
-    .bind(connection_ids.to_vec())
-    .fetch_one(pool)
-    .await
-    .map_err(map_sqlx)?;
+    let earliest: Option<DateTime<Utc>> =
+        sqlx::query_scalar(&format!("SELECT MIN(j.occurred_at) {JOURNAL_SCOPE}"))
+            .bind(workspace_id.0)
+            .bind(connection_ids.to_vec())
+            .fetch_one(pool)
+            .await
+            .map_err(map_sqlx)?;
     Ok(earliest.map(|at| at.date_naive()))
 }
 

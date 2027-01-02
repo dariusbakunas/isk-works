@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use iskworks_app::{register_price_demand, PlanetDto, PlanetaryCharacterDto, SavedPlanSummaryDto};
 use iskworks_core::planetary::PlanetProblem;
 use iskworks_core::{
-    is_source_stale, CharacterSourceKind, MarketError, MarketRefreshState, MarketRepository,
-    MarketScope, WorkspaceId,
+    CharacterSourceKind, MarketError, MarketRefreshState, MarketRepository, MarketScope,
+    WorkspaceId,
 };
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use super::default_market;
 use crate::mcp::response::{
-    is_old_price, isk, limit, percent, pick_character, shortened, Answer, Page, ToolFailure,
+    is_old_price, isk, limit, percent, pick_character, shortened, sync_notes, Answer, Page,
+    SyncState, ToolFailure,
 };
 use crate::mcp::McpServer;
 use crate::workspace_context;
@@ -427,66 +428,34 @@ fn character_notes(characters: &[PlanetaryCharacterDto], now: DateTime<Utc>) -> 
     if characters.is_empty() {
         return vec!["No characters are connected.".to_string()];
     }
-    let (mut denied, mut unreadable, mut unsynced) = (vec![], vec![], vec![]);
-    let (mut failed, mut stale) = (vec![], vec![]);
-    let (mut oldest_failed, mut oldest_stale) = (now, now);
-    for character in characters {
-        let group = if !character.scope_granted {
-            &mut denied
-        } else if character.unreadable {
-            &mut unreadable
-        } else if let Some(synced_at) = character.sync.observed_at {
-            if character.sync.refresh_state == MarketRefreshState::Failed {
-                oldest_failed = oldest_failed.min(synced_at);
-                &mut failed
-            } else if is_source_stale(CharacterSourceKind::Planets, synced_at, now) {
-                oldest_stale = oldest_stale.min(synced_at);
-                &mut stale
-            } else {
-                continue;
-            }
-        } else {
-            &mut unsynced
-        };
-        group.push(character.name.as_str());
-    }
-    let about = |names: Vec<&str>, text: &str| {
-        (!names.is_empty()).then(|| text.replace("{}", &shortened(names)))
-    };
-    [
-        about(
-            denied,
-            "ISK Works has no permission to read the colonies of {}, so it can't say whether there \
-             are any. The user can grant it by reconnecting the character.",
-        ),
-        about(
-            unreadable,
+    let unreadable = |c: &&PlanetaryCharacterDto| c.scope_granted && c.unreadable;
+    let mut notes = sync_notes(
+        characters
+            .iter()
+            .filter(|character| !unreadable(character))
+            .map(|character| SyncState {
+                character: &character.name,
+                scope_granted: character.scope_granted,
+                synced_at: character.sync.observed_at,
+                failed: character.sync.refresh_state == MarketRefreshState::Failed,
+            }),
+        CharacterSourceKind::Planets,
+        "colonies",
+        ", such as extractors the user restarted",
+        now,
+    );
+    let unreadable: Vec<&str> = characters
+        .iter()
+        .filter(unreadable)
+        .map(|character| character.name.as_str())
+        .collect();
+    if !unreadable.is_empty() {
+        notes.push(format!(
             "The colonies of {} could not be read, so they are missing here.",
-        ),
-        about(
-            unsynced,
-            "The colonies of {} haven't been loaded from EVE yet, so they are missing here.",
-        ),
-        about(
-            failed,
-            &format!(
-                "The last update of the colonies of {{}} from EVE failed, so changes made in game \
-                 since the one before are missing. The oldest data is from {}.",
-                oldest_failed.format("%Y-%m-%d %H:%M UTC")
-            ),
-        ),
-        about(
-            stale,
-            &format!(
-                "The colonies of {{}} were last loaded from EVE over an hour ago, the oldest at {}. \
-                 Changes made in game since then are missing, such as extractors the user restarted.",
-                oldest_stale.format("%Y-%m-%d %H:%M UTC")
-            ),
-        ),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+            shortened(unreadable)
+        ));
+    }
+    notes
 }
 
 fn price_notes(

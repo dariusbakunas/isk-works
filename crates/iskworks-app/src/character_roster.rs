@@ -14,6 +14,7 @@ use iskworks_core::{
 };
 use iskworks_esi::{
     BLUEPRINT_SCOPE, CALENDAR_SCOPE, CONTRACTS_SCOPE, MARKET_ORDERS_SCOPE, SKILL_QUEUE_SCOPE,
+    WALLET_SCOPE,
 };
 use iskworks_sde::SdeReadRepository;
 use iskworks_storage::{FacilityLabel, PgEsiRepository};
@@ -82,6 +83,18 @@ pub struct CharacterRosterEntry {
     /// none of its blueprints are synced. Only the MCP tools read this.
     #[serde(skip)]
     pub blueprints_scope_missing: bool,
+    /// The connection has not granted `esi-wallet.read_character_wallet.v1`,
+    /// so none of its trades are synced. Only the MCP tools read this.
+    #[serde(skip)]
+    pub wallet_scope_missing: bool,
+    /// When its trades were last read, `None` until they were. Only the MCP
+    /// tools read this.
+    #[serde(skip)]
+    pub trades_observed_at: Option<DateTime<Utc>>,
+    /// Whether the last attempt to read its trades failed. Only the MCP tools
+    /// read this.
+    #[serde(skip)]
+    pub trades_sync_failed: bool,
     pub manufacturing_active_jobs: Option<u64>,
     pub manufacturing_max_jobs: Option<u64>,
     pub reaction_active_jobs: Option<u64>,
@@ -779,6 +792,11 @@ fn assemble_entry(
         .granted_scopes
         .iter()
         .any(|scope| scope == BLUEPRINT_SCOPE);
+    let wallet_scope_missing = !connection
+        .granted_scopes
+        .iter()
+        .any(|scope| scope == WALLET_SCOPE);
+    let trades = find(sources, CharacterSourceKind::WalletTransactions);
     let training_queue = parse_training_queue(skills_summary, skill_names);
     let training_observed_at =
         find(sources, CharacterSourceKind::Skills).and_then(|s| s.observed_at);
@@ -807,6 +825,10 @@ fn assemble_entry(
         market_orders_scope_missing,
         contracts_scope_missing,
         blueprints_scope_missing,
+        wallet_scope_missing,
+        trades_observed_at: trades.and_then(|source| source.observed_at),
+        trades_sync_failed: trades
+            .is_some_and(|source| source.refresh_state == MarketRefreshState::Failed),
         manufacturing_active_jobs: job_counts.as_ref().map(|counts| counts.manufacturing),
         manufacturing_max_jobs: slot_max.as_ref().map(|max| max.manufacturing),
         reaction_active_jobs: job_counts.as_ref().map(|counts| counts.reaction),

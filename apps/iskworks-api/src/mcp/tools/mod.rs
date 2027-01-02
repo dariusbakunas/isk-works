@@ -3,6 +3,7 @@
 
 pub(super) mod blueprints;
 pub(super) mod build_plan;
+pub(super) mod finances;
 pub(super) mod inventory;
 pub(super) mod item;
 pub(super) mod jobs;
@@ -33,6 +34,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_planets",
     "list_tickets",
     "list_blueprints",
+    "get_finances",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -47,6 +49,7 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::planets_router()
         + McpServer::tickets_router()
         + McpServer::blueprints_router()
+        + McpServer::finances_router()
 }
 
 /// The market the user prices things at, and its name when known.

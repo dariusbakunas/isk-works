@@ -1,6 +1,7 @@
 //! What every tool's answer has in common.
 
 use chrono::{DateTime, Duration, Utc};
+use iskworks_core::{is_source_stale, CharacterSourceKind};
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use rmcp::ErrorData;
@@ -128,6 +129,76 @@ pub(crate) fn shortened<'a>(names: impl IntoIterator<Item = &'a str>) -> String 
         Some(more) if more > 0 => format!("{} and {more} more", names[..10].join(", ")),
         _ => names.join(", "),
     }
+}
+
+/// How one character's synced data stands.
+pub(crate) struct SyncState<'a> {
+    pub(crate) character: &'a str,
+    pub(crate) scope_granted: bool,
+    pub(crate) synced_at: Option<DateTime<Utc>>,
+    pub(crate) failed: bool,
+}
+
+/// Says whose data can't be seen, so that none is never taken for there being
+/// none, and whose is out of date. `what` is the data, such as "colonies";
+/// `missed` ends the sentence on what an old answer may lack.
+pub(crate) fn sync_notes<'a>(
+    characters: impl IntoIterator<Item = SyncState<'a>>,
+    kind: CharacterSourceKind,
+    what: &str,
+    missed: &str,
+    now: DateTime<Utc>,
+) -> Vec<String> {
+    let (mut denied, mut unsynced) = (vec![], vec![]);
+    let (mut failed, mut stale) = (vec![], vec![]);
+    let (mut oldest_failed, mut oldest_stale) = (now, now);
+    for state in characters {
+        let group = match state.synced_at {
+            _ if !state.scope_granted => &mut denied,
+            None => &mut unsynced,
+            Some(at) if state.failed => {
+                oldest_failed = oldest_failed.min(at);
+                &mut failed
+            }
+            Some(at) if is_source_stale(kind, at, now) => {
+                oldest_stale = oldest_stale.min(at);
+                &mut stale
+            }
+            Some(_) => continue,
+        };
+        group.push(state.character);
+    }
+    let mut notes = Vec::new();
+    if !denied.is_empty() {
+        notes.push(format!(
+            "ISK Works has no permission to read the {what} of {}, so it can't say whether there \
+             are any. The user can grant it by reconnecting the character.",
+            shortened(denied)
+        ));
+    }
+    if !unsynced.is_empty() {
+        notes.push(format!(
+            "The {what} of {} haven't been loaded from EVE yet, so they are missing here.",
+            shortened(unsynced)
+        ));
+    }
+    if !failed.is_empty() {
+        notes.push(format!(
+            "The last update of the {what} of {} from EVE failed, so changes made in game since \
+             the one before are missing. The oldest data is from {}.",
+            shortened(failed),
+            oldest_failed.format("%Y-%m-%d %H:%M UTC")
+        ));
+    }
+    if !stale.is_empty() {
+        notes.push(format!(
+            "The {what} of {} were last loaded from EVE over an hour ago, the oldest at {}. \
+             Changes made in game since then are missing{missed}.",
+            shortened(stale),
+            oldest_stale.format("%Y-%m-%d %H:%M UTC")
+        ));
+    }
+    notes
 }
 
 /// The user's character with this name, ignoring case.

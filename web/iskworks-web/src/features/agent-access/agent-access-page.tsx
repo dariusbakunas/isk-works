@@ -74,8 +74,8 @@ export function AgentAccessPage() {
         </Link>
       </PageHeader>
       <InlineAlert title="What your agent shares" tone="warning">
-        Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock, orders
-        and your notes on tickets.
+        Your agent sends what it reads to its AI provider. That includes wallet balances, character names, whom
+        you trade with, your trades and wallet history, stock, orders and your notes on tickets.
       </InlineAlert>
 
       {list.data && !list.data.mcpEnabled ? (
