@@ -6,10 +6,11 @@ use axum::http::{Request, StatusCode};
 use chrono::{TimeZone, Utc};
 use iskworks_api::{build_router, AppState};
 use iskworks_core::{
-    AssetFilterOption, BlueprintActivity, BlueprintGroupFacet, BlueprintKind,
-    BlueprintLibraryBuildRef, BlueprintLibraryFacets, BlueprintLibraryOrder, BlueprintLibraryPage,
-    BlueprintLibraryRepository, BlueprintLibraryRow, BlueprintLibrarySort, BlueprintLibrarySummary,
-    BuildId, IndustryError, ValidatedBlueprintLibraryQuery, WorkspaceId,
+    AssetFilterOption, BlueprintActivity, BlueprintGroupFacet, BlueprintGroupPage,
+    BlueprintGroupQuery, BlueprintKind, BlueprintLibraryBuildRef, BlueprintLibraryFacets,
+    BlueprintLibraryOrder, BlueprintLibraryPage, BlueprintLibraryRepository, BlueprintLibraryRow,
+    BlueprintLibrarySort, BlueprintLibrarySummary, BuildId, IndustryError,
+    ValidatedBlueprintLibraryQuery, WorkspaceId,
 };
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -67,6 +68,14 @@ impl BlueprintLibraryRepository for FakeLibrary {
                 latest_observed_at: None,
             },
         })
+    }
+
+    async fn groups(
+        &self,
+        _workspace_id: WorkspaceId,
+        _query: &BlueprintGroupQuery,
+    ) -> Result<BlueprintGroupPage, IndustryError> {
+        unreachable!("the page lists blueprints one by one")
     }
 
     async fn facets(

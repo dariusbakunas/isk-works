@@ -67,15 +67,15 @@ export function AgentAccessPage() {
   return (
     <div className="grid max-w-5xl gap-3">
       <PageHeader eyebrow="Account" title="Agent access">
-        Connect your own AI agent to ISK Works and ask it about your builds, stock, jobs and orders. An access token lets
-        it read your workspace. It can't change anything.{" "}
+        Connect your own AI agent to ISK Works and ask it about your builds, stock, jobs, planets and orders. An access
+        token lets it read your workspace. It can't change anything.{" "}
         <Link className="text-primary underline" to={`${HELP_PATH}/connect-your-agent`}>
           How to connect an agent
         </Link>
       </PageHeader>
       <InlineAlert title="What your agent shares" tone="warning">
-        Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock and
-        orders.
+        Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock, orders
+        and your notes on tickets.
       </InlineAlert>
 
       {list.data && !list.data.mcpEnabled ? (

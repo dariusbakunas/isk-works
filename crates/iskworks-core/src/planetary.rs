@@ -165,6 +165,16 @@ pub enum Attention {
     Red,
 }
 
+/// Why a planet has [`Attention`], the red ones first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlanetProblem {
+    ExtractorsExpired,
+    StorageFull,
+    InputsRanOut,
+    ExtractorsExpiringSoon,
+    InputsRunningLow,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum StorageKind {
     #[serde(rename = "L")]
@@ -266,10 +276,28 @@ pub struct PlanetView {
     pub expired: bool,
     pub storage_full: bool,
     pub starved: bool,
+    /// An extractor that still runs stops within [`WARNING_HOURS`].
+    pub expiring: bool,
+    /// An input that is still there runs out within [`WARNING_HOURS`].
+    pub running_low: bool,
     pub attention: Option<Attention>,
 }
 
 impl PlanetView {
+    #[must_use]
+    pub fn problems(&self) -> Vec<PlanetProblem> {
+        [
+            (self.expired, PlanetProblem::ExtractorsExpired),
+            (self.storage_full, PlanetProblem::StorageFull),
+            (self.starved, PlanetProblem::InputsRanOut),
+            (self.expiring, PlanetProblem::ExtractorsExpiringSoon),
+            (self.running_low, PlanetProblem::InputsRunningLow),
+        ]
+        .into_iter()
+        .filter_map(|(present, problem)| present.then_some(problem))
+        .collect()
+    }
+
     /// Earliest extractor expiry still in the future.
     #[must_use]
     pub fn next_expiry(&self) -> Option<DateTime<Utc>> {
@@ -545,9 +573,9 @@ pub fn derive_planet(layout: &PlanetLayout, inputs: &PlanetaryInputs<'_>) -> Pla
                 .expires_at
                 .is_some_and(|expiry| expiry - now < warning)
     });
-    let running_low = imports
-        .iter()
-        .any(|import| import.lasts_hours < Decimal::from(WARNING_HOURS));
+    let running_low = imports.iter().any(|import| {
+        import.lasts_hours > Decimal::ZERO && import.lasts_hours < Decimal::from(WARNING_HOURS)
+    });
     let attention = if expired || storage_full || starved {
         Some(Attention::Red)
     } else if expiring || running_low {
@@ -567,6 +595,8 @@ pub fn derive_planet(layout: &PlanetLayout, inputs: &PlanetaryInputs<'_>) -> Pla
         expired,
         storage_full,
         starved,
+        expiring,
+        running_low,
         attention,
     }
 }
@@ -867,6 +897,8 @@ mod tests {
         // Nothing on hand: it ran out at the snapshot itself.
         assert_eq!(precious.depletes_at, now() - Duration::hours(10));
         assert!(planet.starved);
+        // Reactive still lasts 30 hours: not low.
+        assert_eq!(planet.problems(), [PlanetProblem::InputsRanOut]);
         assert_eq!(planet.attention, Some(Attention::Red));
         assert_eq!(planet.exports[0].type_id, MECH);
         assert_eq!(planet.exports[0].units_per_hour, Decimal::from(10));
@@ -893,6 +925,7 @@ mod tests {
         assert_eq!(planet.storage[0].value, Decimal::from(51_000 * 450));
         assert_eq!(planet.storage[1].kind, StorageKind::Storage);
         assert!(planet.storage_full);
+        assert_eq!(planet.problems(), [PlanetProblem::StorageFull]);
         assert_eq!(planet.attention, Some(Attention::Red));
     }
 
@@ -905,6 +938,7 @@ mod tests {
         assert!(expired.extractors[0].expired);
         assert_eq!(expired.attention, Some(Attention::Red));
         assert_eq!(expired.next_expiry(), None);
+        assert_eq!(expired.problems(), [PlanetProblem::ExtractorsExpired]);
 
         let expiring = derive(
             &layout(vec![extractor(1, BASE, Duration::hours(2))], now()),
@@ -912,6 +946,26 @@ mod tests {
         );
         assert_eq!(expiring.attention, Some(Attention::Amber));
         assert_eq!(expiring.next_expiry(), Some(now() + Duration::hours(2)));
+        assert_eq!(expiring.problems(), [PlanetProblem::ExtractorsExpiringSoon]);
+
+        let both = derive(
+            &layout(
+                vec![
+                    extractor(1, BASE, -Duration::hours(3)),
+                    extractor(2, BASE, Duration::hours(2)),
+                ],
+                now(),
+            ),
+            &[],
+        );
+        assert_eq!(
+            both.problems(),
+            [
+                PlanetProblem::ExtractorsExpired,
+                PlanetProblem::ExtractorsExpiringSoon
+            ]
+        );
+        assert_eq!(both.attention, Some(Attention::Red));
     }
 
     #[test]

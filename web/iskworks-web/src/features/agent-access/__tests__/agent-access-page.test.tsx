@@ -66,7 +66,7 @@ describe("Agent access page", () => {
 
     expect(
       screen.getByText(
-        "Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock and orders.",
+        "Your agent sends what it reads to its AI provider. That includes wallet balances, character names, stock, orders and your notes on tickets.",
       ),
     ).toBeInTheDocument();
     expect(await screen.findByText("No tokens yet.")).toBeInTheDocument();

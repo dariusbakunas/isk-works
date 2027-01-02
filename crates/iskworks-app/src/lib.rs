@@ -101,7 +101,8 @@ pub use pi_planner::{
 #[cfg(any(test, feature = "test-support"))]
 pub use planetary::FakePlanetaryCharacters;
 pub use planetary::{
-    PlanetaryCharacter, PlanetaryCharacterSource, PlanetaryOverview, PlanetaryService,
+    ExportDto, ExtractorDto, ImportDto, PlanetDto, PlanetaryCharacter, PlanetaryCharacterDto,
+    PlanetaryCharacterSource, PlanetaryOverview, PlanetaryService, PlanetarySyncDto, StorageDto,
 };
 pub use price_demand::register_price_demand;
 pub use public_contracts::{

@@ -483,27 +483,27 @@ pub(crate) async fn epic_summaries(
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct OrderTicketSummary {
+pub(crate) struct OrderTicketSummary {
     #[serde(flatten)]
-    ticket: Ticket,
+    pub(crate) ticket: Ticket,
     /// Every currently-unmet prerequisite of this ticket -- the derived
     /// dependency/blocker read model. Empty for a `Complete` or `Canceled`
     /// ticket, which has nothing left to wait on (completing its Epic
     /// releases the reservations that met its prerequisites), and for
     /// Acquisition/Generic tickets, which have no prerequisites.
-    blocked_by: Vec<TicketBlockerRef>,
+    pub(crate) blocked_by: Vec<TicketBlockerRef>,
     /// This ticket's own frozen material need -- empty for Acquisition,
     /// populated for Manufacturing/Reaction regardless of status (the
     /// Required Materials table stays visible after the ticket unblocks).
-    prerequisites: Vec<TicketPrerequisite>,
+    pub(crate) prerequisites: Vec<TicketPrerequisite>,
     /// Derived accounting/execution state from the ticket's explicit
     /// inventory recordings -- `Some` for Acquisition/Manufacturing/
     /// Reaction/Invention, `None` for Generic (which has no recording contract at
     /// all -- absence here means "not applicable", not "missing").
     /// Orthogonal to `status`: a `complete` ticket may still be
     /// `notRecorded`.
-    recording: Option<TicketRecordingSummary>,
-    recordings: Vec<TicketInventoryRecording>,
+    pub(crate) recording: Option<TicketRecordingSummary>,
+    pub(crate) recordings: Vec<TicketInventoryRecording>,
 }
 
 /// Every standalone `order::Ticket` the caller owns. Fetches everything and
@@ -515,9 +515,20 @@ pub(super) async fn list_order_tickets(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<OrderTicketSummary>>, ApiError> {
     let (workspace_id, owner_id) = workspace_context(&state).await?;
-    let repository = state.order_repository()?;
     // So an invention recording reports the copies found since.
     state.attach_copy_costs(workspace_id).await;
+    Ok(Json(
+        ticket_summaries(&state, workspace_id, owner_id).await?,
+    ))
+}
+
+/// The tickets behind the Board and the MCP `list_tickets` tool. Only reads.
+pub(crate) async fn ticket_summaries(
+    state: &AppState,
+    workspace_id: iskworks_core::WorkspaceId,
+    owner_id: iskworks_core::OwnerId,
+) -> Result<Vec<OrderTicketSummary>, ApiError> {
+    let repository = state.order_repository()?;
     let tickets = repository.list_tickets(workspace_id, owner_id).await?;
     let ticket_ids: Vec<TicketId> = tickets.iter().map(|ticket| ticket.id).collect();
 
@@ -676,7 +687,7 @@ pub(super) async fn list_order_tickets(
             recordings,
         });
     }
-    Ok(Json(summaries))
+    Ok(summaries)
 }
 
 pub(super) async fn get_order(

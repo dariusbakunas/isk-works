@@ -1,6 +1,7 @@
 //! One file per tool: its input, its answer, and the mapping from the
 //! service behind the matching page.
 
+pub(super) mod blueprints;
 pub(super) mod build_plan;
 pub(super) mod inventory;
 pub(super) mod item;
@@ -8,7 +9,9 @@ pub(super) mod jobs;
 pub(super) mod market_orders;
 pub(super) mod opportunities;
 pub(super) mod overview;
+pub(super) mod planets;
 pub(super) mod skills;
+pub(super) mod tickets;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 
@@ -27,6 +30,9 @@ pub(super) const NAMES: &[&str] = &[
     "find_opportunities",
     "get_skills",
     "lookup_item",
+    "get_planets",
+    "list_tickets",
+    "list_blueprints",
 ];
 
 pub(super) fn router() -> ToolRouter<McpServer> {
@@ -38,6 +44,9 @@ pub(super) fn router() -> ToolRouter<McpServer> {
         + McpServer::opportunities_router()
         + McpServer::skills_router()
         + McpServer::item_router()
+        + McpServer::planets_router()
+        + McpServer::tickets_router()
+        + McpServer::blueprints_router()
 }
 
 /// The market the user prices things at, and its name when known.

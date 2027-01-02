@@ -2,10 +2,11 @@ use crate::sql::like_contains;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use iskworks_core::{
-    AssetFilterOption, BlueprintActivity, BlueprintGroupFacet, BlueprintKind,
-    BlueprintLibraryBuildRef, BlueprintLibraryFacets, BlueprintLibraryOrder, BlueprintLibraryPage,
-    BlueprintLibraryRepository, BlueprintLibraryRow, BlueprintLibrarySort, BlueprintLibrarySummary,
-    BuildId, IndustryError, ValidatedBlueprintLibraryQuery, WorkspaceId,
+    AssetFilterOption, BlueprintActivity, BlueprintGroup, BlueprintGroupFacet, BlueprintGroupPage,
+    BlueprintGroupQuery, BlueprintKind, BlueprintLibraryBuildRef, BlueprintLibraryFacets,
+    BlueprintLibraryOrder, BlueprintLibraryPage, BlueprintLibraryRepository, BlueprintLibraryRow,
+    BlueprintLibrarySort, BlueprintLibrarySummary, BlueprintPlace, BuildId, IndustryError,
+    ValidatedBlueprintLibraryQuery, WorkspaceId, BLUEPRINT_GROUP_PLACES,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -113,6 +114,10 @@ const LIBRARY_CTE: &str = r#"
     WHERE observation.workspace_id=$1
   )"#;
 
+/// Originals that can still be researched, as a condition on `library`.
+const NEEDS_RESEARCH: &str = "(activity='manufacturing' AND blueprint_kind<>'copy'
+                        AND (material_efficiency<10 OR time_efficiency<20))";
+
 #[async_trait]
 impl BlueprintLibraryRepository for PgBlueprintLibraryRepository {
     async fn list(
@@ -126,10 +131,7 @@ impl BlueprintLibraryRepository for PgBlueprintLibraryRepository {
             .iter()
             .map(|kind| kind_text(*kind).to_string())
             .collect::<Vec<_>>();
-        let activity = query.activity.map(|activity| match activity {
-            BlueprintActivity::Manufacturing => "manufacturing",
-            BlueprintActivity::Reaction => "reaction",
-        });
+        let activity = query.activity.map(activity_text);
         let sort = match query.sort {
             BlueprintLibrarySort::Blueprint => "blueprint",
             BlueprintLibrarySort::Product => "product",
@@ -163,8 +165,7 @@ impl BlueprintLibraryRepository for PgBlueprintLibraryRepository {
                    AND ($9::integer IS NULL OR material_efficiency>=$9)
                    AND ($10::integer IS NULL OR time_efficiency>=$10)
                    AND ($11::text IS NULL OR activity=$11)
-                   AND (NOT $16 OR (activity='manufacturing' AND blueprint_kind<>'copy'
-                        AND (material_efficiency<10 OR time_efficiency<20)))
+                   AND (NOT $16 OR {NEEDS_RESEARCH})
                )
                SELECT * FROM filtered
                ORDER BY
@@ -215,29 +216,100 @@ impl BlueprintLibraryRepository for PgBlueprintLibraryRepository {
             None if query.offset > 0 => self.count(workspace_id, query).await?,
             None => 0,
         };
-        let summary = sqlx::query_as::<_, SummaryRow>(
-            r#"SELECT COUNT(*) FILTER (WHERE blueprint_kind='original')::bigint AS originals,
-                      COUNT(*) FILTER (WHERE blueprint_kind='copy')::bigint AS copies,
-                      COUNT(DISTINCT connection_id)::bigint AS characters,
-                      MAX(observed_at) AS latest_observed_at
-               FROM blueprint_observations WHERE workspace_id=$1"#,
-        )
-        .bind(workspace_id.0)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_error)?;
+        let summary = self.summary(workspace_id).await?;
         Ok(BlueprintLibraryPage {
             rows: rows
                 .into_iter()
                 .map(LibraryRow::into_domain)
                 .collect::<Result<_, _>>()?,
             total,
-            summary: BlueprintLibrarySummary {
-                originals: summary.originals,
-                copies: summary.copies,
-                characters: summary.characters,
-                latest_observed_at: summary.latest_observed_at,
-            },
+            summary,
+        })
+    }
+
+    async fn groups(
+        &self,
+        workspace_id: WorkspaceId,
+        query: &BlueprintGroupQuery,
+    ) -> Result<BlueprintGroupPage, IndustryError> {
+        let sql = format!(
+            r#"WITH {LIBRARY_CTE},
+               matching AS (
+                 SELECT * FROM library
+                 WHERE ($2='' OR blueprint_name ILIKE $3 OR COALESCE(product_name,'') ILIKE $3)
+                   AND ($4::text IS NULL OR blueprint_kind=$4)
+                   AND ($5::text IS NULL OR activity=$5)
+                   AND (NOT $6 OR {NEEDS_RESEARCH})
+                   AND ($7::uuid IS NULL OR connection_id=$7)
+               ),
+               place AS (
+                 SELECT blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency,
+                        MIN(character_name) AS character_name,MIN(location_name) AS location_name,
+                        COUNT(*) AS count,
+                        ROW_NUMBER() OVER (
+                          PARTITION BY blueprint_type_id,blueprint_kind,material_efficiency,
+                                       time_efficiency
+                          ORDER BY COUNT(*) DESC,MIN(character_name),MIN(location_name),location_id
+                        ) AS position
+                 FROM matching
+                 GROUP BY blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency,
+                          connection_id,location_id
+               ),
+               places AS (
+                 SELECT blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency,
+                        COUNT(*)::bigint AS place_count,
+                        jsonb_agg(jsonb_build_object(
+                          'character_name',character_name,'location_name',location_name,
+                          'count',count) ORDER BY position)
+                          FILTER (WHERE position<=$9) AS places
+                 FROM place
+                 GROUP BY blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency
+               ),
+               grouped AS (
+                 SELECT blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency,
+                        MIN(blueprint_name) AS blueprint_name,MIN(product_name) AS product_name,
+                        MIN(activity) AS activity,COUNT(*)::bigint AS count,
+                        SUM(licensed_runs)::bigint AS total_runs,
+                        MAX(licensed_runs)::bigint AS largest_runs,
+                        MIN(observed_at) AS oldest_observed_at
+                 FROM matching
+                 GROUP BY blueprint_type_id,blueprint_kind,material_efficiency,time_efficiency
+               )
+               SELECT *,COUNT(*) OVER()::bigint AS total,
+                      (SUM(count) OVER())::bigint AS blueprints
+               FROM grouped
+               JOIN places USING (blueprint_type_id,blueprint_kind,material_efficiency,
+                                  time_efficiency)
+               ORDER BY lower(blueprint_name),
+                        CASE blueprint_kind WHEN 'original' THEN 0 WHEN 'copy' THEN 1 ELSE 2 END,
+                        material_efficiency DESC,time_efficiency DESC,blueprint_type_id
+               LIMIT $8"#
+        );
+        let search = query.search.trim();
+        let rows = sqlx::query_as::<_, GroupRow>(&sql)
+            .bind(workspace_id.0)
+            .bind(search)
+            .bind(like_contains(search))
+            .bind(query.kind.map(kind_text))
+            .bind(query.activity.map(activity_text))
+            .bind(query.needs_research)
+            .bind(query.connection_id)
+            .bind(i64::from(query.limit))
+            .bind(BLUEPRINT_GROUP_PLACES)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_error)?;
+        let (total, blueprints) = rows
+            .first()
+            .map_or((0, 0), |row| (row.total, row.blueprints));
+        Ok(BlueprintGroupPage {
+            groups: rows
+                .into_iter()
+                .map(GroupRow::into_domain)
+                .collect::<Result<_, _>>()?,
+            total: stored_count(total, "blueprint group count")?,
+            blueprints: stored_count(blueprints, "blueprint count")?,
+            summary: self.summary(workspace_id).await?,
         })
     }
 
@@ -301,6 +373,29 @@ impl BlueprintLibraryRepository for PgBlueprintLibraryRepository {
 }
 
 impl PgBlueprintLibraryRepository {
+    async fn summary(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<BlueprintLibrarySummary, IndustryError> {
+        let summary = sqlx::query_as::<_, SummaryRow>(
+            r#"SELECT COUNT(*) FILTER (WHERE blueprint_kind='original')::bigint AS originals,
+                      COUNT(*) FILTER (WHERE blueprint_kind='copy')::bigint AS copies,
+                      COUNT(DISTINCT connection_id)::bigint AS characters,
+                      MAX(observed_at) AS latest_observed_at
+               FROM blueprint_observations WHERE workspace_id=$1"#,
+        )
+        .bind(workspace_id.0)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_error)?;
+        Ok(BlueprintLibrarySummary {
+            originals: summary.originals,
+            copies: summary.copies,
+            characters: summary.characters,
+            latest_observed_at: summary.latest_observed_at,
+        })
+    }
+
     async fn count(
         &self,
         workspace_id: WorkspaceId,
@@ -321,6 +416,37 @@ fn kind_text(kind: BlueprintKind) -> &'static str {
         BlueprintKind::Copy => "copy",
         BlueprintKind::Unknown => "unknown",
     }
+}
+
+fn kind_of(text: &str) -> BlueprintKind {
+    match text {
+        "original" => BlueprintKind::Original,
+        "copy" => BlueprintKind::Copy,
+        _ => BlueprintKind::Unknown,
+    }
+}
+
+fn activity_text(activity: BlueprintActivity) -> &'static str {
+    match activity {
+        BlueprintActivity::Manufacturing => "manufacturing",
+        BlueprintActivity::Reaction => "reaction",
+    }
+}
+
+fn activity_of(text: &str) -> BlueprintActivity {
+    if text == "reaction" {
+        BlueprintActivity::Reaction
+    } else {
+        BlueprintActivity::Manufacturing
+    }
+}
+
+fn invalid(what: &str) -> IndustryError {
+    IndustryError::Persistence(format!("invalid stored {what}"))
+}
+
+fn stored_count(value: i64, what: &str) -> Result<u64, IndustryError> {
+    u64::try_from(value).map_err(|_| invalid(what))
 }
 
 fn map_error(error: sqlx::Error) -> IndustryError {
@@ -362,7 +488,6 @@ struct LibraryRow {
 
 impl LibraryRow {
     fn into_domain(self) -> Result<BlueprintLibraryRow, IndustryError> {
-        let invalid = |what: &str| IndustryError::Persistence(format!("invalid stored {what}"));
         let licensed_runs = self
             .licensed_runs
             .map(u64::try_from)
@@ -390,22 +515,14 @@ impl LibraryRow {
             eve_item_id: self.eve_item_id,
             blueprint_type_id: self.blueprint_type_id,
             blueprint_name: self.blueprint_name,
-            activity: if self.activity == "reaction" {
-                BlueprintActivity::Reaction
-            } else {
-                BlueprintActivity::Manufacturing
-            },
+            activity: activity_of(&self.activity),
             product_type_id: self.product_type_id,
             product_name: self.product_name,
             product_group_id: self.product_group_id,
             product_group_name: self.product_group_name,
             product_category_id: self.product_category_id,
             product_category_name: self.product_category_name,
-            kind: match self.blueprint_kind.as_str() {
-                "original" => BlueprintKind::Original,
-                "copy" => BlueprintKind::Copy,
-                _ => BlueprintKind::Unknown,
-            },
+            kind: kind_of(&self.blueprint_kind),
             material_efficiency: u8::try_from(self.material_efficiency)
                 .map_err(|_| invalid("material efficiency"))?,
             time_efficiency: u8::try_from(self.time_efficiency)
@@ -428,6 +545,49 @@ impl LibraryRow {
                 })
                 .collect(),
             cost,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupRow {
+    blueprint_name: String,
+    product_name: Option<String>,
+    activity: String,
+    blueprint_kind: String,
+    material_efficiency: i32,
+    time_efficiency: i32,
+    count: i64,
+    total_runs: Option<i64>,
+    largest_runs: Option<i64>,
+    places: sqlx::types::Json<Vec<BlueprintPlace>>,
+    place_count: i64,
+    oldest_observed_at: DateTime<Utc>,
+    total: i64,
+    blueprints: i64,
+}
+
+impl GroupRow {
+    fn into_domain(self) -> Result<BlueprintGroup, IndustryError> {
+        let runs = |runs: Option<i64>| {
+            runs.map(|runs| stored_count(runs, "licensed runs"))
+                .transpose()
+        };
+        Ok(BlueprintGroup {
+            activity: activity_of(&self.activity),
+            kind: kind_of(&self.blueprint_kind),
+            material_efficiency: u8::try_from(self.material_efficiency)
+                .map_err(|_| invalid("material efficiency"))?,
+            time_efficiency: u8::try_from(self.time_efficiency)
+                .map_err(|_| invalid("time efficiency"))?,
+            count: stored_count(self.count, "blueprint count")?,
+            total_runs: runs(self.total_runs)?,
+            largest_runs: runs(self.largest_runs)?,
+            places: self.places.0,
+            place_count: stored_count(self.place_count, "place count")?,
+            blueprint_name: self.blueprint_name,
+            product_name: self.product_name,
+            oldest_observed_at: self.oldest_observed_at,
         })
     }
 }
@@ -877,5 +1037,193 @@ mod tests {
         assert_eq!(facets.characters.len(), 1);
         assert_eq!(facets.characters[0].count, 5);
         assert_eq!(facets.locations[0].label, "Jita IV - Moon 4");
+    }
+
+    /// Another blueprint of Valka's, or of the given character's.
+    async fn own(pool: &PgPool, seed: &Seed, item: i64, like: i64, me: i16, runs: Option<i64>) {
+        sqlx::query(
+            r#"INSERT INTO blueprint_observations (
+                 id,workspace_id,owner_id,connection_id,eve_item_id,blueprint_type_id,
+                 captured_blueprint_name,blueprint_kind,material_efficiency,time_efficiency,
+                 licensed_runs,location_id,location_flag,observed_at,source_checksum)
+               SELECT $1,workspace_id,owner_id,connection_id,$2,blueprint_type_id,
+                      captured_blueprint_name,blueprint_kind,$3,time_efficiency,$4,location_id,
+                      location_flag,observed_at - interval '1 day','checksum'
+               FROM blueprint_observations WHERE workspace_id=$5 AND eve_item_id=$6"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(item)
+        .bind(me)
+        .bind(runs)
+        .bind(seed.workspace_id.0)
+        .bind(like)
+        .execute(pool)
+        .await
+        .expect("another blueprint");
+    }
+
+    async fn groups(pool: &PgPool, seed: &Seed, query: BlueprintGroupQuery) -> BlueprintGroupPage {
+        PgBlueprintLibraryRepository::new(pool.clone())
+            .groups(
+                seed.workspace_id,
+                &BlueprintGroupQuery { limit: 50, ..query },
+            )
+            .await
+            .expect("groups load")
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    async fn equal_blueprints_are_counted_together(pool: PgPool) {
+        let seed = seed(&pool).await;
+        // Like the Rifter copy (ME 8, 5 runs): one alike, one worse.
+        own(&pool, &seed, 20, 2, 8, Some(7)).await;
+        own(&pool, &seed, 21, 2, 0, Some(1)).await;
+        // One of the two alike ones is another character's, elsewhere.
+        let mox = Uuid::new_v4();
+        sqlx::query("INSERT INTO eve_connections (id,workspace_id,owner_id,eve_character_id,character_name,status,granted_scopes,connected_at,updated_at) SELECT $1,workspace_id,owner_id,9002,'Mox','connected','{}',connected_at,updated_at FROM eve_connections WHERE id=$2")
+            .bind(mox).bind(seed.connection_id).execute(&pool).await.expect("second character");
+        sqlx::query(
+            "UPDATE blueprint_observations SET connection_id=$1,location_id=7 WHERE eve_item_id=20",
+        )
+        .bind(mox)
+        .execute(&pool)
+        .await
+        .expect("moved");
+
+        let rifter = BlueprintGroupQuery {
+            search: " rifter ".into(),
+            ..Default::default()
+        };
+        let page = groups(&pool, &seed, rifter.clone()).await;
+        let told: Vec<_> = page
+            .groups
+            .iter()
+            .map(|g| {
+                (
+                    g.kind,
+                    g.material_efficiency,
+                    g.count,
+                    g.total_runs,
+                    g.largest_runs,
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (BlueprintKind::Original, 10, 1, None, None),
+                (BlueprintKind::Copy, 8, 2, Some(12), Some(7)),
+                (BlueprintKind::Copy, 0, 1, Some(1), Some(1)),
+            ]
+        );
+        assert_eq!((page.total, page.blueprints), (3, 4));
+        assert_eq!((page.summary.originals, page.summary.copies), (3, 4));
+        let alike = &page.groups[1];
+        assert_eq!(alike.product_name.as_deref(), Some("Rifter"));
+        assert!(alike.oldest_observed_at < page.groups[0].oldest_observed_at);
+        let place = |character: &str, location: Option<&str>| BlueprintPlace {
+            character_name: Some(character.into()),
+            location_name: location.map(Into::into),
+            count: 1,
+        };
+        assert_eq!(
+            alike.places,
+            [place("Mox", None), place("Valka", Some("Jita IV - Moon 4"))]
+        );
+
+        let moxs = groups(
+            &pool,
+            &seed,
+            BlueprintGroupQuery {
+                connection_id: Some(mox),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!((moxs.total, moxs.groups[0].total_runs), (1, Some(7)));
+
+        let repository = PgBlueprintLibraryRepository::new(pool.clone());
+        let query = BlueprintGroupQuery { limit: 1, ..rifter };
+        let first = repository
+            .groups(seed.workspace_id, &query)
+            .await
+            .expect("groups load");
+        assert_eq!(
+            (first.groups.len(), first.total, first.blueprints),
+            (1, 3, 4)
+        );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    async fn many_places_are_cut_to_the_fullest(pool: PgPool) {
+        let seed = seed(&pool).await;
+        for (item, place) in [(30, 8), (31, 8), (32, 9), (33, 9), (34, 9)] {
+            own(&pool, &seed, item, 2, 8, None).await;
+            sqlx::query("UPDATE blueprint_observations SET location_id=$1 WHERE eve_item_id=$2")
+                .bind(i64::from(place))
+                .bind(item)
+                .execute(&pool)
+                .await
+                .expect("moved");
+        }
+        let page = groups(
+            &pool,
+            &seed,
+            BlueprintGroupQuery {
+                kind: Some(BlueprintKind::Copy),
+                search: "rifter".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        let group = &page.groups[0];
+        let counts: Vec<u64> = group.places.iter().map(|place| place.count).collect();
+        assert_eq!((group.count, group.place_count), (6, 3));
+        assert_eq!(counts, [3, 2]);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    #[ignore = "requires DATABASE_URL and a PostgreSQL test database"]
+    async fn groups_filter_by_what_the_blueprint_is(pool: PgPool) {
+        let seed = seed(&pool).await;
+        let names = |page: BlueprintGroupPage| {
+            page.groups
+                .into_iter()
+                .map(|group| group.blueprint_name)
+                .collect::<Vec<_>>()
+        };
+        let all = groups(&pool, &seed, BlueprintGroupQuery::default()).await;
+        assert_eq!(
+            all.blueprints, 5,
+            "the other workspace's blueprint never leaks"
+        );
+        // The page's search would find all five by station and by character.
+        for elsewhere in ["Jita", "Valka"] {
+            let query = BlueprintGroupQuery {
+                search: elsewhere.into(),
+                ..Default::default()
+            };
+            let none = groups(&pool, &seed, query).await;
+            assert_eq!((none.total, none.blueprints), (0, 0));
+            assert_eq!(none.summary.originals, 3);
+        }
+        let reactions = BlueprintGroupQuery {
+            activity: Some(BlueprintActivity::Reaction),
+            ..Default::default()
+        };
+        assert_eq!(
+            names(groups(&pool, &seed, reactions).await),
+            ["Crystalline Carbonide Reaction Formula"]
+        );
+        let research = BlueprintGroupQuery {
+            needs_research: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            names(groups(&pool, &seed, research).await),
+            ["Mystery Blueprint"]
+        );
     }
 }

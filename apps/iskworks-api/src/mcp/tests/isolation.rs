@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use chrono::Duration;
 use iskworks_core::AccessTokenService;
 use iskworks_storage::{
-    PgAccessTokenRepository, PgEsiRepository, PgFacilityRepository, PgIndustryRepository,
-    PgInventoryRepository, PgMarketRepository, PgOrderRepository, PgProductionRepository,
-    PgSdeRepository, PgWorkspaceRepository,
+    PgAccessTokenRepository, PgBlueprintLibraryRepository, PgEsiRepository, PgFacilityRepository,
+    PgIndustryRepository, PgInventoryRepository, PgMarketRepository, PgOrderRepository,
+    PgPiSavedPlansRepository, PgProductionRepository, PgSdeRepository, PgWorkspaceRepository,
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -56,6 +56,16 @@ fn calls(tool: &str, me: &Seeded) -> Vec<(Value, String)> {
             json!({"item": "tritanium"}),
             format!("\"owned\":{}", me.owned),
         )],
+        "get_planets" => vec![
+            (json!({}), name.into()),
+            (json!({"view": "plans"}), format!("{name} Robotics")),
+        ],
+        "list_tickets" => vec![
+            (json!({}), epic.clone()),
+            (json!({"status": "inProgress"}), format!("{name} run")),
+            (json!({"status": "complete"}), format!("{name} invention")),
+        ],
+        "list_blueprints" => vec![(json!({}), format!("{name} Factory"))],
         other => panic!("add a case for {other}, and data for it in `seed`"),
     }
 }
@@ -81,6 +91,26 @@ fn foreign(other: &Seeded) -> Vec<(&'static str, Value, Value)> {
         ),
         (
             "get_skills",
+            json!({"character": other.name}),
+            json!({"character": "Nobody"}),
+        ),
+        (
+            "get_planets",
+            json!({"character": other.name}),
+            json!({"character": "Nobody"}),
+        ),
+        (
+            "list_tickets",
+            json!({"character": other.name}),
+            json!({"character": "Nobody"}),
+        ),
+        (
+            "list_tickets",
+            json!({"epic": format!("{} Epic", other.name)}),
+            json!({"epic": "Nobody's Epic"}),
+        ),
+        (
+            "list_blueprints",
             json!({"character": other.name}),
             json!({"character": "Nobody"}),
         ),
@@ -110,7 +140,16 @@ fn app(pool: &PgPool, character_id: i64, name: &str) -> Router {
             .with_production_repository(Arc::new(PgProductionRepository::new(pool.clone())))
             .with_inventory_repository(Arc::new(PgInventoryRepository::new(pool.clone())))
             .with_order_repository(orders.clone())
-            .with_inventory_runway_repository(orders)
+            .with_inventory_runway_repository(orders.clone())
+            // With these two, a tool that links jobs or attaches copy costs
+            // as the pages do changes a table.
+            .with_ticket_job_repository(orders.clone())
+            .with_copy_cost_repository(orders)
+            .with_blueprint_library_repository(Arc::new(PgBlueprintLibraryRepository::new(
+                pool.clone(),
+            )))
+            .with_planetary_repositories(esi.clone(), esi.clone())
+            .with_pi_saved_plans_repository(Arc::new(PgPiSavedPlansRepository::new(pool.clone())))
             .with_market_repository(Arc::new(PgMarketRepository::new(pool.clone())))
             .with_esi(esi, None)
             .with_auth(Some(service_with_identity(
@@ -129,18 +168,20 @@ async fn exec(pool: &PgPool, sql: String) {
     }
 }
 
-/// The Rifter, its blueprint and minerals, and one skill.
+/// The Rifter, its blueprint and minerals, one skill, and what a colony that
+/// extracts Base Metals needs.
 async fn seed_static_data(pool: &PgPool) -> Uuid {
     let i = Uuid::new_v4();
     exec(pool, format!("
         INSERT INTO sde_imports (id, source_version, source_label, source_checksum, status, active, started_at, completed_at, category_count, group_count, meta_group_count, classified_type_count) VALUES ('{i}','v1','test','mcp','active',true,now(),now(),3,4,1,1);
         INSERT INTO sde_categories (import_id, category_id, name_en, published) VALUES ('{i}',4,'Material',true),('{i}',6,'Ship',true),('{i}',9,'Blueprint',true),('{i}',16,'Skill',true);
-        INSERT INTO sde_groups (import_id, group_id, name_en, category_id, published) VALUES ('{i}',18,'Mineral',4,true),('{i}',25,'Frigate',6,true),('{i}',105,'Frigate Blueprint',9,true),('{i}',268,'Production',16,true);
+        INSERT INTO sde_groups (import_id, group_id, name_en, category_id, published) VALUES ('{i}',1032,'Planet Solid',4,true),('{i}',1063,'Extractor Control Units',4,true),('{i}',18,'Mineral',4,true),('{i}',25,'Frigate',6,true),('{i}',105,'Frigate Blueprint',9,true),('{i}',268,'Production',16,true);
         INSERT INTO sde_meta_groups (import_id, meta_group_id, name_en) VALUES ('{i}',1,'Tech I');
         INSERT INTO sde_market_groups (import_id, market_group_id, name_en) VALUES ('{i}',1857,'Minerals'),('{i}',64,'Frigates');
         INSERT INTO sde_types (import_id, type_id, name_en, group_id, group_name_en, market_group_id, meta_group_id, published) VALUES
           ('{i}',34,'Tritanium',18,'Mineral',1857,NULL,true),('{i}',35,'Pyerite',18,'Mineral',1857,NULL,true),
           ('{i}',587,'Rifter',25,'Frigate',64,1,true),('{i}',691,'Rifter Blueprint',105,'Frigate Blueprint',NULL,NULL,true),
+          ('{i}',2267,'Base Metals',1032,'Planet Solid',NULL,NULL,true),('{i}',2848,'Barren Extractor Control Unit',1063,'Extractor Control Units',NULL,NULL,true),
           ('{i}',3380,'Industry',268,'Production',NULL,NULL,true);
         INSERT INTO sde_skills (import_id, type_id, rank, primary_attribute, secondary_attribute, omega_only) VALUES ('{i}',3380,1,'memory','intelligence',false);
         INSERT INTO sde_blueprint_activities (import_id, blueprint_type_id, activity, duration_seconds) VALUES ('{i}',691,'manufacturing',6000);
@@ -151,7 +192,8 @@ async fn seed_static_data(pool: &PgPool) -> Uuid {
 }
 
 /// Signs a user in and gives them a character with skills, jobs, an order,
-/// an Epic, a planned Build, a facility and stock, named after them.
+/// an Epic with tickets, a planned Build, a facility, stock, a colony, a PI
+/// plan and blueprints, named after them.
 async fn seed(pool: &PgPool, sde: Uuid, character_id: i64, name: &'static str) -> Seeded {
     login_and_extract_cookie(&app(pool, character_id, name), "any-code").await;
     let row = sqlx::query(
@@ -205,9 +247,11 @@ async fn seed(pool: &PgPool, sde: Uuid, character_id: i64, name: &'static str) -
     exec(pool, format!("INSERT INTO order_requirements (id, order_id, type_id, captured_name, kind, required_quantity, fresh_quantity) VALUES ('{}','{order}',35,'Pyerite','buy',500,500)", Uuid::new_v4())).await;
 
     let scopes = format!(
-        "ARRAY['{}','{}']",
+        "ARRAY['{}','{}','{}','{}']",
         iskworks_esi::SKILLS_SCOPE,
-        iskworks_esi::SKILL_QUEUE_SCOPE
+        iskworks_esi::SKILL_QUEUE_SCOPE,
+        iskworks_esi::PLANETS_SCOPE,
+        iskworks_esi::BLUEPRINT_SCOPE
     );
     exec(
         pool,
@@ -229,6 +273,70 @@ async fn seed(pool: &PgPool, sde: Uuid, character_id: i64, name: &'static str) -
         INSERT INTO production_dependencies (workspace_id, plan_root_build_id, consumer_build_id, component_type_id, sourcing) VALUES ('{w}','{build}','{build}',34,'buy'),('{w}','{build}','{build}',35,'buy');
         INSERT INTO build_draft_planning (build_id, planning_input, updated_at) VALUES ('{build}','{{\"blueprintSelection\":null}}',now());
     ")).await;
+
+    // The in-progress ticket fits the running job, which isn't linked to it.
+    let invention = Uuid::new_v4();
+    let tickets = [
+        (
+            Uuid::new_v4(),
+            1,
+            "manufacturing",
+            587,
+            "Rifter",
+            "todo",
+            format!("'{order}'"),
+            "NULL".to_string(),
+        ),
+        (
+            Uuid::new_v4(),
+            2,
+            "manufacturing",
+            587,
+            &format!("{name} run"),
+            "in_progress",
+            "NULL".into(),
+            "NULL".into(),
+        ),
+        (
+            invention,
+            3,
+            "invention",
+            691,
+            &format!("{name} invention"),
+            "complete",
+            "NULL".into(),
+            format!(
+                "'{}'",
+                json!({
+                    "sourceBlueprintTypeId": 691, "sourceBlueprintName": "Rifter Blueprint",
+                    "productTypeId": 587, "productName": "Rifter", "decryptor": null, "chance": "0.3",
+                    "copy": {"materialEfficiency": 2, "timeEfficiency": 4, "runs": 10},
+                    "materials": [], "attemptCost": "1000",
+                })
+            ),
+        ),
+    ];
+    for (id, number, kind, type_id, title, status, epic, snapshot) in tickets {
+        exec(pool, format!("INSERT INTO tickets (id, workspace_id, owner_id, display_id, kind, type_id, captured_name, quantity, status, order_id, assignee_character_id, invention_snapshot, created_at, updated_at) VALUES ('{id}','{w}','{o}','ISK-{character_id}{number}','{kind}',{type_id},'{title}',1,'{status}',{epic},'{connection}',{snapshot},now() - interval '1 day',now())")).await;
+    }
+    // The invented copy has appeared, and its cost isn't attached yet.
+    let recording = Uuid::new_v4();
+    exec(pool, format!("INSERT INTO ticket_inventory_recordings (id, ticket_id, kind, idempotency_key, runs_completed, installation_cost, successful_attempts, other_cost, invention_total_cost, recorded_at) VALUES ('{recording}','{invention}','invention','{recording}',1,0,1,0,1000,now())")).await;
+    exec(pool, format!("INSERT INTO blueprint_copy_costs (id, workspace_id, owner_id, recording_id, blueprint_type_id, material_efficiency, time_efficiency, original_runs, cost, created_at) VALUES ('{}','{w}','{o}','{recording}',691,2,4,10,1000,now())", Uuid::new_v4())).await;
+    exec(pool, format!("INSERT INTO blueprint_observations (id, workspace_id, owner_id, connection_id, eve_item_id, blueprint_type_id, captured_blueprint_name, blueprint_kind, material_efficiency, time_efficiency, licensed_runs, location_id, location_flag, observed_at, source_checksum) VALUES ('{}','{w}','{o}','{connection}',{character_id},691,'Rifter Blueprint','copy',2,4,10,{facility},'Hangar',now(),'x')", Uuid::new_v4())).await;
+
+    let planets = json!({"planets": [{
+        "planet_id": 40_000_000 + character_id, "planet_type": "barren", "solar_system_id": 30000142,
+        "upgrade_level": 5, "num_pins": 1, "last_update": Utc::now().to_rfc3339(), "pins": [{
+            "pin_id": 1, "type_id": 2848,
+            "install_time": (Utc::now() - Duration::hours(1)).to_rfc3339(),
+            "expiry_time": (Utc::now() + Duration::hours(71)).to_rfc3339(),
+            "extractor": {"product_type_id": 2267, "qty_per_cycle": 6000,
+                          "cycle_time_seconds": 1800, "head_count": 8},
+        }],
+    }]});
+    exec(pool, format!("INSERT INTO character_source_sync_state (connection_id, source_kind, refresh_state, summary, observed_at) VALUES ('{connection}','planets','current','{planets}',now()) ON CONFLICT (connection_id, source_kind) DO UPDATE SET refresh_state = excluded.refresh_state, summary = excluded.summary, observed_at = excluded.observed_at")).await;
+    exec(pool, format!("INSERT INTO pi_saved_plans (workspace_id, name, snapshot_version, scenario, solution, isk_per_month, colonies, home_system_id, home_system_name) VALUES ('{w}','{name} Robotics',1,'{{}}','{{}}',1000,6,30000142,'Jita')")).await;
 
     let created = AccessTokenService::new(PgAccessTokenRepository::new(pool.clone()))
         .create(user, "Agent", 30, Utc::now())
