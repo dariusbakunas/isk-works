@@ -762,3 +762,32 @@ fn parse_industry_jobs_reads_the_installation_cost() {
     assert_eq!(jobs[1].cost, Money::parse("1250.5").ok());
     assert_eq!(jobs[2].cost, None);
 }
+
+#[test]
+fn says_how_fresh_the_trades_are() {
+    let now = Utc::now();
+    let mut connection = connection(ConnectionStatus::Connected);
+    let entry = |connection: &ConnectedCharacter, sources: &[CharacterSourceSyncState]| {
+        let none = HashMap::new();
+        assemble_entry(connection.clone(), sources, &none, &HashMap::new(), now)
+    };
+    let unsynced = entry(&connection, &[]);
+    assert!(unsynced.wallet_scope_missing);
+    assert!(unsynced.trades_observed_at.is_none() && !unsynced.trades_sync_failed);
+
+    connection.granted_scopes = vec![WALLET_SCOPE.to_string()];
+    let kind = CharacterSourceKind::WalletTransactions;
+    let mut trades = source(connection.id, kind, Some(now), Some(json!({})));
+    let current = entry(&connection, std::slice::from_ref(&trades));
+    assert!(!current.wallet_scope_missing && !current.trades_sync_failed);
+    assert_eq!(current.trades_observed_at, Some(now));
+
+    trades.refresh_state = MarketRefreshState::Failed;
+    let failed = entry(&connection, &[trades]);
+    assert!(failed.trades_sync_failed);
+    let json = serde_json::to_string(&failed).unwrap();
+    assert!(
+        !json.contains("trades") && !json.contains("walletScope"),
+        "{json}"
+    );
+}
