@@ -87,6 +87,9 @@ Answers:
 - `list_blueprints` counts blueprints of the same type, kind, ME and TE as one
   entry, in the database. Its search looks at blueprint and product names only,
   while the page's also finds characters and locations.
+- `list_tickets` names the ticket that makes a missing component. A made
+  component is linked by its frozen step, not by a fulfillment row, so
+  `ticket_summaries` looks both up. The Board shows the same ticket.
 - "We can't see it" must never read as "there is none". `get_planets` and
   `list_blueprints` name the characters whose permission or data is missing.
 - Tell the agent what to do next when it can fix the problem. Hide our own

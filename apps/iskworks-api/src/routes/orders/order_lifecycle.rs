@@ -629,6 +629,21 @@ pub(crate) async fn ticket_summaries(
         }
     }
 
+    // A made component's ticket is linked by its frozen step, as in
+    // `order_detail`, not by a fulfillment row.
+    let mut producers: HashMap<(OrderId, String), (TicketId, String, TicketStatus)> =
+        HashMap::new();
+    for ticket in &tickets {
+        if ticket.status == TicketStatus::Canceled {
+            continue;
+        }
+        for operation in &ticket.operations {
+            producers
+                .entry((operation.order_id, operation.occurrence_key.clone()))
+                .or_insert_with(|| (ticket.id, ticket.display_id.clone(), ticket.status));
+        }
+    }
+
     let mut summaries = Vec::with_capacity(tickets.len());
     for ticket in tickets {
         let prerequisites = prerequisites_by_ticket
@@ -636,7 +651,11 @@ pub(crate) async fn ticket_summaries(
             .unwrap_or_default();
         let blocked_by = unheld_by_ticket
             .get(&ticket.id)
-            .map(|unheld| derive_ticket_blockers(unheld, &fulfillments_by_prerequisite))
+            .map(|unheld| {
+                let mut blockers = derive_ticket_blockers(unheld, &fulfillments_by_prerequisite);
+                name_producers(&mut blockers, unheld, ticket.order_id, &producers);
+                blockers
+            })
             .unwrap_or_default();
         // Derived recording summary. Acquisition: requested = ticket
         // quantity, recorded = Σ recorded_quantity. Manufacturing/Reaction:
@@ -688,6 +707,36 @@ pub(crate) async fn ticket_summaries(
         });
     }
     Ok(summaries)
+}
+
+/// Names the ticket of the step that makes each blocker, where no fulfillment
+/// names one. It stays a blocker even when that ticket is complete: only the
+/// output the Epic holds meets the need.
+fn name_producers(
+    blockers: &mut [TicketBlockerRef],
+    prerequisites: &[TicketPrerequisite],
+    ticket_order_id: Option<OrderId>,
+    producers: &HashMap<(OrderId, String), (TicketId, String, TicketStatus)>,
+) {
+    for blocker in blockers {
+        if blocker.representative_fulfilling_ticket_id.is_some() {
+            continue;
+        }
+        let producer = prerequisites
+            .iter()
+            .find(|prerequisite| prerequisite.id == blocker.prerequisite_id)
+            .filter(|prerequisite| prerequisite.kind != RequirementKind::Buy)
+            .and_then(|prerequisite| {
+                let order_id = prerequisite.epic(ticket_order_id)?;
+                let key = prerequisite.child_occurrence_key.clone()?;
+                producers.get(&(order_id, key))
+            });
+        if let Some((id, display_id, status)) = producer {
+            blocker.representative_fulfilling_ticket_id = Some(*id);
+            blocker.representative_fulfilling_ticket_display_id = Some(display_id.clone());
+            blocker.representative_fulfilling_ticket_status = Some(*status);
+        }
+    }
 }
 
 pub(super) async fn get_order(

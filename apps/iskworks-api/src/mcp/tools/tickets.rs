@@ -188,6 +188,8 @@ struct WaitingFor {
     quantity: u64,
     /// The ticket that will supply it. Null when there is none.
     ticket: Option<String>,
+    /// When `complete`, the Epic doesn't hold all of its output yet. Usually
+    /// the user still has to record the output on that ticket.
     ticket_status: Option<Status>,
 }
 
